@@ -11,6 +11,138 @@
   const VERSION=1,OUTSIDE='outside';
   const LIMITS=Object.freeze({zones:128,links:512,floors:64,rooms:4096,openings:16384,walls:32768,
     jsonNodes:500000,jsonCharacters:16000000,jsonDepth:64});
+  const Metrics=(()=>{
+    const HORIZON_SECONDS=7*24*3600;
+    function multiply(a,b){
+      const n=a.length,out=Array.from({length:n},()=>Array(n).fill(0));
+      for(let i=0;i<n;i++)for(let k=0;k<n;k++)if(a[i][k])
+        for(let j=0;j<n;j++)out[i][j]+=a[i][k]*b[k][j];
+      return out;
+    }
+    function dilute(network){
+      const zones=network.zoneResults,n=zones.length,ids=new Map(zones.map((z,i)=>[z.id,i]));
+      if(n>128)throw new RangeError('Dilution reference exceeds 128 zones.');
+      const rates=Array.from({length:n},()=>Array(n).fill(0)),out=Array(n).fill(0),inflow=Array(n).fill(0);
+      const downstream=new Map(),outdoorReachable=new Set();
+      for(const flow of network.flowResults){
+        if(!Number.isFinite(flow.m3s))throw new Error('Dilution needs finite solved flows.');
+        const from=flow.m3s>=0?flow.from:flow.to,to=flow.m3s>=0?flow.to:flow.from,q=Math.abs(flow.m3s);
+        if(q>0){
+          if(ids.has(to))inflow[ids.get(to)]+=q;
+          if(!downstream.has(from))downstream.set(from,new Set());
+          downstream.get(from).add(to);
+        }
+        if(ids.has(from))out[ids.get(from)]+=q/zones[ids.get(from)].volumeM3;
+        if(ids.has(from)&&ids.has(to))rates[ids.get(to)][ids.get(from)]+=q/zones[ids.get(to)].volumeM3;
+      }
+      const pending=[OUTSIDE];
+      for(let cursor=0;cursor<pending.length;cursor++)for(const to of downstream.get(pending[cursor])||[])
+        if(ids.has(to)&&!outdoorReachable.has(to)){outdoorReachable.add(to);pending.push(to);}
+      const limitation=i=>inflow[i]===0?'no-inflow':!outdoorReachable.has(zones[i].id)?'no-outdoor-path':null;
+      const lambda=Math.max(0,...out);
+      if(!Number.isFinite(lambda))throw new Error('Dilution rate exceeds the numerical range.');
+      if(!lambda)return zones.map((z,i)=>({zoneId:z.id,t90Minutes:null,t95Minutes:null,t99Minutes:null,
+        remainingPctAtHorizon:100,limitation:limitation(i)}));
+      const identity=()=>Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>i===j?1:0));
+      const p=rates.map((row,i)=>row.map((v,j)=>v/lambda+(i===j?1-out[i]/lambda:0)));
+      // Uniformization and scaling/squaring produce the one-second propagator.
+      const squares=Math.max(0,Math.ceil(Math.log2(lambda/.25))),mu=lambda/2**squares;
+      if(squares>40)throw new Error('Dilution rate exceeds the bounded reference calculation range.');
+      let power=identity(),weight=Math.exp(-mu),transition=power.map(row=>row.map(v=>v*weight));
+      for(let k=1;k<=16;k++){
+        power=multiply(power,p);weight*=mu/k;
+        for(let i=0;i<n;i++)for(let j=0;j<n;j++)transition[i][j]+=weight*power[i][j];
+      }
+      for(let k=0;k<squares;k++)transition=multiply(transition,transition);
+      const powers=[transition];
+      for(let step=2;step<=HORIZON_SECONDS;step*=2)powers.push(multiply(powers.at(-1),powers.at(-1)));
+      const cache=new Map();
+      function at(seconds){
+        if(cache.has(seconds))return cache.get(seconds);
+        let value=Array(n).fill(1),time=seconds,bit=0;
+        while(time){
+          if(time%2)value=powers[bit].map(row=>row.reduce((sum,v,j)=>sum+v*value[j],0));
+          time=Math.floor(time/2);bit++;
+        }
+        if(value.some(v=>!Number.isFinite(v)||v< -1e-8||v>1+1e-6))
+          throw new Error('Dilution concentration exceeds its bounded numerical range.');
+        cache.set(seconds,value);return value;
+      }
+      const last=at(HORIZON_SECONDS);
+      return zones.map((z,i)=>{
+        const reason=limitation(i);
+        const row={zoneId:z.id,remainingPctAtHorizon:reason?100:Math.min(100,Math.max(0,last[i]*100)),
+          limitation:reason};
+        for(const percentage of [90,95,99]){
+          const threshold=1-percentage/100;
+          if(reason||last[i]>threshold){row[`t${percentage}Minutes`]=null;continue;}
+          let low=0,high=HORIZON_SECONDS;
+          while(high-low>1){
+            const mid=Math.floor((low+high)/2);
+            if(at(mid)[i]<=threshold)high=mid;else low=mid;
+          }
+          row[`t${percentage}Minutes`]=high/60;
+        }
+        return row;
+      });
+    }
+    function run(network){
+      const valid=network.status==='converged'&&network.balanced===true;
+      const output={version:1,status:valid?'complete':'unavailable',horizonSeconds:HORIZON_SECONDS,
+        resolutionSeconds:1,rooms:[],wholeHouse:null,findings:[],
+        assumptions:['Ideal multizone well-mixed dilution reference: every room starts with normalized excess 1; outdoor excess 0, no continuing sources.',
+          'Constant volumes and current steady solved flows, including contaminated transfer air. Not measured flushing, age of air, infection safety or comfort compliance.',
+          '90/95/99% refers to removal of initial concentration excess. Exact 100% has no finite exponential clearance time.',
+          'Zero solved inflow or no directed outdoor-air path prevents dilution in this scenario, irrespective of the seven-day cutoff.',
+          'For other rooms, a null threshold means not reached within the seven-day reference horizon; it is not zero minutes.']};
+      if(!valid)return freeze(output);
+      let dilution=[];
+      try{dilution=dilute(network);}
+      catch(error){output.status='partial';output.findings.push({code:'dilution-unavailable',message:error.message});}
+      let volume=0,outside=0;
+      for(const zone of network.zoneResults){
+        const fieldRoom=network.planField?.rooms.find(room=>room.zoneId===zone.id);
+        const cells=network.planField?.cells.filter(cell=>cell.zoneId===zone.id)||[];
+        const room=zone.roomRef?network.inventory.rooms.find(room=>room.ref.floorId===zone.roomRef.floorId&&room.ref.entityId===zone.roomRef.entityId):null;
+        const area=room?.usableAreaM2??null,evaluated=cells.reduce((sum,cell)=>sum+cell.rect.w*cell.rect.h,0);
+        const mean=evaluated?cells.reduce((sum,cell)=>sum+cell.speedMps*cell.rect.w*cell.rect.h,0)/evaluated:null;
+        const ordered=cells.slice().sort((a,b)=>a.speedMps-b.speedMps);
+        function percentile(p){
+          if(!evaluated)return null;
+          let weight=0;
+          for(const cell of ordered){weight+=cell.rect.w*cell.rect.h;if(weight>=evaluated*p)return cell.speedMps;}
+          return ordered.at(-1).speedMps;
+        }
+        output.rooms.push({zoneId:zone.id,roomRef:zone.roomRef,label:room?.label||zone.id,
+          volumeM3:zone.volumeM3,usableAreaM2:area,directOutsideLps:zone.directOutsideInflowM3s*1000,
+          transferInflowLps:zone.transferInflowM3s*1000,directOutsideACH:zone.directOutsideInflowACH,
+          fieldStatus:fieldRoom?.status||'unavailable',fieldMessage:fieldRoom?.message||null,
+          evaluatedAreaM2:evaluated,evaluatedAreaPct:area>0?100*evaluated/area:null,
+          meanSpeedMps:mean,p10SpeedMps:percentile(.1),p50SpeedMps:percentile(.5),p90SpeedMps:percentile(.9),
+          dilution:dilution.find(row=>row.zoneId===zone.id)||null});
+        volume+=zone.volumeM3;outside+=zone.directOutsideInflowM3s;
+      }
+      output.wholeHouse={volumeM3:volume,directOutsideLps:outside*1000,directOutsideACH:volume>0?outside*3600/volume:null,
+        t95AllRoomsMinutes:dilution.length&&dilution.every(row=>row.t95Minutes!==null)?Math.max(...dilution.map(row=>row.t95Minutes)):null};
+      return freeze(output);
+    }
+    function coverage(network,min,max){
+      if(!Number.isFinite(min)||!Number.isFinite(max)||min<0||max<=min)
+        throw new Error('Choose a nonnegative minimum and a larger maximum exploratory speed in m/s.');
+      return freeze((network.metrics?.rooms||run(network).rooms).map(room=>{
+        const cells=network.planField?.cells.filter(cell=>cell.zoneId===room.zoneId)||[];
+        let below=0,within=0,above=0;
+        for(const cell of cells){
+          const area=cell.rect.w*cell.rect.h;
+          if(cell.speedMps<min)below+=area;else if(cell.speedMps>max)above+=area;else within+=area;
+        }
+        const area=below+within+above;
+        return {zoneId:room.zoneId,evaluatedAreaPct:room.evaluatedAreaPct,
+          belowPct:area?100*below/area:null,withinPct:area?100*within/area:null,abovePct:area?100*above/area:null};
+      }));
+    }
+    return Object.freeze({run,coverage});
+  })();
   const own=(v,k)=>Object.prototype.hasOwnProperty.call(v,k);
   const copy=v=>JSON.parse(JSON.stringify(v));
   const key=(kind,ref)=>JSON.stringify([kind,ref.floorId,ref.entityId]);
@@ -250,7 +382,7 @@
             semantics:'Current compiled opening fraction, including compiler closed defaults; not optical transmission or door glyph angle.'}});
       }
       physical.push({floorId:f.floorId,elevationM:f.floorElevationM,headingDeg:f.headingDeg,
-        plot:f.plot??null,wallHeightM:f.wallHeightM??null,
+        plot:f.plot??null,building:f.building??null,wallHeightM:f.wallHeightM??null,
         rooms:f.rooms.map(r=>pick(r,['id','rect','module','service','usableRegions','reservedAreaM2','reservationFootprint'])).sort((a,b)=>a.id<b.id?-1:1),
         walls:f.walls.map(w=>({...pick(w,['id','start','end','baseM','heightM','thicknessM','exterior','removed','roomIds']),
           openingIds:(w.openings||[]).map(o=>o.id).sort()})).sort((a,b)=>a.id<b.id?-1:1),
@@ -436,11 +568,15 @@
       if(!engine?.run)throw new TypeError('Load planner-airflow-field.js for the optional 2D potential-flow estimate.');
       result.planField=engine.run(result,draft.planField);
     }
+    const metricsEngine=typeof Metrics==='function'?Metrics():Metrics;
+    if(!metricsEngine?.run)throw new TypeError('Load planner-airflow-metrics.js for ventilation and dilution diagnostics.');
+    result.metrics=metricsEngine.run(result);
     // Never export Infinity/NaN introduced by secondary metrics as plausible JSON nulls.
     try{json(result);}
     catch(error){
       if(!(error instanceof TypeError))throw error;
       result.status='numerical-error';result.balanced=false;result.zoneResults=[];result.flowResults=[];
+      result.metrics=metricsEngine.run(result);
       if(result.planField)result.planField={...result.planField,status:'unavailable',cells:[],rooms:[],maximumSpeedMps:null,
         findings:[{code:'network-numerical-error',message:'The network has invalid secondary metrics; no velocity estimate is published.'}]};
       issue('derived-numerical-range','results','Secondary metrics exceed finite numeric range; inspect raw solver diagnostics.');
@@ -471,5 +607,5 @@
         directOutsideInflowM3s:z.directOutsideInflowM3s-oldZones.get(canonical(z.roomRef)).directOutsideInflowM3s,
         inflowM3s:z.inflowM3s-oldZones.get(canonical(z.roomRef)).inflowM3s})):[]});
   }
-  return Object.freeze({VERSION,LIMITS,OUTSIDE,normalizeScenario,discover,run,compare});
+  return Object.freeze({VERSION,LIMITS,OUTSIDE,normalizeScenario,discover,run,compare,metrics:Metrics});
 });

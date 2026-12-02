@@ -221,8 +221,15 @@
     const findings=[],rooms=[],walls=[],openings=[],electrical=[],physical=[],floors=[],floorIds=new Set();
     const issue=(code,reference,message,severity='warning')=>findings.push({code,reference,message,severity});
     if(!scene.scenes.length)issue('missing-physical-floors',null,'No registered physical floors are available.','blocking');
-    for(const d of scene.diagnostics||[])if(['missing-geometry','invalid-geometry','missing-plot','inconsistent-site-frame'].includes(d.code))
-      issue('unresolved-physical-floor',null,'Repair all projected floors before a full-model study.','blocking');
+    const floorProblems={
+      'missing-geometry':'The saved floor has no current layout geometry.',
+      'invalid-geometry':'The saved floor geometry could not be compiled.',
+      'missing-plot':'The saved floor has no supplied plot origin or dimensions.',
+      'inconsistent-site-frame':'The saved floor plot dimensions or heading disagree with the ground-floor site frame.'
+    };
+    for(const d of scene.diagnostics||[])if(own(floorProblems,d.code))
+      issue('unresolved-physical-floor',{floorId:d.ownerId??null},
+        floorProblems[d.code]+(d.message?' '+d.message:'')+' Repair this floor in Design or Site before a full-model study.','blocking');
     let count=0;
     for(const f of scene.scenes){
       text(f.floorId,'floorId');if(floorIds.has(f.floorId))throw new RangeError('Duplicate floor ID.');floorIds.add(f.floorId);
@@ -300,8 +307,13 @@
         if(!missing(o.transmittance))num(o.transmittance,'transmittance',0,1);
         if(!missing(o.type)&&!['building','tree'].includes(o.type))throw new RangeError('Unsupported physical obstacle type.');
       }
-      if(f.unresolvedOpenings?.length)issue('unresolved-openings',{floorId:f.floorId},'Unresolved aperture proposals require review.','blocking');
-      for(const d of f.diagnostics||[])if(d.severity==='error')issue('physical-diagnostic',{floorId:f.floorId},d.message||'Resolve physical scene errors.','blocking');
+      for(const o of f.unresolvedOpenings||[])issue('unresolved-openings',
+        {floorId:f.floorId,entityId:o.id??null},
+        (o.id?o.id+': ':'')+(o.reason||'Unresolved aperture proposal requires review.')+
+        ' Repair this opening in Design.','blocking');
+      for(const d of f.diagnostics||[])if(d.level==='error'||d.severity==='error')
+        issue('physical-diagnostic',{floorId:f.floorId,entityId:d.ids?.[0]??null},
+          d.message||'Resolve physical scene errors.','blocking');
       for(const e of f.electrical||[]){
         let point=null;
         const supplied=Object.hasOwn(e,'positionStatus')
@@ -321,7 +333,11 @@
         electrical:f.electrical??[],unresolvedOpenings:f.unresolvedOpenings??[],diagnostics:f.diagnostics??[]});
     }
     return freeze({version:VERSION,projectId:scene.projectId,revision:scene.revision,
-      sourceFingerprint:scene.inputFingerprint??null,physicalFingerprint:fingerprint(physical),floors,rooms,walls,openings,electrical,findings});
+      sourceFingerprint:scene.inputFingerprint??null,physicalFingerprint:fingerprint({
+        floors:physical,
+        unresolvedFloors:(scene.diagnostics||[]).filter(d=>own(floorProblems,d.code))
+          .map(d=>pick(d,['code','ownerId','message']))
+      }),floors,rooms,walls,openings,electrical,findings});
   }
   function createStudy(scene,value,options={}){
     keys(options,['expectedPhysicalFingerprint'],'options');json(options);

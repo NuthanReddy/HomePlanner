@@ -334,4 +334,4 @@ formulas rather than inventing a unit rate.
 - [Private DNS pricing](https://azure.microsoft.com/en-us/pricing/details/dns/)
 
 Related: [architecture/resource inventory](ARCHITECTURE.md) and
-[implemented platform boundaries](docs/python-react-platform.md).
+[implemented platform boundaries](docs/platform/python-react-platform.md).

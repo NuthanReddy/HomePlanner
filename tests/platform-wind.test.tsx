@@ -3,7 +3,7 @@ import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { WindStudy, WindPlot, emptyWindDraft, windInputs } from '../src/platform/WindStudy'
-import { calculateWind, parseWind, type WindResult } from '../src/platform/wind-api'
+import { calculateWind, fetchWindWeather, parseWind, type WindResult } from '../src/platform/wind-api'
 import type { WorkspaceRecord } from '../src/platform/native-api'
 
 function fixture():WindResult {
@@ -104,4 +104,20 @@ test('empty-filter and missing-wind remain different from valid calm zero',()=>{
     const output=renderToStaticMarkup(<WindPlot response={response}/>)
     assert.match(output,status==='empty-filter'?/No records match/:status==='missing-wind'?/Missing data are not zero/:/0.00 m\/s/)
   }
+})
+test('explicit historical fetch is version/CSRF bound and returns a reusable session JSON series',async()=>{
+  const original=globalThis.fetch,owner={project_id:'wind-project',version:4}
+  try {
+    globalThis.fetch=async(path,options)=>{
+      assert.equal(path,'/api/v1/projects/wind-project/workspace/wind/weather')
+      assert.equal((options?.headers as Record<string,string>)['X-CSRF-Token'],'test-csrf')
+      assert.deepEqual(JSON.parse(String(options?.body)),{expected_version:4,year:2024,acknowledge_open_meteo:true})
+      return Response.json({...owner,format:'json',text:'{"records":[]}',filename:'open-meteo-era5-2024.json'})
+    }
+    assert.equal((await fetchWindWeather(owner,2024,'test-csrf')).format,'json')
+    for(const patch of [{version:5},{project_id:'other'},{format:'epw'},{text:''},{text:'x'.repeat(6*1024*1024+1)}]) {
+      globalThis.fetch=async()=>Response.json({...owner,format:'json',text:'{}',filename:'weather.json',...patch})
+      await assert.rejects(fetchWindWeather(owner,2024,'test-csrf'),/Stale|Invalid/)
+    }
+  } finally {globalThis.fetch=original}
 })

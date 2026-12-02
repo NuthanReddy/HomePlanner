@@ -86,6 +86,13 @@
 .hp-editor .hp-editor-input:disabled { opacity: .6; cursor: not-allowed; }
 .hp-editor .hp-editor-input[aria-invalid="true"] { border-color: var(--bad); }
 .hp-editor-object-select { text-overflow: ellipsis; }
+.hp-editor-compat-select { position:absolute!important; width:1px!important; height:1px!important; padding:0!important; margin:-1px!important; overflow:hidden!important; clip:rect(0,0,0,0); white-space:nowrap; }
+.hp-editor-object-gallery { display:grid; gap:12px; }
+.hp-editor-object-group-title { margin:0 0 6px; font-size:12px; color:var(--dim); }
+.hp-editor-object-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.hp-editor .hp-editor-object-tile { display:grid; justify-items:center; align-content:center; gap:6px; padding:8px 4px; min-height:64px; min-width:0; margin:0; font-size:11px; overflow-wrap:anywhere; text-align:center; }
+.hp-editor-object-tile [data-component-icon] { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
+.hp-editor-object-tile[aria-pressed="true"] { border-color:var(--acc); color:var(--acc); background:var(--panel2); }
 .hp-editor-field { min-width: 0; margin: 5px 0; }
 .hp-editor-field-error {
   display: block;
@@ -182,6 +189,7 @@
   box-sizing: border-box;
   padding: 18px;
   background: rgba(0, 0, 0, .62);
+  color: var(--txt, #24292f);
 }
 .hp-editor-modal-dialog {
   box-sizing: border-box;
@@ -190,6 +198,8 @@
   margin: 0;
   padding: 18px;
   overflow: auto;
+  background: var(--panel, #fff);
+  border-color: var(--warn, #9a6700);
   box-shadow: 0 18px 55px rgba(0, 0, 0, .42);
 }
 .hp-editor-subheading { margin: 0 0 6px; font-size: 12px; }
@@ -205,4 +215,8 @@
 @media (forced-colors: active) {
   .hp-editor-button:disabled, .hp-editor-button[aria-disabled="true"] { color: GrayText; opacity: 1; }
   .hp-editor .hp-editor-input[aria-invalid="true"], .hp-editor-alert, .hp-editor-warning { border-style: dashed; }
+}
+.native-design #roomPlan[data-paste-kind],
+#roomPlan[data-paste-kind] {
+  cursor: crosshair;
 }

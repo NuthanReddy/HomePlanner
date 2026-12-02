@@ -83,7 +83,7 @@ function controllerFixture(initial = []) {
   let project = {
     schemaVersion: 1, id: 'local-project', revision: 0, activeFloorId: 'ground',
     floors: [{ id: 'ground', name: 'Ground', electrical: clone(initial) }, { id: 'upper', name: 'Upper', electrical: [] }],
-    electrical: clone(initial)
+    electrical: clone(initial), electricalPlans: []
   };
   let selection = null, scene = sceneFixture(), undo = [], redo = [];
   const listeners = new Set(), commands = [];
@@ -91,13 +91,14 @@ function controllerFixture(initial = []) {
   const api = {
     commands,
     getProject: () => freeze(clone(project)),
-    getScene: () => freeze({ ...clone(scene), electrical: clone(project.electrical) }),
+    getScene: () => freeze({ ...clone(scene), electrical: clone(project.electrical), electricalPlans: clone(project.electricalPlans || []) }),
     getSelection: () => selection,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     select(value) { selection = value ? freeze({ ...value }) : null; emit('selection'); },
     execute(command) {
       commands.push(clone(command)); undo.push(clone(project)); redo = [];
       if (command.type === 'set-electrical') project.electrical = clone(command.value);
+      else if (command.type === 'set-electrical-plans') project.electricalPlans = clone(command.value);
       else if (command.type === 'select-floor') {
         project.floors.find(floor => floor.id === project.activeFloorId).electrical = clone(project.electrical);
         project.activeFloorId = command.id;
@@ -794,4 +795,122 @@ test('geometry fingerprints ignore selection/point edits but include doors, wall
   scene.walls[0].solidSegments = [{ startM: 0, endM: 6 }];
   scene.walls[0].solidSections = [{ startM: 0, endM: 6, sillM: 0, heightM: 2.8 }];
   assert.notEqual(Electrical.geometryFingerprint(scene), key);
+});
+
+function deviceFixture(overrides = {}) {
+  return { version: 1, id: 'ground:electrical-plan:work', floorId: 'ground', kind: 'device', category: 'workstation',
+    label: 'Reviewed home workstation need', roomId: 'ground:bedroom', furnitureId: null,
+    activity: 'work', needs: ['power', 'data', 'control'], pointIds: [], note: 'Product inventory and service access not supplied.', ...overrides };
+}
+
+function connectionFixture(scene, overrides = {}) {
+  return { version: 1, id: 'ground:electrical-plan:connection', floorId: 'ground', kind: 'connection',
+    label: 'Workstation power intent', connectionKind: 'power', fromPointId: 'ground:electrical:one',
+    toPointId: 'ground:electrical:two', waypoints: [], elevationM: null, note: '',
+    geometryFingerprint: Electrical.geometryFingerprint(scene), ...overrides };
+}
+
+test('device inventory never invents appliances, physical activity locations, ratings or ports', () => {
+  const scene = sceneFixture(), device = deviceFixture();
+  scene.electricalPlans = [device];
+  const before = clone(scene), review = Electrical.reviewPlan(device, freeze(scene), Model);
+  assert.equal(review.path, null);
+  assert(review.checks.some(c => c.code === 'device-position-unknown'));
+  assert.equal(review.checks.filter(c => c.code === 'device-port-missing').length, 3);
+  const projected = Electrical.activityEndpoints(scene, [], Model);
+  assert.equal(projected.length, 1);
+  assert.equal(projected[0].position, null);
+  assert.equal(projected[0].access, null);
+  assert.equal(projected[0].furnitureId, null);
+  assert(Object.isFrozen(projected[0].findings));
+  assert.deepEqual(scene, before);
+});
+
+test('shared access projection keeps explicit furniture references, point IDs, connection kinds and nullable functional evidence', () => {
+  const scene = sceneFixture(), bed = addBed(scene);
+  scene.electrical = [pointFixture({ connectionKind: 'data', elevationM: null, inputs: { furnitureId: bed.id } })];
+  scene.electricalPlans = [deviceFixture({ furnitureId: bed.id, pointIds: [scene.electrical[0].id], needs: ['data'] })];
+  const rows = Electrical.activityEndpoints(freeze(scene), scene.electrical, Model);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].connectionKind, 'data');
+  assert.equal(rows[0].furnitureId, bed.id);
+  assert.equal(rows[0].position.z, null);
+  assert.equal(rows[0].access.reachMinM, null);
+  assert.equal(rows[1].furnitureId, bed.id);
+  assert.equal(rows[1].position, null);
+  assert(rows[1].findings.some(c => c.code === 'device-connectivity-unknown'));
+  assert(Object.isFrozen(rows[0].access));
+});
+
+test('plan save is one Undo entry, preserves other records/metadata and retains orphaned references only when unchanged', () => {
+  const api = controllerFixture(), device = deviceFixture({ vendorNotes: { reviewed: false } });
+  Electrical.savePlan(api, device, Model);
+  assert.equal(api.getProject().revision, 1);
+  assert.equal(api.commands[0].type, 'set-electrical-plans');
+  assert.equal(api.getProject().electrical.length, 0);
+  api.undo(); assert.deepEqual(api.getProject().electricalPlans, []);
+  api.redo(); assert.deepEqual(api.getProject().electricalPlans[0], device);
+  const text = api.exportProject(); api.importProject(text);
+  assert.deepEqual(api.getProject().electricalPlans[0].vendorNotes, device.vendorNotes);
+  assert.throws(() => Electrical.savePlan(api, { ...device, furnitureId: 'ground:missing' }, Model), /current furnitureId/);
+  api.importProject(JSON.stringify({ ...api.getProject(), electricalPlans: [{ ...device, furnitureId: 'ground:missing' }] }));
+  Electrical.savePlan(api, { ...api.getProject().electricalPlans[0], label: 'Retained unresolved equipment' }, Model);
+  assert.equal(api.getProject().electricalPlans[0].furnitureId, 'ground:missing');
+});
+
+test('connection-only records do not fabricate routes or compatibility; supplied paths retain missing and stale evidence', () => {
+  const scene = sceneFixture();
+  scene.electrical = [pointFixture({ connectionKind: 'power' }), pointFixture({ id: 'ground:electrical:two', connectionKind: 'data', anchor: { offsetM: 4 } })];
+  let record = connectionFixture(scene), review = Electrical.reviewPlan(record, scene, Model);
+  assert.equal(review.path, null);
+  assert(review.checks.some(c => c.code === 'connection-route-unknown'));
+  assert(review.checks.some(c => c.code === 'connection-kind-unconfirmed' && c.status === 'warning'));
+  record = { ...record, waypoints: [{ x: 1, y: 1 }, { x: 4, y: 1 }] };
+  review = Electrical.reviewPlan(record, scene, Model);
+  assert.deepEqual(review.path, [{ x: 1, y: .1 }, { x: 1, y: 1 }, { x: 4, y: 1 }, { x: 4, y: .1 }]);
+  assert(review.checks.some(c => c.code === 'route-height-unknown'));
+  assert(!review.checks.some(c => c.code === 'connection-geometry-changed'));
+  scene.rooms[0].usableRegions = [{ x: 0, y: 0, w: 2, h: 5 }, { x: 2, y: 0, w: 4, h: .5 }];
+  scene.rooms.push({ id: 'ground:lift', type: 'lift', reservesSpace: true, rect: { x: 2, y: .5, w: 4, h: 4.5 },
+    usableRegions: [{ x: 2, y: .5, w: 4, h: 4.5 }], reservationFootprint: { x: 2, y: .5, w: 4, h: 4.5 } });
+  review = Electrical.reviewPlan(record, scene, Model);
+  assert(review.checks.some(c => c.code === 'route-outside-usable'));
+  assert(review.checks.some(c => c.code === 'connection-geometry-changed'));
+  scene.walls[0].removed = true;
+  assert.equal(Electrical.reviewPlan(record, scene, Model).path, null);
+  assert.match(Electrical.renderDiagram(scene, scene.electrical), /unsupported draft/);
+});
+
+test('exact route domains catch concave notches, empty regions and reservations between valid endpoints', () => {
+  const regions = [{ x: 0, y: 0, w: 2, h: 4 }, { x: 2, y: 0, w: 2, h: 1 }];
+  assert.equal(Electrical.segmentInRegions({ x: 1, y: 3 }, { x: 3, y: .5 }, regions), false);
+  assert.equal(Electrical.segmentInRegions({ x: 1, y: .5 }, { x: 3, y: .5 }, regions), true);
+  assert.equal(Electrical.segmentInRegions({ x: 1, y: .5 }, { x: 3, y: .5 }, []), false);
+  assert.equal(Electrical.segmentInRegions({ x: 1, y: .5 }, { x: 3, y: .5 }, [{}]), null);
+  assert.equal(Electrical.segmentInRegions({ x: .5, y: 1 }, { x: 3.5, y: 1 },
+    [{ x: 0, y: 0, w: 1, h: 3 }, { x: 3, y: 0, w: 1, h: 3 }]), false);
+});
+
+test('approach footprints use exact concave/reserved surfaces, not their bounding room rectangle', () => {
+  const scene = sceneFixture();
+  scene.rooms[0].usableRegions = [{ x: 0, y: 0, w: 2, h: 5 }];
+  const point = pointFixture({ anchor: { offsetM: 3 }, inputs: { approachWidthM: 1, approachDepthM: 1 } });
+  assert(check(Electrical.reviewPoint(point, scene, Model), 'approach-outside-usable'));
+  scene.rooms[0].usableRegions = [];
+  assert(check(Electrical.reviewPoint(point, scene, Model), 'approach-outside-usable'));
+});
+
+test('planning form parses explicit zero separately from null and rejects incomplete waypoint rows without clamping', () => {
+  const values = { kind: 'connection', label: 'Network', connectionKind: 'data', fromPointId: 'a', toPointId: 'b',
+    waypoints: '1,2\n3,4', routeElevationM: '', note: '' };
+  const form = { elements: { namedItem: name => ({ value: values[name] || '' }) } }, scene = sceneFixture();
+  let record = Electrical.readPlanningForm(form, scene, null, 'new');
+  assert.equal(record.elevationM, null);
+  assert.deepEqual(record.waypoints, [{ x: 1, y: 2 }, { x: 3, y: 4 }]);
+  values.routeElevationM = '0'; record = Electrical.readPlanningForm(form, scene, null, 'new');
+  assert.equal(record.elevationM, 0);
+  values.waypoints = '1,';
+  assert.throws(() => Electrical.readPlanningForm(form, scene, null, 'new'), /exactly two finite/);
+  assert(Electrical.validatePlan(deviceFixture({ needs: ['power', 'power'] }), 'ground').length);
+  assert(Electrical.validatePlan(connectionFixture(scene, { connectionKind: 'mixed-mains-data' }), 'ground').length);
 });

@@ -32,7 +32,7 @@
     }
     try{
       validate(request);
-      scope.importScripts('planner-regions.js','planner-features.js','planner-model.js','planner-projection.js','building-physics.js','planner-light.js');
+      scope.importScripts('planner-regions.js','planner-corridors.js','planner-features.js','planner-model.js','planner-projection.js','building-physics.js','planner-light.js');
       const options={};
       if(own(request,'expectedPhysicalFingerprint'))options.expectedPhysicalFingerprint=request.expectedPhysicalFingerprint;
       const study=scope.HomePlannerLight.createStudy(request.scene,request.config,options);

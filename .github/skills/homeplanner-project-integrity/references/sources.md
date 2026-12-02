@@ -36,10 +36,10 @@ registered a newly written package. This package grants no tool preapprovals.
 
 ## Local evidence to inspect
 
-- `docs\project-model.md`: authoritative source, coordinate frames and identities.
-- `docs\local-persistence.md`: opt-in saving, transaction completion, conflicts
+- `docs\model\project-model.md`: authoritative source, coordinate frames and identities.
+- `docs\model\local-persistence.md`: opt-in saving, transaction completion, conflicts
   and recovery.
-- `docs\drawing-foundation.md`: versioned optional records and unresolved hosts.
+- `docs\drawings\drawing-foundation.md`: versioned optional records and unresolved hosts.
 - `tests\planner-storage.test.cjs`: the application's actual persistence cases.
 
 Read source applicability again when changing semantics; do not copy a generic

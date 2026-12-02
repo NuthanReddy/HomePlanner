@@ -36,7 +36,7 @@ opt-in legacy fee breakdowns and size/aspect/split comparisons are implemented,
 but this document is not yet canonical room geometry. Current fee/legal
 verification, native 2D/3D editing and room-based Environment engines remain
 staged. See the
-[completed scope and limits](docs/python-react-platform.md#native-site-migration-first-stage).
+[completed scope and limits](docs/platform/python-react-platform.md#native-site-migration-first-stage).
 
 **Analysis does not generate alternatives.** Run study analyzes the existing
 authored plan only. Explicit Design AI assistance or **Generate alternate optimal
@@ -319,10 +319,10 @@ phone can receive OTPs.
 
 ## 11. References and related repository documents
 
-- [Platform setup and current implementation boundaries](docs/python-react-platform.md)
+- [Platform setup and current implementation boundaries](docs/platform/python-react-platform.md)
 - [Deployment preparation record](.azure/deployment-plan.md)
-- [Canonical incumbent project contracts](docs/project-model.md)
-- [Constraint-first AI floor-plan roadmap](docs/plan/ai-floor-plan-generator.md)
+- [Canonical incumbent project contracts](docs/model/project-model.md)
+- [Constraint-first AI floor-plan roadmap](docs/plans/ai-floor-plan-generator.md)
 - [Azure Container Apps Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs)
 - [Azure SQL Database free offer](https://learn.microsoft.com/en-us/azure/azure-sql/database/free-offer)
 - [Azure SQL private endpoints](https://learn.microsoft.com/en-us/azure/azure-sql/database/private-endpoint-overview)

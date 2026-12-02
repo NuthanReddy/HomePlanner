@@ -2,8 +2,9 @@ import json
 import shutil
 import subprocess
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from alembic import command
@@ -13,8 +14,9 @@ from pydantic import ValidationError
 
 from backend.api import create_app
 from backend.config import Settings
-from backend.wind import FIELDS, WindInput, WeatherError, calculate_wind, parse_epw, parse_json
+from backend.wind import FIELDS, WindInput, WindFetchInput, WeatherError, calculate_wind, fetch_wind_weather, parse_epw, parse_json
 from backend.workspace import Site
+import python_analysis
 from test_platform_api import RecordingSms
 
 
@@ -43,7 +45,111 @@ def epw(per_hour=1):
     return "\n".join(headers + [",".join(record)])
 
 
+def archive(year=2024):
+    start = datetime(year, 1, 1, tzinfo=timezone.utc).timestamp()
+    hours = int((datetime(year+1, 1, 1, tzinfo=timezone.utc).timestamp()-start)/3600)
+    return {
+        "timezone": "GMT", "utc_offset_seconds": 0, "latitude": 17.25, "longitude": 78.5, "elevation": 500,
+        "hourly_units": {"time": "unixtime", "wind_speed_10m": "m/s", "wind_direction_10m": "°",
+                         "temperature_2m": "°C", "relative_humidity_2m": "%", "surface_pressure": "hPa",
+                         "direct_normal_irradiance": "W/m²", "diffuse_radiation": "W/m²", "shortwave_radiation": "W/m²"},
+        "hourly": {"time": [start+i*3600 for i in range(hours)], "wind_speed_10m": [2]*hours,
+                   "wind_direction_10m": [90]*hours, "temperature_2m": [25]*hours,
+                   "relative_humidity_2m": [50]*hours, "surface_pressure": [950]*hours,
+                   "direct_normal_irradiance": [0]*hours, "diffuse_radiation": [0]*hours, "shortwave_radiation": [0]*hours},
+    }
+
+
 class WindTests(unittest.TestCase):
+    def test_archive_uses_existing_bounded_transport_without_ambient_credentials(self):
+        factory = MagicMock()
+        session = factory.return_value.__enter__.return_value
+        response = session.get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.headers = {"Content-Type": "application/json"}
+        response.iter_content.return_value = [json.dumps(archive()).encode()]
+        value = WindFetchInput(expected_version=0, year=2024, acknowledge_open_meteo=True)
+        with patch("python_analysis.requests.Session", factory):
+            fetch_wind_weather(Site(latitude=17, longitude=78), value)
+        self.assertFalse(session.trust_env)
+        kwargs = session.get.call_args.kwargs
+        self.assertFalse(kwargs["allow_redirects"])
+        self.assertTrue(kwargs["stream"])
+        self.assertEqual(kwargs["headers"]["Accept-Encoding"], "identity")
+        response.iter_content.assert_called_once_with(chunk_size=8192)
+        for status, expected in ((429, 429), (302, 502), (500, 502)):
+            response.status_code = status
+            with patch("python_analysis.requests.Session", factory), self.assertRaises(python_analysis.AnalysisError) as caught:
+                fetch_wind_weather(Site(latitude=17, longitude=78), value)
+            self.assertEqual(caught.exception.status, expected)
+        response.status_code = 200
+        response.iter_content.return_value = [b"NaN"]
+        with patch("python_analysis.requests.Session", factory), self.assertRaises(python_analysis.AnalysisError):
+            fetch_wind_weather(Site(latitude=17, longitude=78), value)
+
+    def test_location_retrieval_feeds_existing_calculation_with_provenance_and_unknowns(self):
+        raw = archive()
+        raw["hourly"]["wind_speed_10m"][0] = None
+        raw["hourly"]["wind_direction_10m"][1] = None
+        site = Site(latitude=17.4, longitude=78.4, time_zone="Asia/Kolkata")
+        with patch("python_analysis.read_open_meteo", return_value=raw) as read:
+            fetched = fetch_wind_weather(site, WindFetchInput(expected_version=0, year=2024, acknowledge_open_meteo=True))
+        endpoint, params = read.call_args.args
+        self.assertEqual(endpoint, "https://archive-api.open-meteo.com/v1/archive")
+        self.assertEqual(params["models"], "era5")
+        self.assertEqual(params["wind_speed_unit"], "ms")
+        self.assertEqual(params["latitude"], 17.4)
+        self.assertEqual(params["start_date"], "2024-01-01")
+        self.assertEqual(params["end_date"], "2024-12-31")
+        self.assertNotIn("obstacles", params)
+        result = calculate_wind(site, WindInput(expected_version=0, **{key: fetched[key] for key in ("format", "text")}))
+        self.assertEqual(result["rose"]["total"], 8784)
+        self.assertEqual(result["rose"]["missingCount"], 2)
+        self.assertEqual(result["rose"]["bins"][4]["count"], 8782)
+        self.assertEqual(result["weather"]["kind"], "reanalysis")
+        self.assertEqual(result["weather"]["source"]["requestedYear"], 2024)
+        self.assertEqual(result["weather"]["latitude"], 17.25)
+        self.assertEqual(result["preview"][0]["pressurePa"], 95000)
+        self.assertEqual(result["weather"]["source"]["windReferenceHeightM"], 10)
+        self.assertTrue(any("surroundings" in text for text in result["weather"]["warnings"]))
+        self.assertEqual(parse_json(fetched["text"])["coverage"]["recordCount"], 8784)
+        changed = calculate_wind(Site(latitude=18, longitude=78), WindInput(
+            expected_version=0, format="json", text=fetched["text"]))
+        self.assertTrue(any("different Site coordinates" in warning for warning in changed["weather"]["warnings"]))
+
+    def test_location_retrieval_prerequisites_and_bad_provider_never_become_success(self):
+        value = WindFetchInput(expected_version=0, year=2024, acknowledge_open_meteo=True)
+        with patch("python_analysis.read_open_meteo") as read:
+            for site in (Site(), Site(latitude=17, longitude=78, weather_source="manual")):
+                with self.assertRaises(WeatherError):
+                    fetch_wind_weather(site, value)
+            with self.assertRaises(WeatherError):
+                fetch_wind_weather(Site(latitude=17, longitude=78), value.model_copy(update={"year": datetime.now().year}))
+            read.assert_not_called()
+        for mutation in ("units", "missing-hour", "duplicate", "null-wind", "clock", "error"):
+            raw = archive(2023)
+            if mutation == "units":
+                raw["hourly_units"]["wind_speed_10m"] = "km/h"
+            elif mutation == "missing-hour":
+                raw["hourly"]["time"].pop()
+            elif mutation == "duplicate":
+                raw["hourly"]["time"][1] = raw["hourly"]["time"][0]
+            elif mutation == "null-wind":
+                raw["hourly"]["wind_speed_10m"] = [None]*8760
+            elif mutation == "clock":
+                raw["utc_offset_seconds"] = 19800
+            else:
+                raw["error"] = True
+            with self.subTest(mutation=mutation), patch("python_analysis.read_open_meteo", return_value=raw):
+                with self.assertRaises(WeatherError):
+                    fetch_wind_weather(Site(latitude=17, longitude=78), value.model_copy(update={"year": 2023}))
+        with self.assertRaises(ValidationError):
+            WindFetchInput(expected_version=0, year=True, acknowledge_open_meteo=True)
+        with self.assertRaises(ValidationError):
+            WindFetchInput(expected_version=0, year=2024, acknowledge_open_meteo=False)
+        with self.assertRaises(ValidationError):
+            WindFetchInput(expected_version=0, year=2024, acknowledge_open_meteo=1)
+
     def test_epw_hour_end_leap_day_units_and_provenance(self):
         result = parse_epw(epw(2))
         record = result["records"][0]
@@ -239,6 +345,36 @@ class WindApiTests(unittest.TestCase):
         with patch("backend.api.calculate_wind", side_effect=changed_site):
             response = self.client.post(self.path + "/wind", json=inputs().model_dump())
         self.assertEqual(response.status_code, 409)
+
+    def test_fetch_authenticated_versioned_session_only_and_stale_completion(self):
+        path = self.path + "/wind/weather"
+        payload = {"expected_version": 0, "year": 2024, "acknowledge_open_meteo": True}
+        with patch("python_analysis.read_open_meteo") as read:
+            self.assertEqual(self.client.post(path, json=payload).status_code, 422)
+            read.assert_not_called()
+        self.client.post(self.path + "/commands", json={"expected_version": 0, "action": "site",
+                          "value": {"latitude": 17, "longitude": 78, "time_zone": "Asia/Kolkata"}})
+        payload["expected_version"] = 1
+        before = self.client.get(self.path).json()
+        with patch("python_analysis.read_open_meteo", return_value=archive()):
+            fetched = self.client.post(path, json=payload)
+        self.assertEqual(fetched.status_code, 200, fetched.text)
+        self.assertEqual(self.client.get(self.path).json(), before)
+        self.assertEqual(fetched.json()["version"], 1)
+        calculation = self.client.post(self.path + "/wind", json={
+            **inputs().model_dump(), "expected_version": 1, "text": fetched.json()["text"]})
+        self.assertEqual(calculation.status_code, 200, calculation.text)
+        self.assertEqual(calculation.json()["result"]["rose"]["total"], 8784)
+        with patch("python_analysis.read_open_meteo") as read:
+            self.assertEqual(self.client.post(path, json={**payload, "expected_version": 0}).status_code, 409)
+            self.assertEqual(self.client.post(path, json={**payload, "acknowledge_open_meteo": False}).status_code, 422)
+            self.assertEqual(self.client.post(path, json=payload, headers={"x-csrf-token": "wrong"}).status_code, 403)
+            read.assert_not_called()
+        def changed(*_args, **_kwargs):
+            self.client.post(self.path + "/commands", json={"expected_version": 1, "action": "site", "value": {"latitude": 18}})
+            return archive()
+        with patch("python_analysis.read_open_meteo", side_effect=changed):
+            self.assertEqual(self.client.post(path, json=payload).status_code, 409)
 
 
 if __name__ == "__main__":

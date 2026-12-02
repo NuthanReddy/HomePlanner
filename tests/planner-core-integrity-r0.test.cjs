@@ -300,6 +300,21 @@ test('browser-compatible adapter capture round-trips nested nullable metadata on
   assert.deepEqual(planner.getProject().legacy, before.legacy);
 });
 
+test('optional control presentation defaults do not become authored legacy data', () => {
+  const before = { controls: { corridorW: { value: '4', extension: null } }, manualLayouts: [] };
+  const captured = { controls: {
+    corridorCount: { value: '0' }, corridorW: { value: '4' }, corridorD: { value: '8' },
+  }, manualLayouts: [] };
+  const defaults = { corridorCount: '0', corridorW: '4', corridorD: '8' };
+  assert.deepEqual(preserveLegacyMetadata(before, captured, defaults).controls, before.controls);
+  captured.controls.corridorCount.value = '1';
+  captured.controls.corridorD.value = '10';
+  assert.deepEqual(preserveLegacyMetadata(before, captured, defaults).controls, {
+    corridorCount: { value: '1' }, corridorW: { value: '4', extension: null }, corridorD: { value: '10' },
+  });
+  assert.deepEqual(before.controls, { corridorW: { value: '4', extension: null } });
+});
+
 for (const kind of ['door', 'window']) for (const custom of [false, true])
   test(`${custom ? 'custom' : 'generated'} ${kind} deletion suppresses only its physical aperture and survives Undo, Redo, JSON and floors`, () => {
     const source = createFixture('multiple-floors').project;

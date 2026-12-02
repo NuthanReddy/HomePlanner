@@ -64,7 +64,7 @@ astronomy implementation or a certification of site conditions.
 
 ## Local validation boundary
 
-`docs\sun-path.md` and `docs\building-physics.md` describe two different day
+`docs\analysis\solar\sun-path.md` and `docs\analysis\building-physics.md` describe two different day
 quantities: astronomical event duration and sampled direct-beam-equivalent house
 sunlight. Whole-house side screens require net-plot-relative gaps; their unknown
 widths are an explicit full-side approximation. Preserve unmodeled geometry,

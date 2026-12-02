@@ -184,18 +184,28 @@ def _weather_failure(message, code="weather_invalid_response", status=502):
     return AnalysisError(message + " Previous weather and airflow inputs were not replaced.", code, status)
 
 
-def _read_current_weather(latitude, longitude):
+def _read_current_weather(latitude, longitude, *, include_wind=False):
     params = {
         "latitude": latitude, "longitude": longitude,
         "current": "temperature_2m,relative_humidity_2m,surface_pressure",
         "temperature_unit": "celsius", "timeformat": "unixtime", "timezone": "GMT", "forecast_days": 1,
     }
-    deadline = monotonic() + 10
+    if include_wind:
+        params["current"] += ",wind_speed_10m,wind_direction_10m"
+        params["wind_speed_unit"] = "ms"
+    return read_open_meteo(OPEN_METEO_URL, params)
+
+
+def read_open_meteo(url, params, *, max_bytes=WEATHER_RESPONSE_BYTES, budget_seconds=10, chunk_size=1):
+    """Fixed-provider callers share bounded, credential-free JSON transport."""
+    if url not in {OPEN_METEO_URL, "https://archive-api.open-meteo.com/v1/archive"}:
+        raise AnalysisError("Unsupported weather provider endpoint.")
+    deadline = monotonic() + budget_seconds
     try:
         with requests.Session() as session:
             # Do not forward ambient netrc credentials, proxy settings or browser cookies.
             session.trust_env = False
-            with session.get(OPEN_METEO_URL, params=params, timeout=(3.05, 6), stream=True,
+            with session.get(url, params=params, timeout=(3.05, 6), stream=True,
                              allow_redirects=False, headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as response:
                 if response.status_code == 429:
                     raise _weather_failure("Open-Meteo's request limit was reached. Try again later.", "weather_rate_limited", 429)
@@ -206,15 +216,14 @@ def _read_current_weather(latitude, longitude):
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise _weather_failure("Open-Meteo returned an unsupported compressed response.")
                 body = bytearray()
-                # Small uncompressed responses: check the elapsed budget even if
-                # a provider drips bytes too slowly to fill a large read buffer.
-                for chunk in response.iter_content(chunk_size=1):
+                # Current weather uses byte reads; series callers use bounded chunks.
+                for chunk in response.iter_content(chunk_size=chunk_size):
                     if monotonic() > deadline:
                         raise requests.Timeout
                     body.extend(chunk)
-                    if len(body) > WEATHER_RESPONSE_BYTES:
-                        raise _weather_failure("Open-Meteo's response exceeded the small current-weather limit.")
-                return json.loads(body)
+                    if len(body) > max_bytes:
+                        raise _weather_failure("Open-Meteo's response exceeded the supported weather size limit.")
+                return json.loads(body, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except requests.Timeout:
         raise _weather_failure("Open-Meteo timed out. Try again later.", "weather_timeout", 504) from None
     except requests.RequestException:
@@ -225,7 +234,7 @@ def _read_current_weather(latitude, longitude):
         raise _weather_failure("Open-Meteo returned invalid JSON weather data.") from None
 
 
-def calculate_current_weather_density(data):
+def calculate_current_weather_density(data, *, include_wind=False):
     """Only this endpoint performs a fixed-provider network lookup; no file/cache writes."""
     _object(data, {"latitude", "longitude", "acknowledgeOpenMeteo"})
     latitude = _number(data.get("latitude"), "latitude", -90, 90)
@@ -235,7 +244,8 @@ def calculate_current_weather_density(data):
                             "external_lookup_not_acknowledged")
     # Do not disclose coordinates if the local calculation dependency is unavailable.
     _dependencies("psychrolib")
-    raw = _read_current_weather(latitude, longitude)
+    raw = (_read_current_weather(latitude, longitude, include_wind=True) if include_wind
+           else _read_current_weather(latitude, longitude))
     try:
         if not isinstance(raw, dict) or raw.get("error"):
             raise ValueError
@@ -258,6 +268,13 @@ def calculate_current_weather_density(data):
         rh = _number(current.get("relative_humidity_2m"), "relative_humidity_2m", 0, 100)
         # Never substitute pressure_msl or a standard-atmosphere density.
         pressure = _number(current.get("surface_pressure"), "surface_pressure", 10, 1200) * 100
+        wind_speed = wind_direction = None
+        if include_wind:
+            if units.get("wind_speed_10m") != "m/s" or units.get("wind_direction_10m") != "°":
+                raise ValueError
+            wind_speed = _number(current.get("wind_speed_10m"), "wind_speed_10m", 0, 150)
+            if wind_speed > 0 or current.get("wind_direction_10m") is not None:
+                wind_direction = _number(current.get("wind_direction_10m"), "wind_direction_10m", 0, 360) % 360
 
         def optional(name, low, high):
             return None if raw.get(name) is None else _number(raw[name], name, low, high)
@@ -292,6 +309,11 @@ def calculate_current_weather_density(data):
             "termsURL": "https://open-meteo.com/en/terms",
         },
     }
+    if include_wind:
+        record.update({"windSpeedMps": wind_speed, "windFromDeg": wind_direction})
+        weather["units"].update({"windSpeedMps": "m/s", "windFromDeg": "deg"})
+        weather["source"]["windReferenceHeightM"] = 10
+        weather["source"]["windMeaning"] = "Regional model wind at 10 m, FROM true north; not facade wind."
     source = {"kind": "weather-record", "label": label, "weatherId": weather["id"],
               "recordTimestamp": record["timestamp"], "timeBasis": time_basis}
     try:

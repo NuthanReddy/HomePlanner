@@ -19,7 +19,7 @@ function localLinks(file){
 
 test('the repository has all requested specialist skill packages',()=>{
   assert.ok(fs.existsSync(directory));
-  const actual=fs.readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.isDirectory())
+  const actual=fs.readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.isDirectory()&&entry.name.startsWith('homeplanner-'))
     .map(entry=>entry.name).sort();
   assert.deepEqual(actual,expected.slice().sort());
 });

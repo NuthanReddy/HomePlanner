@@ -28,11 +28,11 @@ description: "Use when implementing, debugging, reviewing, or explaining HomePla
 - `planner-light-ui.js`: `HomePlannerLightUI.createController`, `mount`,
   `prepareIntervals`; `planner-light-ui.css`: presentation only.
   `sun-model.js`: `HomeSun.resolveLocal`, `position`, `localCandidates`.
-- Read [foundation](../../../docs/light-visualizer.md),
-  [workbench](../../../docs/light-workbench.md), [display](../../../docs/light-display.md),
-  [worker](../../../docs/light-worker.md), [3D](../../../docs/light-3d.md),
-  [physics](../../../docs/building-physics.md), and
-  [project geometry](../../../docs/project-model.md).
+- Read [foundation](../../../docs/analysis/daylight/light-visualizer.md),
+  [workbench](../../../docs/analysis/daylight/light-workbench.md), [display](../../../docs/analysis/daylight/light-display.md),
+  [worker](../../../docs/analysis/daylight/light-worker.md), [3D](../../../docs/analysis/daylight/light-3d.md),
+  [physics](../../../docs/analysis/building-physics.md), and
+  [project geometry](../../../docs/model/project-model.md).
 
 ## Required inputs
 

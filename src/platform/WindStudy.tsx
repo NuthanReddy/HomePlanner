@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from './api'
 import type { WorkspaceRecord } from './native-api'
-import { calculateWind, MAX_WEATHER_BYTES, type WindInputs, type WindResult } from './wind-api'
+import { calculateWind, fetchWindWeather, MAX_WEATHER_BYTES, type WindInputs, type WindResult } from './wind-api'
 
 export type WindDraft={
   format:'epw'|'json';text:string;filename:string;calm_threshold_mps:string;months:number[]
@@ -31,11 +31,14 @@ export function WindPlot({response}:{response:WindResult}) {
   return <>
     <p role="status">{response.result.status==='empty-filter'?'No records match the selected clock/month filters.':
       response.result.status==='missing-wind'?'Selected records have no usable wind evidence. Missing data are not zero wind.':
-      'Imported weather statistics calculated; not a window or ventilation study.'}</p>
+      'Weather-series statistics calculated; not a window or ventilation study.'}</p>
     <dl className="native-results">
       <div><dt>Source / classification</dt><dd>{label} / {weather.kind}</dd></div>
+      <div><dt>Weather grid coordinates</dt><dd>{weather.latitude??'Unknown'}, {weather.longitude??'Unknown'}; not surveyed Site</dd></div>
+      {typeof weather.source.fetchedAtUTC==='string'&&<div><dt>Retrieved UTC</dt><dd>{weather.source.fetchedAtUTC}</dd></div>}
+      {typeof weather.source.requestedLocation==='string'&&<div><dt>Requested Site coordinates</dt><dd>{weather.source.requestedLocation}</dd></div>}
       <div><dt>UTC coverage</dt><dd>{weather.coverage.startUTC} → {weather.coverage.endUTC}</dd></div>
-      <div><dt>Imported / selected / excluded records</dt><dd>{weather.coverage.recordCount} / {rose.total} / {rose.excludedCount}</dd></div>
+      <div><dt>Series / selected / excluded records</dt><dd>{weather.coverage.recordCount} / {rose.total} / {rose.excludedCount}</dd></div>
       <div><dt>Calm / unusable wind records</dt><dd>{rose.calmCount} / {rose.missingCount}</dd></div>
       <div><dt>Mean / maximum valid record speed</dt><dd>{quantity(rose.speedStatistics.meanSpeedMps,'m/s')} / {quantity(rose.speedStatistics.maxSpeedMps,'m/s')}</dd></div>
       <div><dt>Filter clock</dt><dd>{rose.timeBasis}; interval-end timestamps</dd></div>
@@ -82,20 +85,35 @@ export function WindStudy({record,csrf,draft,onChange,blocked}:{
 }) {
   const [result,setResult]=useState<{response:WindResult;draft:WindDraft}|null>(null)
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [fetching,setFetching]=useState(false),[year,setYear]=useState(String(new Date().getUTCFullYear()-1))
   const generation=useRef(0)
   const latest=useRef({id:record.project_id,version:record.version,draft,blocked})
   latest.current={id:record.project_id,version:record.version,draft,blocked}
   useEffect(()=>{
-    generation.current++;setResult(null);setBusy(false);setError('')
+    generation.current++;setResult(null);setBusy(false);setFetching(false);setError('')
     return ()=>{generation.current++}
   },[record.project_id,record.version,draft,blocked])
   function change(value:WindDraft) {
-    generation.current++;setResult(null);setBusy(false);setError('');onChange(value)
+    generation.current++;setResult(null);setBusy(false);setFetching(false);setError('');onChange(value)
+  }
+  async function fetchWeather() {
+    if(blocked||busy||fetching)return
+    const selectedYear=Number(year),token=++generation.current,captured=latest.current
+    setFetching(true);setError('')
+    try {
+      if(!year.trim()||!Number.isInteger(selectedYear)||selectedYear<1940||selectedYear>=new Date().getUTCFullYear())
+        throw new Error('Choose a completed historical year from 1940 onward.')
+      const weather=await fetchWindWeather(record,selectedYear,csrf)
+      if(token!==generation.current||latest.current.id!==captured.id||latest.current.version!==captured.version
+        ||latest.current.draft!==captured.draft||latest.current.blocked)return
+      change({...draft,...weather})
+    } catch(failure){if(token===generation.current)setError(errorMessage(failure))}
+    finally{if(token===generation.current)setFetching(false)}
   }
   async function load(file:File|undefined) {
     if(!file)return
     const token=++generation.current,captured=latest.current
-    setResult(null);setBusy(false);setError('')
+    setResult(null);setBusy(false);setFetching(false);setError('')
     try {
       if(file.size>MAX_WEATHER_BYTES)throw new Error('Weather file exceeds 6 MiB. Keep the original; select a smaller supported series.')
       const text=await file.text()
@@ -106,7 +124,7 @@ export function WindStudy({record,csrf,draft,onChange,blocked}:{
   }
   async function run(event:FormEvent) {
     event.preventDefault()
-    if(busy||blocked)return
+    if(busy||fetching||blocked)return
     const token=++generation.current
     setBusy(true);setResult(null);setError('')
     try {
@@ -118,14 +136,31 @@ export function WindStudy({record,csrf,draft,onChange,blocked}:{
     finally{if(token===generation.current)setBusy(false)}
   }
   const current=result?.response.project_id===record.project_id&&result.response.version===record.version&&result.draft===draft&&!blocked?result.response:null
-  return <section className="wind-study" aria-label="Imported weather wind study">
-    <h2>Wind & windows — imported weather</h2>
-    <p>Explicit local Python weather import and 16-sector wind statistics for workspace revision {record.version}.
-      No automatic fetch, site changes, window invention or ventilation performance claim. A current weather sample is not annual climate.</p>
+  const site=record.document.site
+  const locationReady=Number.isFinite(site.latitude)&&site.latitude!==null&&Number.isFinite(site.longitude)&&site.longitude!==null&&site.weather_source==='location'
+  return <section className="analysis-surface wind-study" aria-label="Weather series wind study">
+    <header className="study-heading"><h2>Weather & wind inputs</h2>
+    <p>Location-based historical weather retrieval or local file import and 16-sector wind statistics for workspace revision {record.version}.
+      No automatic fetch, site changes, window invention or ventilation performance claim. A current weather sample is not annual climate.</p></header>
+    <div className="study-layout"><aside className="study-setup" aria-label="Wind study setup">
     {blocked&&<p role="status">Apply/discard Site drafts and resolve workspace conflicts before calculating Wind.</p>}
+    <fieldset disabled={blocked}><legend>Fetch historical weather for applied Site</legend>
+      <p>Applied coordinates: {site.latitude??'unknown'}, {site.longitude??'unknown'}. Fetch explicitly sends only these coordinates,
+        the chosen year and weather parameters to Open-Meteo. No location detection, geometry or surroundings are sent.</p>
+      {!locationReady&&<p role="status">Apply latitude/longitude and location-based weather in Site &gt; Environment first. File import remains available.</p>}
+      <label>Historical year (UTC hourly samples)<input type="number" min="1940" max={new Date().getUTCFullYear()-1} step="1" value={year}
+        onChange={e=>{generation.current++;setFetching(false);setYear(e.target.value);setError('')}}/></label>
+      <button type="button" disabled={!locationReady||busy||fetching} onClick={()=>{void fetchWeather()}}>
+        {fetching?'Fetching historical weather…':'Fetch location weather series'}</button>
+      <p>Open-Meteo / ECMWF ERA5 reanalysis: a historical model year, not current weather, forecast, TMY or a climate normal.
+        Wind is at 10 m, in m/s, FROM true north. Saved surroundings and windows do not establish local facade wind or pressure.</p>
+      <p>Data: CC BY 4.0 attribution to Open-Meteo and ECMWF ERA5. Free API: non-commercial use, subject to quotas and{' '}
+        <a href="https://open-meteo.com/en/terms" target="_blank" rel="noreferrer">provider terms</a>.
+        Fetch replaces only this session weather draft after success; then Calculate below. It does not apply weather to Design.</p>
+    </fieldset>
     <form onSubmit={run}><fieldset disabled={blocked}><legend>Session weather file and wind filters</legend>
       <label>Choose local EPW or JSON (up to 6 MiB)<input type="file" accept=".epw,.json" onChange={e=>{void load(e.target.files?.[0]);e.target.value=''}}/></label>
-      <p>{draft.filename||'No file selected'}. Selecting a file reads it locally only; Calculate sends it to this application's Python API, not a weather provider.</p>
+      <p>{draft.filename||'No weather series selected'}. Selecting a file reads it locally only; Calculate sends the selected series to this application's Python API, not a weather provider.</p>
       <div className="native-fields">
         <label>File format<select value={draft.format} onChange={e=>change({...draft,format:e.target.value as WindDraft['format']})}><option value="epw">EPW</option><option value="json">Normalized / Open-Meteo hourly JSON</option></select></label>
         <label>Calm threshold (m/s)<input type="number" step="any" min="0" max="150" required value={draft.calm_threshold_mps} onChange={e=>change({...draft,calm_threshold_mps:e.target.value})}/></label>
@@ -144,12 +179,16 @@ export function WindStudy({record,csrf,draft,onChange,blocked}:{
       </fieldset>
       <p>EPW timestamps use source standard-time offset, not DST. JSON needs explicit UTC/offset timestamps and durations.
         Source years are preserved; frequencies count records, not elapsed hours. Start/end may wrap midnight.</p>
-      <button className="primary" disabled={busy||!draft.text.trim()}>{busy?'Calculating imported weather…':'Calculate imported wind & weather'}</button>{' '}
-      <button type="button" onClick={()=>{generation.current++;setBusy(false);setResult(null);setError('')}}>Clear result / ignore pending calculation</button>{' '}
+      <button className="primary" disabled={busy||fetching||!draft.text.trim()}>{busy?'Calculating weather series…':'Calculate wind & weather'}</button>{' '}
+      <button type="button" onClick={()=>{generation.current++;setBusy(false);setFetching(false);setResult(null);setError('')}}>Clear result / ignore pending calculation</button>{' '}
       <button type="button" onClick={()=>change({...draft,text:'',filename:''})}>Clear weather draft</button>
     </fieldset></form>
     <p>Draft files and results are session-only, not durably saved. Navigation does not run a study. Window proposal integration is not included.</p>
     {error&&<p role="alert" className="error">{error}</p>}
-    {current&&<WindPlot response={current}/>}
+    </aside><div className="study-result" aria-label="Wind study results">
+    {current?<WindPlot response={current}/>:<div className="study-empty" role="status"><h3>{busy?'Calculating wind statistics':'Your wind rose'}</h3>
+      <p>Fetch historical weather for the applied Site, or select an EPW/JSON series, then calculate direction frequencies. Filters use the declared source clock or applied Site clock.</p>
+      <p>No window placement or ventilation performance is inferred.</p></div>}
+    </div></div>
   </section>
 }

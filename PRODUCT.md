@@ -50,7 +50,7 @@ under Analyze; Design currently exposes only the pending Layout 2D/3D surface.
 Alternative plans are
 generated only through explicit AI assistance or Generate alternate optimal
 plans; normal analysis uses the existing authored plan. See
-[platform migration](docs/python-react-platform.md).
+[platform migration](docs/platform/python-react-platform.md).
 
 The planned location flow accepts an address, coordinates, or explicitly
 requested browser location, followed by user confirmation of the plot on a map.
@@ -88,7 +88,7 @@ compliance. Do not treat an unknown neighboring building as an empty site.
 - index.html: incumbent navigation, editor, plot analysis and regulatory sources.
 - planner-model.js and planner-bridge.js: current editing and model contracts.
 - environment-ui.js: existing site, weather, context and scenario surfaces.
-- docs/building-performance-roadmap.md: proposed technical architecture.
+- docs/plans/building-performance-roadmap.md: proposed technical architecture.
 
 ## Product Principles
 
@@ -103,7 +103,7 @@ compliance. Do not treat an unknown neighboring building as an empty site.
 The approved Phase 2 implementation groups current tools under those destinations:
 Sun Path is inside Environment, and Prohibited Properties is inside Site's Plot
 Planner. Existing local project/save/floor context is shared; future capabilities
-are not advertised as empty tabs. See `docs/workspace-navigation.md` for the
+are not advertised as empty tabs. See `docs/platform/workspace-navigation.md` for the
 implemented routes and limitations. The brief does not authorize a visual rebrand.
 Cloud hosting, accounts, collaboration roles and professional certification
 workflows are not settled.

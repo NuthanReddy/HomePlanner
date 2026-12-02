@@ -53,7 +53,11 @@
       scene.plot={...scene.floor};
       scene.building=shift(scene.building);
       scene.walls=scene.walls.map(wall=>({...wall,start:shift(wall.start),end:shift(wall.end)}));
-      scene.rooms=scene.rooms.map(room=>({...room,rect:shift(room.rect)}));
+      scene.rooms=scene.rooms.map(room=>({...room,rect:shift(room.rect),
+        ...(room.module?{module:shift(room.module)}:{}),
+        ...(room.outline?{outline:room.outline.map(shift)}:{}),
+        ...(room.usableRegions?{usableRegions:room.usableRegions.map(shift)}:{}),
+        ...(room.reservationFootprint?{reservationFootprint:shift(room.reservationFootprint)}:{})}));
       scene.obstacles=scene.obstacles.map(shift);
       return scene;
     });
@@ -66,7 +70,8 @@
       scenes:scenes.map(scene=>({floorId:scene.floorId,headingDeg:scene.headingDeg,plot:scene.plot,
         building:scene.building,floorElevationM:scene.floorElevationM,wallHeightM:scene.wallHeightM,
         roofThicknessM:scene.roofThicknessM,walls:scene.walls,openings:scene.openings,
-        rooms:scene.rooms.map(room=>({id:room.id,rect:room.rect})),obstacles:scene.obstacles,
+        rooms:scene.rooms.map(room=>({id:room.id,rect:room.rect,outline:room.outline,
+          usableRegions:room.usableRegions,usableAreaM2:room.usableAreaM2})),obstacles:scene.obstacles,
         regulatory:scene.regulatory}))});
   }
 

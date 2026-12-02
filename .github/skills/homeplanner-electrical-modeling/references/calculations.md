@@ -1,7 +1,7 @@
 # Supplied power quantities and spatial envelopes
 
 Checked **17 Sep 2026**. Read [source applicability](sources.md) and the
-[current point-layer contract](../../../../docs/electrical-planning.md).
+[current point-layer contract](../../../../docs/disciplines/electrical/electrical-planning.md).
 HomePlanner presently records/coordinates electrical points, not circuit loads,
 cables, protective devices or a power-system model. These reference formulas
 do not add such fields to `loadCategory` or confer installation authority.
@@ -117,6 +117,6 @@ floor-relative plate bottoms fail rather than being clamped. Overflow fails.
 - [HSE electrical FAQs](https://www.hse.gov.uk/electricity/faq.htm):
   competence and environmental review, not local code adoption.
 
-Preserve the [energy-audit research limits](../../../../docs/research/home-energy-audit-simulator.md)
+Preserve the [energy-audit research limits](../../../../docs/research/calculators/home-energy-audit-simulator.md)
 and [toolchain baseline](../../../../docs/research/building-analysis-toolchain.md):
 energy arithmetic and point drawings are not an audit or engineering certification.

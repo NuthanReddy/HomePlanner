@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { WorkspaceAction } from './WorkspaceAction'
 import { ApiError, errorMessage } from './api'
 import { nativeApi, parseWorkspace, rect, type Costs, type Evaluation, type EvaluationPart, type Site, type WorkspaceRecord } from './native-api'
 import { SurroundingsCanvas } from './SurroundingsCanvas'
+import './surroundings-canvas.css'
 import { PlotInputs, plotNumericKeys, convertLengthDraft } from './PlotInputs'
+import { parseCoordinate } from './coordinates'
+import { PlotResults } from './PlotResults'
+import { WeatherResult } from './WeatherResult'
 import { Utilization } from './Utilization'
 import { CostResults } from './CostResults'
+import { DesignAreaSchedule } from './DesignAreaSchedule'
 import { SolarStudy, emptySolarDraft, type SolarDraft } from './SolarStudy'
+import './analysis-surface.css'
 import { CostInputs, costDraft, costCommand, normalizeCostDraft } from './CostInputs'
 import { MaterialsStudy, materialsDraft, materialsDirty, type MaterialsDraft } from './MaterialsStudy'
 import type { MaterialsDocument } from './materials-api'
@@ -64,7 +71,7 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
   const [solar,setSolar] = useState<SolarDraft>(()=>cache.get(id)?.solar??{...emptySolarDraft})
   const [wind,setWind] = useState<WindDraft>(()=>cache.get(id)?.wind??{...emptyWindDraft,months:[]})
   const [materials,setMaterials] = useState<MaterialsDraft>(()=>cache.get(id)?.materials??materialsDraft())
-  const [section,setSection] = useState('Plot & Feasibility')
+  const [section,setSection] = useState('Plot')
   const [options,setOptions] = useState<Awaited<ReturnType<typeof nativeApi.options>>|null>(null)
   const [evaluation,setEvaluation] = useState<Evaluation|null>(null)
   const [weather,setWeather] = useState<Record<string,unknown>|null>(null)
@@ -168,7 +175,8 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
   async function applyPlot(event:FormEvent) {
     event.preventDefault()
     try {
-      const numeric=Object.fromEntries(siteNumbers.map(key=>[key,number(site[key])]))
+      const numeric=Object.fromEntries(siteNumbers.map(key=>[key,
+        key==='latitude'||key==='longitude'?parseCoordinate(site[key],key):number(site[key])]))
       const value = {
         ...numeric,units:site.units,facing:site.facing,category:site.category,use:site.use,
         stilt:site.stilt==='true',tdr:site.tdr==='true',compounding:site.compounding==='true',custom_setbacks:site.custom_setbacks==='true',
@@ -225,30 +233,39 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
     } catch(failure){setError(errorMessage(failure))}
     finally{setBusy(false)}
   }
-  const visible=workspace==='Site'||workspace==='Analyze'&&['Costs','Utilization','Solar','Materials','Wind & windows'].includes(study)
+  const visible=workspace==='Site'||workspace==='Analyze'&&['Costs','Utilization','Solar','Materials','Airflow','Wind & windows'].includes(study)
   const appliedEvaluation=evaluation?.version===record?.version&&evaluation?.project_id===id?evaluation:null
   const envelope=appliedEvaluation?rect(appliedEvaluation.feasibility.envelope):null
   function numericField(key:string,label:string) {
     return <label key={key}>{label}<input type="number" step="any" value={site[key]??''} onChange={e=>change(key,e.target.value)}/></label>
   }
-  return <div hidden={!visible} className="native-workspace">
-    <div className="actions">
-      <span role="status">{status}{hasDraft?' · Unapplied drafts':''}</span>
-      <button disabled={busy||hasDraft||conflict||!record?.can_undo} onClick={()=>commit('undo',null)}>Undo</button>
-      <button disabled={busy||hasDraft||conflict||!record?.can_redo} onClick={()=>commit('redo',null)}>Redo</button>
-      <button disabled={busy} onClick={reload}>Reload server; keep drafts</button>
+  const historyControls=<div className="workspace-action-group" role="group" aria-label="Site workspace history">
+      <span className="workspace-action-status" role="status" title={`${status}${hasDraft?' · Unapplied drafts':''}`}>
+        Site {record?`r${record.version}`:''}{hasDraft?' · Drafts':conflict?' · Conflict':''}
+        <span className="visually-hidden"> · {status}</span>
+      </span>
+      <WorkspaceAction action="undo" label="Undo Site workspace change" disabled={busy||hasDraft||conflict||!record?.can_undo} onClick={()=>commit('undo',null)}/>
+      <WorkspaceAction action="redo" label="Redo Site workspace change" disabled={busy||hasDraft||conflict||!record?.can_redo} onClick={()=>commit('redo',null)}/>
+      <WorkspaceAction action="reload" label="Reload server; keep drafts" disabled={busy} onClick={reload}/>
       {hasDraft&&<button disabled={busy} onClick={()=>{if(record){setSite(siteDraft(record.document.site));setCosts(costDraft(record.document.costs));setMaterials(materialsDraft(record.document.materials))}}}>Discard unapplied drafts</button>}
+    </div>
+  return <>
+    <div hidden={!visible} className="native-workspace">
+    <div className="site-workspace-tools">
+      {workspace==='Site'&&<nav className="local-tabs" aria-label="Site sections">{['Plot','Environment','Regulatory Sources'].map(item=><button key={item} aria-current={item===section?'page':undefined} onClick={()=>setSection(item)}>{item}</button>)}</nav>}
+      {historyControls}
     </div>
     {error&&<p role="alert" className="error">{error}</p>}
     {sharedStatus&&<p role="status">{sharedStatus}</p>}
     {conflict&&<p>Saving is blocked until you reload the server version and review your retained draft.</p>}
     {hasDraft&&<p>Results and drawings below use the last <strong>applied</strong> revision, not these drafts. Apply or discard drafts before Undo/Redo.</p>}
-    {workspace==='Site'&&<nav className="local-tabs" aria-label="Site sections">{['Plot & Feasibility','Environment','Regulatory sources'].map(item=><button key={item} aria-current={item===section?'page':undefined} onClick={()=>setSection(item)}>{item}</button>)}</nav>}
     {record&&<>
-      <section hidden={workspace!=='Analyze'||study!=='Wind & windows'}>
+      <section hidden={workspace!=='Analyze'||!['Airflow','Wind & windows'].includes(study)}>
+        <details className="airflow-weather-history"><summary>Weather & wind · historical series and wind rose</summary>
         <button disabled={!planner||busy||conflict||!wind.text.trim()} onClick={()=>shareEnvironment('weather')}>Use imported weather in all Design studies</button>
-        <p>Reuses this selected file without re-entry. Current model weather samples are not a time series.</p>
+        <p>Optional historical weather inputs for the Airflow study below. Sharing is explicit and Undoable; current model weather samples and a historical wind rose are not interchangeable.</p>
         <WindStudy record={record} csrf={csrf} draft={wind} onChange={setWind} blocked={busy||conflict||hasSiteDraft}/>
+        </details>
       </section>
       <section hidden={workspace!=='Analyze'||study!=='Materials'}>
         <button disabled={!planner||busy||conflict||hasMaterialsDraft} onClick={()=>shareEnvironment('materials')}>Use saved Materials in all Design studies</button>
@@ -258,13 +275,13 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
       <section hidden={workspace!=='Analyze'||study!=='Solar'}>
         <SolarStudy record={record} csrf={csrf} draft={solar} onChange={setSolar} blocked={busy||conflict||hasSiteDraft} planner={planner} onCurrentResultChange={onSolarResultChange}/>
       </section>
-      <section hidden={workspace!=='Site'||section!=='Plot & Feasibility'}>
-        <h2>Plot & Feasibility</h2>
+      <section hidden={workspace!=='Site'||section!=='Plot'}>
+        <h2>Plot</h2>
         <p>GHMC / HMDA rectangular scenarios using retained GO 168 and GO 95 rules. Reference scenarios, not a sanctioned plan. Dimensions and location remain explicit; no room layout is generated or replaced.</p>
         <div className="plot-layout">
         <PlotInputs id={id} csrf={csrf} value={site} disabled={busy||conflict} locating={locating} onChange={change} onUnits={changeUnits} onSubmit={applyPlot} onDetect={detect}/>
         <div className="plot-output">
-        <h2>Applied site plan</h2>
+        <h2>Applied Site Plan</h2>
         {envelope&&<svg className="site-plan" viewBox={`-2 -3 ${(rect(appliedEvaluation?.feasibility.gross)?.width??0)+4} ${(rect(appliedEvaluation?.feasibility.gross)?.depth??0)+5}`} role="img" aria-label="Gross plot, net boundary and required setback envelope">
           <title>North-up rectangular site scenario; not a building layout</title>
           {(['gross','net','envelope'] as const).map((key,index)=>{
@@ -272,44 +289,55 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
           })}
           <text x={0} y={-1} fontSize="1">North ↑ · envelope, not a building</text>
         </svg>}
-        <Findings value={appliedEvaluation?.feasibility}/>
+        <PlotResults value={appliedEvaluation?.feasibility}/>
         </div></div>
       </section>
       <section hidden={workspace!=='Site'||section!=='Environment'}>
-        <h2>Environment</h2><p>Latitude, longitude and device detection are under Plot & Feasibility.</p>
-        <form onSubmit={e=>{e.preventDefault();void commit('site',{weather_source:site.weather_source as Site['weather_source']},['weather_source'])}}>
-          <fieldset disabled={busy||conflict}><legend>Time and weather source</legend><div className="native-fields">
-            <p>Site time zone: <strong>{record.document.site.latitude===null||record.document.site.longitude===null
-              ? 'Apply latitude and longitude to determine the time zone'
-              : record.document.site.time_zone ? options?.time_zone_labels[record.document.site.time_zone]??record.document.site.time_zone : 'Unknown — apply plot inputs to resolve'}</strong></p>
-            <label>Weather source<select aria-label="Weather source" value={site.weather_source} onChange={e=>{change('weather_source',e.target.value);weatherGeneration.current++;setWeather(null)}}><option value="location">From applied location (default)</option><option value="manual">Imported weather time series</option></select></label>
-          </div><p>The time zone is determined offline from geographic boundaries when you apply plot coordinates. Existing saved zones remain unchanged until Apply. Offsets shown are current; studies use the IANA zone for their actual date, including daylight saving.</p><button>Apply weather settings</button></fieldset>
-        </form>
-        <p>Location weather is the default source, not automatic background access. Fetch sends only your applied coordinates to Open-Meteo. The current model sample is session-only, not measured or an annual weather dataset. Free endpoint use is non-commercial; provider terms apply. Imported legacy EPW/JSON data is untouched.</p>
-        <button disabled={busy||hasSiteDraft||record.document.site.weather_source!=='location'||record.document.site.latitude===null||record.document.site.longitude===null}
-          onClick={fetchWeather}>Fetch current weather — send saved coordinates to Open-Meteo</button>
-        {weather&&<pre className="analysis-result">{JSON.stringify(weather,null,2)}</pre>}
-        <p>Weather file: {wind.filename||'none selected in Analyze > Wind & windows'}. Imported records can be reused by all Design studies.</p>
-        <button disabled={!planner||busy||conflict||!wind.text.trim()} onClick={()=>shareEnvironment('weather')}>Use imported weather in all Design studies</button>
+        <h2>Environment</h2>
         <SurroundingsCanvas site={record.document.site} envelope={envelope} busy={busy||conflict}
           onAdd={async object=>!!await commit('site',{obstacles:record.document.site.obstacles.some(item=>item.id===object.id)
             ?record.document.site.obstacles.map(item=>item.id===object.id?object:item)
             :[...record.document.site.obstacles,object]})}
           onRemove={objectId=>{void commit('site',{obstacles:record.document.site.obstacles.filter(object=>object.id!==objectId)})}}/>
+        <section className="environment-weather" aria-label="Time and weather">
+        <form onSubmit={e=>{e.preventDefault();void commit('site',{weather_source:site.weather_source as Site['weather_source']},['weather_source'])}}>
+          <fieldset disabled={busy||conflict}><legend>Time &amp; Weather Source</legend><div className="environment-weather-controls">
+            <p className="environment-timezone">Site time zone<br/><strong>{record.document.site.latitude===null||record.document.site.longitude===null
+              ? 'Apply latitude and longitude to determine the time zone'
+              : record.document.site.time_zone ? options?.time_zone_labels[record.document.site.time_zone]??record.document.site.time_zone : 'Unknown — apply plot inputs to resolve'}</strong></p>
+            <label>Weather source<select aria-label="Weather source" value={site.weather_source} onChange={e=>{change('weather_source',e.target.value);weatherGeneration.current++;setWeather(null)}}><option value="location">From applied location (default)</option><option value="manual">Imported weather time series</option></select></label>
+            <button>Apply weather settings</button>
+            <button type="button" disabled={busy||hasSiteDraft||record.document.site.weather_source!=='location'||record.document.site.latitude===null||record.document.site.longitude===null}
+          onClick={fetchWeather}>Fetch weather — sends coordinates to Open-Meteo</button>
+          </div></fieldset>
+        </form>
+        {weather&&<WeatherResult value={weather}/>}
+        <div className="environment-weather-import"><p>Weather file: {wind.filename||'Choose a file in Analyze > Airflow > Weather & wind'}</p>
+        <button disabled={!planner||busy||conflict||!wind.text.trim()} onClick={()=>shareEnvironment('weather')}>Use imported weather in all Design studies</button>
+        </div>
+        <details className="environment-notes"><summary>Location, Weather &amp; Data Notes</summary>
+          <p>Edit coordinates or use device location in Plot. Applying coordinates resolves the time zone offline; studies use that zone for their date, including daylight saving.</p>
+          <p>Weather is fetched only on request. Only applied coordinates are sent to Open-Meteo. The session-only model sample is not a measurement or annual dataset. The free endpoint is for non-commercial use; provider terms apply. Imported EPW/JSON data is unchanged.</p>
+        </details>
+        </section>
       </section>
-      <section hidden={workspace!=='Site'||section!=='Regulatory sources'}><h2>Regulatory sources</h2>
+      <section hidden={workspace!=='Site'||section!=='Regulatory Sources'}><h2>Regulatory Sources</h2>
         <p>The native calculation preserves a bounded subset of the incumbent rules, not a complete current amendment review. Confirm category, land use, access, fire, parking, widening and approval with the competent authority.</p>
         <ul>{options?.sources.map(source=><li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>
       </section>
-      <section hidden={workspace!=='Analyze'||study!=='Costs'}><h2>Costs</h2>
-        <p>Supply rates explicitly. Blank is unknown; zero is intentional. Retained schedules reproduce legacy estimates, not a current fee demand or tax advice.</p>
+      <section className="analysis-surface costs-study" hidden={workspace!=='Analyze'||study!=='Costs'}><header className="study-heading"><h2>Costs</h2>
+        <p>Supply rates explicitly. Blank is unknown; zero is intentional. Retained schedules reproduce legacy estimates, not a current fee demand or tax advice.</p></header>
+        <div className="study-layout study-layout-wide"><div className="study-setup">
         <CostInputs value={costs} disabled={busy||conflict}
           onChange={(key,value)=>setCosts(previous=>({...previous,[key]:value}))}
           onSubmit={e=>{e.preventDefault();try{void commit('costs',costCommand(costs,record.document.costs))}
             catch(failure){setError(errorMessage(failure))}}}/>
-        <CostResults value={appliedEvaluation?.costs}/>
+        </div><div className="study-result" aria-label="Applied cost results"><CostResults value={appliedEvaluation?.costs}/>
+          <DesignAreaSchedule planner={planner}/></div></div>
       </section>
-      <section hidden={workspace!=='Analyze'||study!=='Utilization'}><h2>Utilization</h2>
+      <section className="analysis-surface utilization-study" hidden={workspace!=='Analyze'||study!=='Utilization'}><header className="study-heading"><h2>Utilization</h2>
+        <p>Review the applied plot split and frontage scenario. This does not split the Design project or rearrange rooms.</p></header>
+        <div className="study-layout"><div className="study-setup">
         <form onSubmit={e=>{e.preventDefault();try{void commit('site',{split_edge:(site.split_edge||null) as Site['split_edge'],split_fraction:number(site.split_fraction)},['split_edge','split_fraction'])}catch(failure){setError(errorMessage(failure))}}}>
           <fieldset disabled={busy||conflict}><legend>Split scenario</legend><div className="native-fields">
             <label>Both halves front this road<select aria-label="Split road" value={site.split_edge} onChange={e=>change('split_edge',e.target.value)}><option value="">No split</option>{record.document.site.facing.split('').map(edge=><option key={edge} value={edge}>{edge} road</option>)}
@@ -321,9 +349,10 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
             <button type="button" onClick={()=>change('split_fraction','0.5')}>Draft equal halves</button>{' '}
             <button>Apply split scenario</button></fieldset>
         </form>
-        <Findings value={appliedEvaluation?.utilization}/><Utilization value={appliedEvaluation?.utilization}
+        </div><div className="study-result" aria-label="Applied utilization results"><Findings value={appliedEvaluation?.utilization}/><Utilization value={appliedEvaluation?.utilization}
           disabled={busy||conflict} onSplitDraft={fraction=>change('split_fraction',String(fraction))}/>
+          <DesignAreaSchedule planner={planner}/></div></div>
       </section>
     </>}
-  </div>
+  </div></>
 }

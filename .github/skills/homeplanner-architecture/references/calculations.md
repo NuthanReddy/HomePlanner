@@ -2,7 +2,7 @@
 
 Checked **17 Sep 2026**. These are independent geometric reference calculations,
 not a second editor, packing algorithm or permission to rearrange a saved plan.
-Read the [source scope](sources.md), [project model](../../../../docs/project-model.md)
+Read the [source scope](sources.md), [project model](../../../../docs/model/project-model.md)
 and [research baseline](../../../../docs/research/building-performance.md).
 Optional mesh/BIM workflows are distinguished in the
 [toolchain review](../../../../docs/research/building-analysis-toolchain.md).

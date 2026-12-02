@@ -115,7 +115,7 @@ and \(A_b=112.5\) m2. With explicitly supplied \(q=0\), coverage is
 plates total 337.5 m2; this is not automatically sanction-counted floor area
 or an approved FAR.
 
-See [plot geometry](../../../../docs/plot-geometry.md) and
+See [plot geometry](../../../../docs/site/plot-geometry.md) and
 `index.html:compute`, `envelopeFor`, `scenarioSettings`.
 
 ## 4. Fixed-area aspect-ratio optimum
@@ -177,7 +177,7 @@ Review these **implementation distinctions** before changing a boundary:
 - The 18-21 m band's setback row is a disclosed interpretation in this
   repository, not a restated table from the amendment.
 
-The [regulatory basis](../../../../docs/regulatory-basis.md) and
+The [regulatory basis](../../../../docs/site/regulatory-basis.md) and
 [source hierarchy](sources.md) explain which original/amended documents need
 verification. Test both sides of every boundary, exact conversions, zero and
 missing inputs. A numeric branch alone is not legal eligibility.

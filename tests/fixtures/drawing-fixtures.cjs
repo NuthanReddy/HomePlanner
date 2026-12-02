@@ -2,7 +2,7 @@ const Model = require('../../planner-model.js');
 const { createController } = require('../../planner-bridge.js');
 
 const clone = value => JSON.parse(JSON.stringify(value));
-const floorFields = ['wallEdits', 'doorEdits', 'windowEdits', 'furnitureEdits', 'obstacles', 'electrical'];
+const floorFields = ['wallEdits', 'doorEdits', 'windowEdits', 'furnitureEdits', 'obstacles', 'electrical', 'electricalPlans'];
 
 function room(id, type, label, module, seq) {
   return {
@@ -40,7 +40,10 @@ function syncActive(project) {
   const active = project.floors.find(item => item.id === project.activeFloorId);
   project.legacy = clone(active.legacy);
   project.building.wallHeightM = active.wallHeightM;
-  for (const key of floorFields) project[key] = clone(active[key]);
+  for (const key of floorFields) {
+    if (Object.hasOwn(active, key)) project[key] = clone(active[key]);
+    else delete project[key];
+  }
   return project;
 }
 

@@ -60,8 +60,10 @@
 function initRoomEditing(){
   const svg=$('roomPlan');
   let drag=null,frame=0,suppressClick=false,preview=null,openingPreview=null,clickTimer=0;
-  const clearPreview=()=>{preview?.remove();preview=null;openingPreview?.remove();openingPreview=null;};
-  const showPreview=(item,rect,problem)=>{
+  let attachedPreviews=[];
+  const clearAttachedPreviews=()=>{attachedPreviews.forEach(node=>node.remove());attachedPreviews=[];};
+  const clearPreview=()=>{preview?.remove();preview=null;clearAttachedPreviews();openingPreview?.remove();openingPreview=null;};
+  const showPreview=(item,rect,problem,snapped=false)=>{
     if(!window.__roomView?.box)return;
     if(!preview?.isConnected){
       preview=document.createElementNS('http://www.w3.org/2000/svg','rect');
@@ -75,7 +77,32 @@ function initRoomEditing(){
     for(const [key,value] of Object.entries({x:box.x,y:box.y,width:box.w,height:box.h}))
       preview.setAttribute(key,String(value));
     preview.setAttribute('aria-invalid',String(!!problem));
-    $('roomEditHint').textContent=problem||'Release to place here. Moving across other objects does not change them; Escape cancels.';
+    preview.setAttribute('data-wall-snapped',String(snapped));
+    clearAttachedPreviews();
+    if(item.kind==='room'&&item.room.req.type==='corridor'){
+      const scene=window.HomePlanner?.getScene(),ctx=window.__roomPlanner;
+      const corridor=scene?.rooms.find(room=>room.sourceId===item.id);
+      const dx=rect.x-item.rect.x,dy=rect.y-item.rect.y;
+      for(const stair of scene?.rooms.filter(room=>room.type==='staircase'&&
+        room.corridorId===corridor?.id&&room.corridorAccess==='connected')||[]){
+        const source=ctx?.plan.placed.find(room=>room.req.id===stair.sourceId);
+        if(!source)continue;
+        const bounds=roomOccupiedBounds(source);
+        const box=window.__roomView.box({...bounds,x:bounds.x+dx,y:bounds.y+dy});
+        const node=document.createElementNS('http://www.w3.org/2000/svg','rect');
+        node.setAttribute('class','room-move-preview');
+        node.setAttribute('data-attached-stair',stair.sourceId);
+        node.setAttribute('aria-hidden','true');
+        node.setAttribute('aria-invalid',String(!!problem));
+        for(const [key,value] of Object.entries({x:box.x,y:box.y,width:box.w,height:box.h}))node.setAttribute(key,String(value));
+        svg.appendChild(node);attachedPreviews.push(node);
+      }
+    }
+    $('roomEditHint').textContent=problem||(snapped
+      ? 'Room wall lines aligned. Release to share the partition; hold Alt to bypass snapping. Escape cancels.'
+      : item.kind==='room'
+      ? 'Release to place here. Nearby room wall lines snap within 10 pixels; hold Alt for an exact unsnapped position. Escape cancels.'
+      : 'Release to place here. Moving across other objects does not change them; Escape cancels.');
   };
   const showOpeningPreview=(current,candidate)=>{
     const view=window.__roomView,model=window.HomePlannerModel;
@@ -116,9 +143,13 @@ function initRoomEditing(){
     }
     const item=roomFindEditable(ctx,drag.id);if(!item)return;
     const dx=pt.x-drag.start.x,dy=pt.y-drag.start.y,g=ctx.g,c=drag.rect;
-    drag.previewRect=drag.action==='move'?roomMoveCandidate(item,c,dx,dy,g):
-      roomResizeCandidate(item,c,dx,dy,g,drag.edge);
-    showPreview(item,drag.previewRect,roomEditableError(ctx,item,drag.previewRect));
+    drag.previewRect=drag.action==='move'?roomMoveCandidate(item,c,dx,dy,g,drag.snapToleranceM):
+      roomResizeCandidate(item,c,dx,dy,g,drag.edge,drag.snapToleranceM);
+    const raw=item.kind==='room'&&(drag.snapToleranceM||0)>0
+      ? drag.action==='move'?roomMoveCandidate(item,c,dx,dy,g):roomResizeCandidate(item,c,dx,dy,g,drag.edge)
+      : drag.previewRect;
+    const snapped=['x','y','w','h'].some(key=>Math.abs(raw[key]-drag.previewRect[key])>ROOM_EPS);
+    showPreview(item,drag.previewRect,roomEditableError(ctx,item,drag.previewRect),snapped);
   };
   on(svg,'pointerdown',ev=>{
     if(ev.button!==0)return;
@@ -158,6 +189,8 @@ function initRoomEditing(){
   });
   on(svg,'click',ev=>{
     if(suppressClick)return;
+    const band=ev.target.closest?.('[data-perimeter-control]');
+    if(band){selectPerimeterBand(band);ev.preventDefault();return;}
     const semantic=ev.target.closest?.('[data-planner-id][data-planner-kind]');
     if(semantic&&window.HomePlanner&&!ev.target.closest?.('[data-action="delete"],[data-action="rotate"]')){
       window.HomePlanner.select({kind:semantic.dataset.plannerKind,id:semantic.dataset.plannerId});
@@ -188,6 +221,8 @@ function initRoomEditing(){
     }
     const pt=roomPointerLocal(svg,ev);if(!pt)return;
     drag.point=pt;
+    const across=roomPointerLocal(svg,{clientX:ev.clientX+10,clientY:ev.clientY});
+    drag.snapToleranceM=ev.altKey||!across?0:Math.hypot(across.x-pt.x,across.y-pt.y);
     if(!frame)frame=requestAnimationFrame(applyPending);
     ev.preventDefault();
   });
@@ -272,7 +307,22 @@ function initRoomEditing(){
     const item=holder&&ctx&&roomFindEditable(ctx,holder.dataset.roomId);
     if(item)window.HomePlanner.selectSource(item.kind,item.id);
   });
+  function selectPerimeterBand(band){
+    const control=band.dataset.perimeterControl;
+    const event=new browser.CustomEvent('homeplanner:perimeter-band',{
+      bubbles:true,cancelable:true,detail:{control}
+    });
+    if(!svg.dispatchEvent(event))return;
+    const input=$(control);
+    if(!input){$('roomEditHint').textContent='The perimeter corridor settings are unavailable.';return;}
+    for(let parent=input.parentElement;parent;parent=parent.parentElement)
+      if(parent.tagName==='DETAILS')parent.open=true;
+    input.focus();
+    $('roomEditHint').textContent='Perimeter corridor selected. Set its width/depth to zero and Apply to remove it. Existing rooms are retained when the floor core expands.';
+  }
   on(svg,'keydown',ev=>{
+    const band=ev.target.closest?.('[data-perimeter-control]');
+    if(band&&(ev.key==='Enter'||ev.key===' ')){selectPerimeterBand(band);ev.preventDefault();return;}
     const semantic=ev.target.closest?.('[data-planner-id][data-planner-kind]');
     if(semantic&&(ev.key==='Enter'||ev.key===' ')&&window.HomePlanner){
       window.HomePlanner.select({kind:semantic.dataset.plannerKind,id:semantic.dataset.plannerId});
@@ -393,13 +443,19 @@ function roomSvgPlan(plate,g,plan){
     return `<g transform="rotate(-90 ${x} ${y})"><text x="${x}" y="${y-(second?3:0)}" text-anchor="middle" dominant-baseline="middle" fill="var(--svg-on-color)" font-size="10.5" font-weight="650">${name}</text>`+
       (second?`<text x="${x}" y="${y+8}" text-anchor="middle" dominant-baseline="middle" fill="var(--svg-soft-text)" font-size="7.2">${second}</text>`:'')+`</g>`;
   };
-  const resizeHandles=(r,id,name)=>{
+  const resizeHandles=(r,id,name,visible=false)=>{
     id=roomEscapeMarkup(id);name=roomEscapeMarkup(name);
-    return ['N','E','S','W'].map(edge=>{
+    const clipId=`room-resize-outside-${visible?'selected-':''}${encodeURIComponent(id)}`;
+    const b=box(r),margin=1000;
+    const clip=`<clipPath id="${clipId}" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" d="M ${b.x-margin} ${b.y-margin} h ${b.w+2*margin} v ${b.h+2*margin} h ${-b.w-2*margin} Z M ${b.x} ${b.y} h ${b.w} v ${b.h} h ${-b.w} Z"/></clipPath>`;
+    return clip+['N','E','S','W'].map(edge=>{
       const edgeLength=(edge==='N'||edge==='S')?r.w:r.h;
       const hit=roomEdgeSegment(r,edge,edgeLength*.86),h1=point(hit.x1,hit.y1),h2=point(hit.x2,hit.y2);
       const horizontal=Math.abs(h2.x-h1.x)>=Math.abs(h2.y-h1.y);
-      return `<line x1="${h1.x}" y1="${h1.y}" x2="${h2.x}" y2="${h2.y}" stroke="transparent" stroke-width="14" class="room-resize" data-room-id="${id}" data-action="resize" data-edge="${edge}" style="cursor:${horizontal?'ns-resize':'ew-resize'}" pointer-events="stroke"><title>Resize ${name} from ${edge} edge</title></line>`;
+      const grip=roomEdgeSegment(r,edge,Math.min(edgeLength*.4,22/scale));
+      const a=point(grip.x1,grip.y1),b=point(grip.x2,grip.y2);
+      return `<line x1="${h1.x}" y1="${h1.y}" x2="${h2.x}" y2="${h2.y}" stroke="transparent" stroke-width="24" vector-effect="non-scaling-stroke" clip-path="url(#${clipId})" class="room-resize" data-room-id="${id}" data-action="resize" data-edge="${edge}" style="cursor:${horizontal?'ns-resize':'ew-resize'}" pointer-events="stroke"><title>Resize ${name} from ${edge} edge</title></line>`+
+        (visible?`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--acc)" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" class="room-resize-grip" pointer-events="none"/>`:'');
     }).join('');
   };
   const deleteHandle=(r,id,name)=>{
@@ -436,13 +492,24 @@ function roomSvgPlan(plate,g,plan){
   }
   out+=rect(outer,'var(--svg-surface)','var(--svg-line-strong)','stroke-width="1.5"');
   g.corridors.forEach(c=>{
+    const control=c.label==='Front corridor'?'frontCorr':c.label==='Rear corridor'?'backCorr':'sideCorr';
     const dimension=showDims?`${f1(Math.min(c.w,c.h)/FT)} ft ${c.serviceOverlay?'band · service overlay':'clear'}`:'';
+    out+=`<g data-perimeter-control="${control}" tabindex="0" role="button" aria-label="Select ${roomEscapeMarkup(c.label.toLowerCase())}" style="cursor:pointer">`;
     out+=rect(c,ROOM_COLORS.corridor,'var(--svg-line-strong)');out+=corridorLabel(c,c.label,dimension);
+    out+='</g>';
   });
   out+=rect(building,'var(--svg-wall)','var(--svg-muted)','stroke-width="1.3"');
   out+=rect(g.core,'var(--svg-deep)','var(--svg-line-strong)');
   if(plan.placed.length||g.balconies.length){
-    (plan.flexSpaces||[]).forEach(f=>{
+    if(effective){
+      effective.rooms.filter(room=>room.derivedSpace).forEach(room=>{
+        out+=`<g data-planner-id="${roomEscapeMarkup(room.id)}" data-planner-kind="room" tabindex="0" role="group" aria-label="${roomEscapeMarkup(room.label)}, connected leftover floor">`;
+        room.usableRegions.forEach(region=>{out+=rect(region,room.type==='living'?ROOM_COLORS.living:ROOM_COLORS.corridor,'var(--svg-line-strong)','stroke-dasharray="4 3"');});
+        const largest=room.usableRegions.slice().sort((a,b)=>b.w*b.h-a.w*a.h)[0];
+        if(largest)out+=label(largest,room.label,showDims?`${f0(room.usableAreaM2*M2SF)} sq ft usable`:'');
+        out+='</g>';
+      });
+    }else (plan.flexSpaces||[]).forEach(f=>{
       const reachable=(plan.circulation&&plan.circulation.reachablePassages||[]).includes(f);
       out+=rect(f,reachable?ROOM_COLORS.corridor:ROOM_COLORS.flex,'var(--svg-line-strong)','stroke-dasharray="4 3"');
       out+=label(f,reachable?'Passage':'Flex',showDims?`${f1(f.w/FT)} × ${f1(f.h/FT)} ft`:'',reachable?'var(--svg-on-color)':'var(--svg-muted)');
@@ -465,15 +532,19 @@ function roomSvgPlan(plate,g,plan){
   });
   plan.placed.slice().sort((a,b)=>Number(!!a.req.reserveFootprint)-Number(!!b.req.reserveFootprint)).forEach(p=>{
     out+=`<g data-room-id="${p.req.id}" tabindex="0" role="group" aria-label="${p.req.label}, draggable and resizable">`;
-    if(!effective&&p.req.stairEnclosure!=='open')out+=rect(p.module,'var(--svg-deep)','var(--svg-line-strong)',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
+    if(!effective&&p.req.stairEnclosure!=='open'&&p.req.type!=='corridor')out+=rect(p.module,'var(--svg-deep)','var(--svg-line-strong)',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
     (p.usableRegions||[p.carpet]).forEach(region=>{
       out+=rect(region,ROOM_COLORS[p.req.type],'none',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
     });
     out+=`<title>${p.req.label}: ${f1(p.carpet.w/FT)} by ${f1(p.carpet.h/FT)} ft. Drag to move.</title>`;
     const labelRegion=(p.usableRegions||[p.carpet]).slice().sort((a,b)=>b.w*b.h-a.w*a.h)[0];
     if(p.req.type==='staircase')out+=roomStairGlyph(p,g,point);
-    else if(labelRegion)out+=label(labelRegion,p.req.label,showDims?(p.reservedAreaM2>ROOM_EPS
+    else if(labelRegion)out+=label(labelRegion,p.req.label,showDims?(p.outline||p.reservedAreaM2>ROOM_EPS
       ?`${f0(roomUsableArea(p)*M2SF)} sq ft usable`:`${f1(p.carpet.w/FT)} × ${f1(p.carpet.h/FT)} ft`):'');
+    if(p.req.type==='staircase'&&effective?.rooms.some(room=>room.sourceId===p.req.id&&room.corridorAccess==='missing')){
+      const warning=box(p.carpet);
+      out+=`<text x="${warning.x+warning.w/2}" y="${warning.y+warning.h-5}" text-anchor="middle" font-size="10" fill="var(--warn)" pointer-events="none">Missing corridor access</text>`;
+    }
     out+=resizeHandles(p.carpet,p.req.id,p.req.label);
     out+='</g>';
   });
@@ -541,6 +612,14 @@ function roomSvgPlan(plate,g,plan){
     out+=`<circle cx="${p1.x}" cy="${p1.y}" r="2.2" fill="#f0b429"/><circle cx="${p2.x}" cy="${p2.y}" r="2.2" fill="#f0b429"/>`;
     out+='</g>';
   });
+  const selectedEntity=selected&&[
+    ...(effective?.rooms||[]),...(effective?.balconies||[]),...(effective?.furniture||[])
+  ].find(entity=>entity.id===selected.id);
+  const selectedItem=selectedEntity&&roomFindEditable(window.__roomPlanner,selectedEntity.sourceId);
+  if(selectedItem&&(selectedItem.kind!=='furniture'||roomFurnitureResizable(selectedItem.furniture))){
+    out+=`<g data-selected-resize="${roomEscapeMarkup(selectedItem.id)}" data-planner-id="${roomEscapeMarkup(selected.id)}" data-planner-kind="${roomEscapeMarkup(selected.kind)}">`+
+      resizeHandles(selectedItem.rect,selectedItem.id,selectedItem.label,true)+'</g>';
+  }
   if(effective)out+=window.HomePlanner.renderLayer(effective,point,scale,'openings');
   if(!effective&&plan.openings&&plan.openings.entrance)
     out+=segmentLine(plan.openings.entrance.segment,'#f0b429',7,`Main entrance: ${f1(plan.openings.entrance.width/FT)} ft wide`);

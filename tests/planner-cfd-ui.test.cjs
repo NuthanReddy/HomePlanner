@@ -220,3 +220,45 @@ test('CFD has a dedicated reachable route with production script ordering and no
   assert.ok(html.indexOf('src="planner-cfd-ui.js"') > html.indexOf('src="planner-drafts.js"'));
   assert.ok(html.includes('href="planner-cfd-ui.css"'));
 });
+
+test('explicit native transport bypasses only the standalone route and guards account version changes without losing drafts', async t => {
+  const bridge = controllerFor(project()), calls = [];
+  const runtime = { location: { protocol: 'https:', hostname: 'homeplanner.example' },
+    fetch: async () => { throw new Error('Standalone fetch must not be called for native CFD'); } };
+  let context = 'account-project:version-0';
+  const transport = { getContextKey: () => context,
+    initialExecution: { available: false, status: 'unavailable', message: 'Case preparation only; no native jobs.' },
+    request: async (path, body) => {
+      calls.push(path);
+      return { status: 'prepared', manifest: manifest(body),
+        native_context: { version: 1, project_id: 'account-project', design_version: 0, scope: 'design-working-copy' } };
+    } };
+  const controller = UI.createController(bridge, runtime, { transport }); t.after(() => controller.dispose());
+  fill(controller);
+  assert.equal(calls.length, 0);
+  assert.equal(controller.getState().engine.available, false);
+  assert.equal(await controller.prepare(), true);
+  assert.equal(controller.getState().nativeContext.project_id, 'account-project');
+  const form = controller.getState().form, before = bridge.exportProject();
+  context = 'account-project:version-1';
+  controller.sync();
+  assert.equal(controller.getState().manifest, null);
+  assert.deepEqual(controller.getState().form, form);
+  assert.equal(bridge.exportProject(), before);
+  await assert.rejects(controller.download(), /Prepare the current case/);
+  assert.deepEqual(calls, ['prepare']);
+});
+
+test('late native preparation cannot publish across an account context change without a bridge notification', async t => {
+  const bridge = controllerFor(project());
+  let context = 'account-A:version-0', finish;
+  const transport = { getContextKey: () => context,
+    request: (_path, body) => new Promise(resolve => { finish = () => resolve({ status: 'prepared', manifest: manifest(body) }); }) };
+  const controller = UI.createController(bridge, {}, { transport }); t.after(() => controller.dispose());
+  fill(controller);
+  const pending = controller.prepare();
+  context = 'account-B:version-0'; finish();
+  assert.equal(await pending, false);
+  assert.equal(controller.getState().manifest, null);
+  assert.match(controller.getState().message, /Account or saved Design context changed/);
+});

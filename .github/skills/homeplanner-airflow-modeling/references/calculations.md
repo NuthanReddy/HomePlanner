@@ -1,11 +1,11 @@
 # Pressure flow, conservation and bounded dilution
 
 Checked **17 Sep 2026**. Use the [primary-source scope](sources.md), current
-[network](../../../../docs/airflow-visualizer.md) and
-[field](../../../../docs/airflow-field.md) contracts. The
-[bathroom research](../../../../docs/research/bathroom-exhaust-effectiveness.md),
-[IAQ review](../../../../docs/research/indoor-air-quality-ventilation.md) and
-[gym review](../../../../docs/research/gym-co2-humidity.md) motivate a **separate**
+[network](../../../../docs/analysis/airflow/airflow-visualizer.md) and
+[field](../../../../docs/analysis/airflow/airflow-field.md) contracts. The
+[bathroom research](../../../../docs/research/calculators/bathroom-exhaust-effectiveness.md),
+[IAQ review](../../../../docs/research/calculators/indoor-air-quality-ventilation.md) and
+[gym review](../../../../docs/research/calculators/gym-co2-humidity.md) motivate a **separate**
 well-mixed reference, not an installed contaminant or moisture model.
 
 ## Symbols, units and signs

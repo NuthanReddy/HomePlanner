@@ -79,7 +79,7 @@ test('partial reservations deduct only the intersected host area while retaining
   assert.deepEqual(errors(scene), []);
   close(host.grossAreaM2, 4.2 * 6.5);
   close(host.reservedAreaM2, .51 * 2.12);
-  close(scene.metrics.roomCarpetM2, 4.2 * 6.5 - .51 * 2.12 + 1.88 ** 2);
+  close(scene.metrics.roomCarpetM2, 4.2 * 6.5 - .51 * 2.12 + 1.88 ** 2 + scene.metrics.residualCarpetM2);
   assert.ok(scene.metrics.reservedFootprintM2 > scene.metrics.reservedHostAreaM2);
   assert.deepEqual(lift.hostRoomIds, [host.id]);
 });
@@ -496,7 +496,7 @@ test('no-usable-floor and unreadable regions produce explicit drawing overflow, 
   assert.deepEqual(host.usableRegions, []);
   assert.equal(host.usableAreaM2, 0);
   close(host.reservedAreaM2, host.grossAreaM2);
-  close(scene.metrics.roomCarpetM2, bySource(scene, 'lift-1').usableAreaM2);
+  close(scene.metrics.roomCarpetM2, bySource(scene, 'lift-1').usableAreaM2+scene.metrics.residualCarpetM2);
   assert.throws(() => Drawing.createSheets(drawing(data), { floorId: 'floor-1', paper: 'A2' }), /no usable region/);
   assert.throws(() => Drawing.createSheets(drawing(fixture()), { floorId: 'floor-1', paper: 'A4', scaleDenominator: 50 }),
     /Fixed scale/);

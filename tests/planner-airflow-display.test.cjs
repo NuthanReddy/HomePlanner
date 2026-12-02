@@ -46,7 +46,7 @@ test('stable browser/CommonJS API, detached frozen finite view and immutable act
   const sandbox={};vm.runInNewContext(fs.readFileSync(require.resolve('../planner-airflow-display.js'),'utf8'),sandbox);
   assert.deepEqual(Object.keys(sandbox.HomePlannerAirflowDisplay),Object.keys(D));
   const r=run(),before=JSON.stringify(r),v=view(r);
-  assert.deepEqual(Object.keys(v),['version','svg','roomRows','openingRows','legend','warnings','floorId']);
+  assert.deepEqual(Object.keys(v),['version','svg','planAspectRatio','operationTargets','roomRows','openingRows','legend','warnings','floorId']);
   assert.equal(v.version,1);frozen(v);
   assert.deepEqual(copy(sandbox.HomePlannerAirflowDisplay.createView(r,{floorId:'ground'})),v);
   assert.equal(JSON.stringify(r),before);

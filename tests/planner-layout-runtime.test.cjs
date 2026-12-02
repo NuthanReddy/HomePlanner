@@ -82,16 +82,44 @@ function fixture(editing=true){
   };
 }
 
-test('incumbent renderer and stair glyph moved unchanged except explicit wall-thickness reader',()=>{
-  // Extraction baseline: index.html before this refactor, normalized to LF.
+test('incumbent renderer and stair glyph preserve their reviewed extraction baseline',()=>{
+  // Reviewed renderer includes exact shape/residual fills and screen-sized resize bands; stair glyph is unchanged.
   for(const [name,digest] of [
-    ['roomSvgPlan','b4a56923494ec7bb057dc2fd3c07e38cf4f296f956657c393e0626606595d319'],
+    ['roomSvgPlan','3ec56d52e199f9e12c86d20e8919a2314950d73659543653cc25029f0b680dd8'],
     ['roomStairGlyph','b5ba2ead21df6b6f6f951e514a69e17361da0bf8cdd0b13e87e47922c753a40b']
   ]){
     const extracted=source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0]
       .replace('adapter.getInternalWallM()*scale','INT_WALL*scale');
     assert.equal(crypto.createHash('sha256').update(extracted).digest('hex'),digest,name);
   }
+});
+
+test('resize targets retain a 24px hit band independently of the SVG camera scale',()=>{
+  const f=fixture();
+  f.instance.render();
+  const handles=[...f.host.innerHTML.matchAll(/<line[^>]*class="room-resize"[^>]*>/g)];
+  assert.equal(handles.length,4);
+  for(const [markup] of handles){
+    assert.match(markup,/stroke-width="24"/);
+    assert.match(markup,/vector-effect="non-scaling-stroke"/);
+    assert.match(markup,/clip-path="url\(#room-resize-outside-bed-1\)"/);
+    assert.match(markup,/pointer-events="stroke"/);
+  }
+  assert.match(f.host.innerHTML,/<path clip-rule="evenodd"/);
+  f.instance.destroy();
+});
+
+test('selected room resize handles sit above furniture with a visible edge grip',()=>{
+  const f=fixture();
+  f.context.plan.furniture=[{id:'cupboard-1',roomId:'bed-1',label:'Cupboard',type:'cupboard',
+    x:2,y:2,w:1,h:1}];
+  f.planner={sceneForRender:()=>({rooms:[{id:'floor:bed-1',sourceId:'bed-1'}],walls:[],openings:[]}),
+    getSelection:()=>({kind:'room',id:'floor:bed-1'}),renderLayer:()=>''};
+  f.instance.render();
+  assert.match(f.host.innerHTML,/data-selected-resize="bed-1"/);
+  assert(f.host.innerHTML.indexOf('data-selected-resize')>f.host.innerHTML.indexOf('room-furniture-group'));
+  assert.match(f.host.innerHTML,/class="room-resize-grip"[^>]*pointer-events="none"/);
+  f.instance.destroy();
 });
 
 test('legacy entry points delegate to the reusable mount instead of retaining another renderer',()=>{

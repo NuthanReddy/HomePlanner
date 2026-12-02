@@ -1,8 +1,8 @@
 # Model dimensions to fixed-scale sheets
 
 Checked **17 Sep 2026**. Read the [format sources](sources.md),
-[current export contract](../../../../docs/drawing-export-formats.md) and
-[architectural drawings](../../../../docs/architectural-drawings.md).
+[current export contract](../../../../docs/drawings/drawing-export-formats.md) and
+[architectural drawings](../../../../docs/drawings/architectural-drawings.md).
 These equations describe units and geometric fit, not printer calibration,
 complete CAD/BIM exchange or professional drawing approval.
 

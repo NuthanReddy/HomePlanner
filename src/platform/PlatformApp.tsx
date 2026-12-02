@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ApiError, errorMessage, platformApi, type AccountSession, type Challenge, type Jobs, type ProjectRecord } from './api'
 import { AnalysisTabs } from './AnalysisTabs'
 import { NativeWorkspace, type NativeDraftCache, type AppliedWorkspaceState } from './NativeWorkspace'
 import { NativeDesign, type NativeDesignCache } from './NativeDesign'
+import { AIPlans } from './AIPlans'
 import type { PlannerApi } from '../domain/project/planner-api'
-import { DesignStorage } from './DesignStorage'
+import { DesignStorage, type DesignStorageState } from './DesignStorage'
 import { DesignDisciplineTabs } from './DesignDisciplineTabs'
 import type { SolarResult } from './solar-api'
 
@@ -102,6 +103,11 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
   designCache: NativeDesignCache
 }) {
   const [designPlanner,setDesignPlanner]=useState<PlannerApi|null>(null)
+  const [designStorage,setDesignStorage]=useState<DesignStorageState|null>(null)
+  const cfdContext=useMemo(()=>({projectId:project.id,csrf,
+    designVersion:designStorage?.projectId===project.id?designStorage.version:null,
+    blocked:!designStorage||designStorage.projectId!==project.id||designStorage.blocked}),
+  [project.id,csrf,designStorage])
   const [solarResult,setSolarResult]=useState<SolarResult|null>(null)
   const [applied,setApplied]=useState<AppliedWorkspaceState>({record:null,evaluation:null,blocked:true})
   const [workspace, setWorkspace] = useState<Workspace>('Site')
@@ -114,6 +120,7 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
   const [jobsOpen, setJobsOpen] = useState(false)
   const [jobs, setJobs] = useState<Jobs | null>(null)
   const [jobsError, setJobsError] = useState('')
+  const [actionHost,setActionHost]=useState<HTMLDivElement|null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
   async function save(event: FormEvent) {
@@ -143,8 +150,8 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
     catch (failure) { setJobsError(errorMessage(failure)) }
   }
   const tabs = workspace === 'Design'
-    ? ['Layout', 'Structure', 'Elevations', 'Plumbing', 'Drainage', 'Electrical', 'Review']
-    : workspace === 'Analyze' ? ['Solar', 'Light', 'Wind & windows', 'Materials', 'Airflow', 'Pressure / CFD', 'Thermal & energy', 'Costs', 'Utilization'] : []
+    ? ['Layout', 'AI Plans', 'Structure', 'Elevations', 'Plumbing', 'Drainage', 'Electrical', 'Review']
+    : workspace === 'Analyze' ? ['Solar', 'Light', 'Materials', 'Airflow', 'Pressure / CFD', 'Thermal & energy', 'Ergonomics', 'Costs', 'Utilization'] : []
   return <div className="project-layout">
     <header className="project-header">
       <strong>HomePlanner</strong>
@@ -155,6 +162,7 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
         <button disabled={busy || name === project.name}>Save name</button>
       </form>
       <span role="status">{status}</span>
+      <div ref={setActionHost} className="project-quick-actions" role="group" aria-label="Workspace history and Design save"/>
       <button aria-expanded={jobsOpen} aria-controls="project-jobs" onClick={toggleJobs}>Jobs</button>
     </header>
     {error && <div className="workspace-error" role="alert">{error}
@@ -165,30 +173,28 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
       {workspaces.map(item => <button key={item} aria-current={workspace === item ? 'page' : undefined}
         onClick={() => { setWorkspace(item); window.requestAnimationFrame(() => heading.current?.focus()) }}>{item}</button>)}
     </nav>
-    <main className="project-workspace">
+    <main className={`project-workspace${workspace==='Site'?' site-workspace':workspace==='Analyze'?' analysis-workspace':''}`}>
       {tabs.length > 0 && <nav className="local-tabs" aria-label={`${workspace} sections`}>
         {tabs.map(item => <button key={item}
           aria-current={(workspace === 'Design' ? tab : study) === item ? 'page' : undefined}
           onClick={() => workspace === 'Design' ? setTab(item) : setStudy(item)}>{item}</button>)}
       </nav>}
-      <div className="workspace-tools">
+      <div className={workspace==='Site'||workspace==='Analyze'?'visually-hidden':'workspace-tools'}>
         <h1 ref={heading} tabIndex={-1}>{workspace}</h1>
       </div>
-      <section hidden={workspace !== 'Compare'} className="migration-boundary" aria-labelledby={`migration-boundary-${project.id}`}>
-        <h2 id={`migration-boundary-${project.id}`}>No alternatives generated</h2>
-        <p>Explicit generation will compare your current plan with three ranked alternatives. No plan has been generated here.</p>
-        <p>No legacy browser project has been uploaded or replaced. Continue using the current planner for editing and studies during migration.</p>
-        <a href="/index.html">Open current planner</a>
-      </section>
-      <DesignStorage id={project.id} csrf={csrf} cache={designCache} planner={designPlanner}>
+      <NativeWorkspace id={project.id} csrf={csrf} workspace={workspace} study={study} cache={nativeCache} planner={designPlanner} onAppliedChange={setApplied} onSolarResultChange={setSolarResult}/>
+      <DesignStorage id={project.id} csrf={csrf} cache={designCache} planner={designPlanner} onStateChange={setDesignStorage} actionHost={actionHost}>
         {savedDocumentText=><div hidden={workspace!=='Design'||tab!=='Layout'}>
-          <NativeDesign cache={designCache} savedDocumentText={savedDocumentText} onPlannerChange={setDesignPlanner} record={applied.record} evaluation={applied.evaluation} blocked={applied.blocked}/>
+          <NativeDesign cache={designCache} projectName={project.name} savedDocumentText={savedDocumentText} onPlannerChange={setDesignPlanner} record={applied.record} evaluation={applied.evaluation} blocked={applied.blocked}/>
         </div>}
       </DesignStorage>
+      <AIPlans projectId={project.id} csrf={csrf} planner={designPlanner} active={workspace==='Compare'||workspace==='Design'&&tab==='AI Plans'}
+        onUse={()=>{setWorkspace('Design');setTab('Layout')}}/>
       <DesignDisciplineTabs planner={designPlanner} activeTab={workspace==='Design'?tab.toLowerCase():''}
         onNavigate={next=>{setWorkspace('Design');setTab(next.charAt(0).toUpperCase()+next.slice(1))}}/>
-      <NativeWorkspace id={project.id} csrf={csrf} workspace={workspace} study={study} cache={nativeCache} planner={designPlanner} onAppliedChange={setApplied} onSolarResultChange={setSolarResult}/>
       <AnalysisTabs planner={designPlanner} activeTab={workspace==='Analyze'?study:''}
+        cfdContext={cfdContext}
+        airflowContext={applied.record?{record:applied.record,csrf,blocked:applied.blocked}:null}
         solarSource={applied.record?{record:applied.record,result:solarResult,blocked:applied.blocked}:null}
         onNavigate={()=>{setWorkspace('Design');setTab('Layout')}}/>
     </main>
@@ -256,15 +262,18 @@ export function PlatformApp() {
     <p role="alert" className="error">{error}</p><button onClick={restore}>Retry connection</button></main>
   if (!account) return <SignIn onSignedIn={setAccount} />
   return <>
-    <div className="account-controls"><button onClick={logout} disabled={busy || !!selected}
-      title={selected ? 'Return to My projects before signing out to preserve input drafts.' : undefined}>Sign out</button></div>
     {selected ? <ProjectWorkspace key={selected.id} project={selected} csrf={account.csrf_token} nativeCache={nativeCache.current} designCache={designCaches.current.get(selected.id)!}
       name={nameDrafts[selected.id] ?? selected.name}
       onNameDraft={draft => setNameDrafts(previous => ({ ...previous, [selected.id]: draft }))}
       onUpdate={next => { setSelected(next); setRecords(previous => previous.map(item => item.id === next.id ? next : item)) }}
       onBack={() => setSelected(null)} />
       : <main className="projects-page">
-          <header className="actions"><h1>My projects</h1><button className="primary" onClick={create} disabled={busy}>New project</button></header>
+          <header className="projects-header"><h1>My projects</h1>
+            <div className="projects-header-actions">
+              <button className="primary" onClick={create} disabled={busy}>New project</button>
+              <button onClick={logout} disabled={busy}>Sign out</button>
+            </div>
+          </header>
           {error && <p role="alert" className="error">{error}</p>}
           {busy && <p role="status">Loading...</p>}
           {!busy && !error && records.length === 0 && <p>No projects yet. Create one to begin.</p>}
@@ -272,10 +281,10 @@ export function PlatformApp() {
             <button onClick={() => setSelected(record)}><strong>{record.name}</strong>
               <span>Last saved {new Date(record.updated_at * 1000).toLocaleString()}</span></button>
           </li>)}</ul>
-          <div className="actions">
-            <button disabled={busy || offset === 0} onClick={() => setOffset(previous => Math.max(0, previous - 50))}>Previous</button>
-            <button disabled={busy || records.length < 50} onClick={() => setOffset(previous => previous + 50)}>Next</button>
-          </div>
+          {(offset > 0 || records.length >= 50) && <nav className="project-pagination" aria-label="Project pages">
+            {offset > 0 && <button disabled={busy} onClick={() => setOffset(previous => Math.max(0, previous - 50))}>Previous</button>}
+            {records.length >= 50 && <button disabled={busy} onClick={() => setOffset(previous => previous + 50)}>Next</button>}
+          </nav>}
         </main>}
   </>
 }

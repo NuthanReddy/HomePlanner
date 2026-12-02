@@ -6,6 +6,7 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const reviewOwners=new WeakMap();
+  const aiOwners=new WeakMap();
   function mount(svg, controls, project, dependencies){
     const browser=svg.ownerDocument.defaultView;
     const realDocument=svg.ownerDocument;
@@ -14,6 +15,7 @@
       querySelector:selector=>controls.querySelector(selector),
       querySelectorAll:selector=>controls.querySelectorAll(selector),
       createElement:tag=>realDocument.createElement(tag),
+      createElementNS:(namespace,tag)=>realDocument.createElementNS(namespace,tag),
       getElementById:id=>controls.querySelector(`[id="${id}"]`),
       addEventListener(type,handler,options){
         realDocument.addEventListener(type,handler,options);
@@ -29,7 +31,7 @@
       if(!Number.isFinite(value)||(positive&&value<=0))throw new Error(`${label} must be ${positive?'positive and ':''}finite.`);
       return value;
     };
-    const window={HomePlannerRegions:dependencies.Regions,HomePlannerModel:Model,
+    const window={HomePlannerRegions:dependencies.Regions,HomePlannerModel:Model,HomePlannerCorridors:browser.HomePlannerCorridors,
       HomePlannerLayoutRuntime:dependencies.Layout,HomePlannerLayoutGenerator:dependencies.Generator,
       __roomPlanner:null,__roomView:null,__last:dependencies.siteSource?.result||null};
     const root=window;
@@ -45,6 +47,7 @@
     let authored=clone(project?.legacy||{controls:{},manualLayouts:[],roomIdentities:{}});
     let pendingGeneration=!project;
     let renderedControls=null;
+    let capturedPlate=clone(project?.legacy?.context?.plate??null);
     const readControls=()=>Object.fromEntries([...controls.querySelectorAll('input[id],select[id]')]
       .filter(input=>!input.closest('#plannerInspector,#plannerProjectTools,[data-native-three]'))
       .map(input=>[input.id,input.type==='checkbox'?{checked:input.checked}:
@@ -89,7 +92,7 @@ const ROOM_DOOR_MIN = .68;
 const ROOM_PASSAGE_MIN = .9;
 
 const ROOM_COLORS = {
-  living:'#1f6feb', bedroom:'#238636', kitchen:'#9e6a03', bathroom:'#8957e5',
+  living:'#1f6feb', dining:'#b77926', bedroom:'#238636', kitchen:'#9e6a03', bathroom:'#8957e5',
   pooja:'#c05a9d',lift:'#6e7681', staircase:'#b35900', balcony:'#1b7c83', corridor:'var(--plan-corridor)',
   bed:'#7ee787',cupboard:'#d2a8ff',sofa:'#f2cc60','dining-table':'#ffa657','study-table':'#79c0ff',chair:'#ff7b72',
   'kitchen-counter':'#a5d6ff',
@@ -107,6 +110,8 @@ const roomManualLayouts = new Map();
 
 const RoomRegions = window.HomePlannerRegions;
 
+const RoomCorridors = window.HomePlannerCorridors;
+
 let roomIdentityState = {};
 
 let roomFurnitureSeq = 0;
@@ -122,27 +127,48 @@ const ROOM_VASTU_NAMES = Object.freeze({
 });
 
 const ROOM_LIBRARY_CONFIG = {
-  livingCount:{type:'living',prefix:'living',label:'Living / Dining'},
+  livingCount:{type:'living',prefix:'living',label:'Living'},
+  diningCount:{type:'dining',prefix:'dining',label:'Dining'},
   bedCount:{type:'bedroom',prefix:'bed',label:'Bedroom'},
   kitchenCount:{type:'kitchen',prefix:'kitchen',label:'Kitchen'},
   bathCount:{type:'bathroom',prefix:'bath',label:'Bathroom'},
   poojaCount:{type:'pooja',prefix:'pooja',label:'Pooja Room'},
   balconyCount:{type:'balcony',prefix:'balcony',label:'Balcony'},
   liftCount:{type:'lift',prefix:'lift',label:'Lift'},
-  stairCount:{type:'staircase',prefix:'stair',label:'Staircase'}
+  stairCount:{type:'staircase',prefix:'stair',label:'Staircase'},
+  corridorCount:{type:'corridor',prefix:'corridor',label:'Corridor'}
 };
 
 const ROOM_COMPONENTS = {
   bed:{rooms:['bedroom']},
   cupboard:{label:'Cupboard',rooms:['bedroom','living']},
   sofa:{label:'Sofa',rooms:['living'],w:7*FT,h:3*FT},
-  'dining-table':{label:'Dining table',rooms:['living','kitchen'],w:6*FT,h:3*FT},
+  'dining-table':{label:'Dining table',rooms:['dining','living','kitchen'],w:6*FT,h:3*FT},
   'study-table':{label:'Study table',rooms:['bedroom','living'],w:4*FT,h:2*FT},
-  chair:{label:'Chair',rooms:['living','bedroom','kitchen'],w:1.7*FT,h:1.7*FT},
-  'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT}
+  chair:{label:'Chair',rooms:['dining','living','bedroom','kitchen'],w:1.7*FT,h:1.7*FT},
+  workstation:{label:'Table / workstation',rooms:['living','bedroom'],w:4*FT,h:2*FT},
+  'office-chair':{label:'Office chair',rooms:['living','bedroom'],w:2*FT,h:2*FT},
+  projector:{label:'Projector',rooms:['living','bedroom'],w:1.5*FT,h:1*FT},
+  'table-rack':{label:'Table rack / shelving',rooms:['living','bedroom','kitchen'],w:3*FT,h:1.5*FT},
+  stool:{label:'Stool',rooms:['living','bedroom','kitchen','bathroom'],w:1.5*FT,h:1.5*FT},
+  sink:{label:'Kitchen sink',rooms:['kitchen'],w:2*FT,h:2*FT},
+  'wash-basin':{label:'Wash basin',rooms:['bathroom','kitchen'],w:2*FT,h:1.5*FT},
+  commode:{label:'Commode / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
+  shower:{label:'Shower',rooms:['bathroom'],w:3*FT,h:3*FT},
+  'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT},
+  fan:{label:'Fan',rooms:['dining','living','bedroom','kitchen'],w:4*FT,h:4*FT},
+  refrigerator:{label:'Refrigerator',rooms:['kitchen','living'],w:3*FT,h:2.5*FT},
+  'washing-machine':{label:'Washing machine',rooms:['kitchen','bathroom','living'],w:2*FT,h:2*FT},
+  dishwasher:{label:'Dishwasher',rooms:['kitchen'],w:2*FT,h:2*FT},
+  cooker:{label:'Cooker',rooms:['kitchen'],w:2*FT,h:2*FT},
+  microwave:{label:'Microwave',rooms:['kitchen','living'],w:2*FT,h:1.5*FT},
+  tv:{label:'TV',rooms:['living','bedroom'],w:4*FT,h:1*FT},
+  ac:{label:'Air conditioner',rooms:['dining','living','bedroom','kitchen'],w:3*FT,h:1*FT}
 };
 
-const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter']);
+const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter','fan','refrigerator',
+  'washing-machine','dishwasher','cooker','microwave','tv','ac','workstation','office-chair',
+  'projector','table-rack','stool','sink','wash-basin','commode','shower']);
 
 const roomClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
@@ -172,9 +198,9 @@ function roomPlannerConfig(){
   const livingW=roomFt('livingW'), livingD=roomFt('livingD');
   const liftW=roomFt('liftW'),liftD=roomFt('liftD');
   const stairFlightW=roomFt('stairFlightW'),stairD=roomFt('stairD');
-  const counts={living:roomCount('livingCount',1),bedroom:roomCount('bedCount',8),kitchen:roomCount('kitchenCount',3),
+  const counts={living:roomCount('livingCount',1),dining:roomCount('diningCount',2),bedroom:roomCount('bedCount',8),kitchen:roomCount('kitchenCount',3),
     pooja:roomCount('poojaCount',2),bathroom:roomCount('bathCount',8),balcony:roomCount('balconyCount',4),
-    lift:roomCount('liftCount',3),staircase:roomCount('stairCount',2)};
+    lift:roomCount('liftCount',3),staircase:roomCount('stairCount',2),corridor:roomCount('corridorCount',12)};
   if(counts.bathroom>counts.bedroom+1)
     warnings.push(`${counts.bathroom-counts.bedroom-1} bathroom request${counts.bathroom-counts.bedroom-1===1?'':'s'} exceed the shared-access-plus-one-per-bedroom access limit and will remain unplaced.`);
   $('stairWidthEcho').innerHTML=`Two <b>${f1(stairFlightW/FT)} ft</b> flights = <b>${f1(2*stairFlightW/FT)} ft</b> total stair-block width.`;
@@ -185,9 +211,11 @@ function roomPlannerConfig(){
     bed,kitchen,pooja,
     bathroom:{minW:bathW,minD:bathD,maxW:bathW,maxD:bathD},
     living:{minW:livingW,minD:livingD,maxW:livingW*1.5,maxD:livingD*1.45},
+    dining:{minW:roomFt('diningW'),minD:roomFt('diningD'),maxW:roomFt('diningW'),maxD:roomFt('diningD')},
     lift:{minW:liftW,minD:liftD,maxW:liftW,maxD:liftD},
     staircase:{minW:2*stairFlightW,minD:stairD,maxW:2*stairFlightW,maxD:stairD},
     stairPassageWidthM:roomFt('stairPassageW'),
+    corridor:{minW:roomFt('corridorW'),minD:roomFt('corridorD'),maxW:roomFt('corridorW'),maxD:roomFt('corridorD')},
     corridors:{front:roomFt('frontCorr'),side:roomFt('sideCorr'),back:roomFt('backCorr')},
     side:$('sideCorrEdge').value,
     balconyDepth:roomFt('balconyDepth'),
@@ -213,6 +241,7 @@ function roomPlannerConfig(){
     openingComponents:{
       doorWidth:roomFt('manualDoorW'),
       doorHeight:roomFt('manualDoorH'),
+      doorLeafCount:Number($('manualDoorLeaves').value),
       windowWidth:roomFt('manualWindowW'),
       windowHeight:roomFt('manualWindowH'),
       wallWidth:roomFt('manualWallOpeningW'),
@@ -354,6 +383,8 @@ function makeRoomRequests(cfg){
   const kitchens=roomStableIds('kitchen',cfg.counts.kitchen),pooja=roomStableIds('pooja',cfg.counts.pooja);
   for(const id of living)
     req.push({id,label:names.living,type:'living',range:cfg.living,priority:0,seq:seq++});
+  for(const id of roomStableIds('dining',cfg.counts.dining||0))
+    req.push({id,label:names.dining||'Dining Room',type:'dining',range:cfg.dining,priority:0,seq:seq++});
   for(const id of beds){
     const number=Number(id.slice(4));
     req.push({id,label:number===1?names.master_bedroom:`${names.other_bedroom} ${number}`,
@@ -374,11 +405,15 @@ function makeRoomRequests(cfg){
   for(const id of roomStableIds('lift',cfg.counts.lift))
     req.push({id,label:`Lift ${id.slice(5)}`,type:'lift',reserveFootprint:true,range:cfg.lift,priority:5,seq:seq++});
   const priorStairs=globalThis.HomePlanner?.getProject()?.legacy?.context?.plan?.placed||[];
+  for(const id of roomStableIds('corridor',cfg.counts.corridor||0))
+    req.push({id,label:`Corridor ${id.slice(9)}`,type:'corridor',range:cfg.corridor,priority:-1,seq:seq++});
   for(const id of roomStableIds('stair',cfg.counts.staircase)){
     const prior=priorStairs.find(p=>p.req?.id===id)?.req;
     req.push({id,label:`${names.stairs} ${id.slice(6)}`,type:'staircase',reserveFootprint:true,
       ...(!prior?{stairEnclosure:'open'}:prior.stairEnclosure===undefined?{}:{stairEnclosure:prior.stairEnclosure}),
       ...(prior?.stairEntryEdge?{stairEntryEdge:prior.stairEntryEdge}:{}),
+      ...(!prior?{corridorRequired:true}:prior.corridorRequired?{corridorRequired:true}:{}),
+      ...(prior?.corridorId?{corridorId:prior.corridorId}:{}),
       ...(Number.isFinite(cfg.stairPassageWidthM)?{passageWidthM:cfg.stairPassageWidthM}:{}),
       range:cfg.staircase,priority:6,seq:seq++});
   }
@@ -619,7 +654,7 @@ function roomSharedTypePairs(plan,a,b){
 }
 
 function roomBalconyEligible(req){
-  return ['living','bedroom','kitchen'].includes(req.type);
+  return ['living','dining','bedroom','kitchen'].includes(req.type);
 }
 
 function roomBalconySharedWallLength(module,balcony){
@@ -694,8 +729,8 @@ function roomPackProgram(g,cfg){
 function roomPlanSignature(plate,cfg){
   return JSON.stringify({
     plate:[plate.id,plate.width,plate.depth,plate.frontEdge,plate.floorIndex,plate.floorElevation,plate.balconyProjectionAllowed],
-    counts:cfg.counts,roomIds:roomIdentitySignature(),bed:cfg.bed,kitchen:cfg.kitchen,pooja:cfg.pooja,bathroom:cfg.bathroom,living:cfg.living,
-    lift:cfg.lift,staircase:cfg.staircase,walls:cfg.walls,
+    counts:cfg.counts,roomIds:roomIdentitySignature(),bed:cfg.bed,kitchen:cfg.kitchen,pooja:cfg.pooja,bathroom:cfg.bathroom,living:cfg.living,dining:cfg.dining,
+    lift:cfg.lift,staircase:cfg.staircase,corridor:cfg.corridor,walls:cfg.walls,
     corridors:cfg.corridors,side:cfg.side,balconyDepth:cfg.balconyDepth,
     passive:cfg.passive,vastu:cfg.vastu,wind:cfg.wind
   });
@@ -704,6 +739,11 @@ function roomPlanSignature(plate,cfg){
 function roomRecalculatePlan(plan,g){
   const reservations=plan.placed.filter(p=>p.req.reserveFootprint).map(roomOccupiedBounds);
   plan.stairPassages=[];plan.stairApproaches=[];plan.stairPassageIssues=[];
+  plan.stairCorridorIssues=[];
+  for(const stair of plan.placed.filter(p=>p.req.type==='staircase')){
+    if(!plan.placed.some(p=>p.req.type==='corridor')||!RoomCorridors.connection(stair,plan.placed,INT_WALL))
+      plan.stairCorridorIssues.push(`${stair.req.label}: missing corridor access at the entry end. Existing stairs are retained; add or reconnect a corridor.`);
+  }
   for(const stair of plan.placed.filter(p=>p.req.type==='staircase'&&p.req.passageWidthM>0)){
     const passage=roomStairPassage(stair,plan,g);
     if(passage)plan.stairPassages.push(passage);
@@ -713,21 +753,23 @@ function roomRecalculatePlan(plan,g){
     else plan.stairPassageIssues.push(`${stair.req.label}: the entry end needs room for its landing approach`);
   }
   for(const p of plan.placed){
-    p.usableRegions=p.req.reserveFootprint?[{...p.carpet}]:RoomRegions.subtractRectangle(p.carpet,reservations);
+    p.usableRegions=roomPlacementRegions(p).flatMap(region=>p.req.reserveFootprint?[region]:
+      RoomRegions.subtractRectangle(region,reservations));
     p.usableAreaM2=RoomRegions.area(p.usableRegions);
-    p.reservedAreaM2=Math.max(0,p.carpet.w*p.carpet.h-p.usableAreaM2);
+    p.reservedAreaM2=Math.max(0,RoomRegions.area(roomPlacementRegions(p))-p.usableAreaM2);
   }
   plan.carpetArea=plan.placed.reduce((s,p)=>s+roomUsableArea(p),0);
   plan.serviceArea=plan.placed.filter(p=>p.req.type==='lift'||p.req.type==='staircase').reduce((s,p)=>s+p.carpet.w*p.carpet.h,0);
-  plan.habitableCarpetArea=Math.max(0,plan.carpetArea-plan.serviceArea);
-  const occupied=plan.placed.map(roomOccupiedBounds);
+  plan.internalCorridorArea=plan.placed.filter(p=>p.req.type==='corridor').reduce((s,p)=>s+roomUsableArea(p),0);
+  plan.habitableCarpetArea=Math.max(0,plan.carpetArea-plan.serviceArea-plan.internalCorridorArea);
+  const occupied=plan.placed.flatMap(p=>roomPlacementRegions(p,true));
   plan.moduleArea=g.W*g.D-RoomRegions.area(RoomRegions.subtractRectangle({x:0,y:0,w:g.W,h:g.D},occupied));
   plan.coreModuleArea=g.core.w*g.core.h-RoomRegions.area(RoomRegions.subtractRectangle(g.core,occupied));
   plan.balconyArea=g.balconies.reduce((s,b)=>s+b.w*b.h,0);
   plan.serviceCorridorOverlap=plan.placed
     .filter(p=>p.req.type==='lift'||p.req.type==='staircase')
     .reduce((s,p)=>s+g.corridors.reduce((a,c)=>a+roomIntersectionArea(p.carpet,c),0),0);
-  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open');
+  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open'&&p.req.type!=='corridor');
   const moduleWallArea=walled.reduce((s,p)=>s+p.module.w*p.module.h-p.carpet.w*p.carpet.h,0);
   const externalWallOverlap=walled.reduce((sum,p)=>sum+g.externalWalls.reduce((s,w)=>
     s+Math.max(0,roomIntersectionArea(p.module,w)-roomIntersectionArea(p.carpet,w)),0),0);
@@ -742,7 +784,20 @@ function roomUsableArea(p){
 }
 
 function roomOccupiedBounds(p){
+  if(p.req.type==='corridor')return p.carpet;
   return p.req.reserveFootprint?RoomRegions.reservationBounds(p.carpet,p.module):p.module;
+}
+
+function roomPlacementRegions(p,module=false){
+  if(!p.outline)return [module?roomOccupiedBounds(p):p.carpet];
+  const shape=module?RoomRegions.offsetOutline(p.outline,INT_WALL/2):RoomRegions.orthogonalOutline(p.outline);
+  return shape.regions;
+}
+
+function roomTransformOutline(p,rect){
+  if(!p.outline)return undefined;
+  return p.outline.map(point=>({x:rect.x+(point.x-p.carpet.x)*rect.w/p.carpet.w,
+    y:rect.y+(point.y-p.carpet.y)*rect.h/p.carpet.h}));
 }
 
 function roomReservationCuts(p,plan){
@@ -751,7 +806,12 @@ function roomReservationCuts(p,plan){
 }
 
 function roomPlacementConflict(a,b){
-  return !!a.req.reserveFootprint===!!b.req.reserveFootprint&&roomIntersects(roomOccupiedBounds(a),roomOccupiedBounds(b));
+  if(a.req.type==='corridor'||b.req.type==='corridor'){
+    const bounds=p=>p.req.type==='corridor'?p.carpet:roomOccupiedBounds(p);
+    return roomPlacementRegions(a,true).some(x=>roomPlacementRegions(b,true).some(y=>roomIntersects(x,y)));
+  }
+  return !!a.req.reserveFootprint===!!b.req.reserveFootprint&&
+    roomPlacementRegions(a,true).some(x=>roomPlacementRegions(b,true).some(y=>roomIntersects(x,y)));
 }
 
 function roomServiceKeepClear(plan,g){
@@ -818,7 +878,8 @@ function roomStairPassage(stair,plan,g){
 }
 
 function roomFlexSpaces(plan,g){
-  const blockers=g.balconies.concat(plan.placed.map(p=>roomIntersectionRect(roomOccupiedBounds(p),g.core)).filter(Boolean));
+  const blockers=g.balconies.concat(plan.placed.flatMap(p=>roomPlacementRegions(p,true))
+    .map(rect=>roomIntersectionRect(rect,g.core)).filter(Boolean));
   const clipped=blockers.map(r=>roomIntersectionRect(r,g.core)).filter(Boolean);
   const xs=[...new Set([g.core.x,g.core.x+g.core.w,...clipped.flatMap(r=>[r.x,r.x+r.w])])].sort((a,b)=>a-b);
   const ys=[...new Set([g.core.y,g.core.y+g.core.h,...clipped.flatMap(r=>[r.y,r.y+r.h])])].sort((a,b)=>a-b);
@@ -915,10 +976,12 @@ function roomModuleInside(module,g,req){
   return roomRectInside(bounds,g.core);
 }
 
-function roomModuleClear(module,id,req,plan,g){
+function roomModuleClear(module,id,req,plan,g,outline){
   if (!roomModuleInside(module,g,req)) return false;
   if (g.balconies.some(b=>roomIntersects(module,b))) return false;
-  const candidate={req,module,carpet:{x:module.x+INT_WALL/2,y:module.y+INT_WALL/2,w:module.w-INT_WALL,h:module.h-INT_WALL}};
+  const candidate={req,module,carpet:{x:module.x+INT_WALL/2,y:module.y+INT_WALL/2,w:module.w-INT_WALL,h:module.h-INT_WALL},outline};
+  if(req.type==='staircase'&&req.corridorRequired&&
+    (!plan.placed.some(p=>p.req.type==='corridor')||!RoomCorridors.connection(candidate,plan.placed,INT_WALL)))return false;
   if(plan.placed.some(p=>p.req.id!==id&&roomPlacementConflict(candidate,p)))return false;
   if(req.reserveFootprint&&roomServiceKeepClear(plan,g).some(passage=>
     passage.stairId!==id&&roomIntersects(roomOccupiedBounds(candidate),passage.rect)))return false;
@@ -941,8 +1004,11 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       const carpet={x:s.x,y:s.y,w:s.w,h:s.h};
       const savedReq=req.type==='staircase'?{...req,
         ...(s.stairEnclosure===undefined?{}:{stairEnclosure:s.stairEnclosure}),
-        ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge})}:req;
+        ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge}),
+        ...(s.corridorId===undefined?{}:{corridorId:s.corridorId}),
+        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired})}:req;
       return {req:savedReq,carpet,module:roomCarpetModule(carpet),rotated,
+        ...(s.outline?{outline:JSON.parse(JSON.stringify(s.outline))}:{}),
         minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
         maxW:rotated?range.maxD:range.maxW,maxD:rotated?range.maxW:range.maxD};
     });
@@ -962,12 +1028,16 @@ function roomApplyManualLayout(plan,g,signature,cfg){
     if(p.req.type==='staircase'){
       if(s.stairEnclosure!==undefined)p.req={...p.req,stairEnclosure:s.stairEnclosure};
       if(s.stairEntryEdge!==undefined)p.req={...p.req,stairEntryEdge:s.stairEntryEdge};
+      if(s.corridorId!==undefined)p.req={...p.req,corridorId:s.corridorId};
+      if(s.corridorRequired!==undefined)p.req={...p.req,corridorRequired:s.corridorRequired};
     }
-    return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},
+    return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},outline:s.outline,
       module:{x:s.x-INT_WALL/2,y:s.y-INT_WALL/2,w:s.w+INT_WALL,h:s.h+INT_WALL}};
   });
   let valid=candidates.every(c=>roomModuleInside(c.module,g,c.p.req)&&!g.balconies.some(b=>roomIntersects(c.module,b)))&&
-    candidates.every((a,i)=>candidates.every((b,j)=>i===j||!roomPlacementConflict({req:a.p.req,module:a.module,carpet:a.carpet},{req:b.p.req,module:b.module,carpet:b.carpet})))&&
+    candidates.every((a,i)=>candidates.every((b,j)=>i===j||!roomPlacementConflict(
+      {req:a.p.req,module:a.module,carpet:a.carpet,outline:a.outline},
+      {req:b.p.req,module:b.module,carpet:b.carpet,outline:b.outline})))&&
     roomHardAdjacencyValid(candidates.map(c=>({req:c.p.req,module:c.module})),false);
   if(valid){
     const shadow={...plan,placed:candidates.map(c=>({...c.p,carpet:c.carpet,module:c.module}))};
@@ -977,7 +1047,8 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       plan.manualWarning=(plan.manualWarning?plan.manualWarning+' ':'')+`Manual layout retained, but ${inaccessible.map(p=>p.req.label).join(', ')} ${inaccessible.length===1?'has':'have'} no resolved internal access yet. Continue arranging the layout or provide a reachable connection.`;
   }
   if (valid){
-    candidates.forEach(c=>{c.p.carpet=c.carpet;c.p.module=c.module;});
+    candidates.forEach(c=>{c.p.carpet=c.carpet;c.p.module=c.module;
+      if(c.outline)c.p.outline=JSON.parse(JSON.stringify(c.outline));});
     roomAssignBalconies(plan,g,false);
   }else if(candidates.some(c=>c.p.req.type==='lift'&&!roomModuleInside(c.module,g,c.p.req))){
     plan.manualWarning='A saved lift position is outside the dwelling or lacks corridor access. The preview shows a new inside-dwelling suggestion; the previous saved layout is retained until you reposition items or reset it.';
@@ -1026,8 +1097,7 @@ function roomFurnitureClearances(plan,p,type){
   doors.push(...passages);
   doors.push(...roomReservationCuts(p,plan),
     ...(plan.stairApproaches||[]).map(passage=>roomIntersectionRect(p.carpet,passage.rect)).filter(Boolean));
-  (plan.openings?.doors||[]).filter(door=>door.sweep).forEach(door=>{
-    const s=door.sweep;
+  (plan.openings?.doors||[]).filter(door=>door.sweep).flatMap(door=>door.sweep.leaves||[door.sweep]).forEach(s=>{
     const xs=[s.hinge.x,s.closedEnd.x,s.openEnd.x],ys=[s.hinge.y,s.closedEnd.y,s.openEnd.y];
     const bounds={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
     const clipped=roomIntersectionRect(bounds,p.carpet);
@@ -1081,7 +1151,7 @@ function roomFurnitureDefaults(p,cfg,plan){
 
 function roomRestoreFurnitureFlags(candidate,saved){
   const source=globalThis.HomePlanner?.getProject?.()?.legacy?.context?.plan?.furniture?.find(item=>item.id===candidate.id);
-  for(const key of ['headLocal','pinned']){
+  for(const key of ['headLocal','pinned','metadata']){
     if(saved[key]===undefined){
       if(source&&Object.prototype.hasOwnProperty.call(source,key))candidate[key]=source[key];
       else delete candidate[key];
@@ -1112,10 +1182,10 @@ function roomPlanFurniture(plan,cfg,signature){
         rotated:!!s.rotated}:f;
       if(s)roomRestoreFurnitureFlags(candidate,s);
       const clearances=roomFurnitureClearances(plan,p,f.type);
-      const valid=roomRectInside(candidate,p.carpet)&&
+      const valid=RoomRegions.containsRectangle(roomPlacementRegions(p),candidate)&&
         !furniture.some(other=>other.roomId===p.req.id&&roomIntersects(candidate,other))&&
         !clearances.some(c=>roomIntersects(candidate,c));
-      const fallbackValid=roomRectInside(f,p.carpet)&&
+      const fallbackValid=RoomRegions.containsRectangle(roomPlacementRegions(p),f)&&
         !furniture.some(other=>other.roomId===p.req.id&&roomIntersects(f,other))&&
         !clearances.some(c=>roomIntersects(f,c));
       if(valid)furniture.push(candidate);
@@ -1143,7 +1213,7 @@ function roomPlanFurniture(plan,cfg,signature){
       ...(s.headLocal===undefined?{}:{headLocal:s.headLocal}),pinned:!!s.pinned};
     roomRestoreFurnitureFlags(candidate,s);
     const clearances=roomFurnitureClearances(plan,parent,candidate.type);
-    const valid=roomRectInside(candidate,parent.carpet)&&
+    const valid=RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)&&
       !furniture.some(other=>other.roomId===candidate.roomId&&roomIntersects(candidate,other))&&
       !clearances.some(c=>roomIntersects(candidate,c));
     if(valid)furniture.push(candidate);
@@ -1159,7 +1229,7 @@ function roomPlanFurniture(plan,cfg,signature){
       ...(s.headLocal===undefined?{}:{headLocal:s.headLocal}),pinned:!!s.pinned,needsRelocation:true};
     roomRestoreFurnitureFlags(candidate,s);
     if(!['x','y','w','h'].every(key=>Number.isFinite(candidate[key]))||candidate.w<=0||candidate.h<=0)continue;
-    const conflict=!roomRectInside(candidate,parent.carpet)||
+    const conflict=!RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)||
       furniture.some(f=>f.roomId===candidate.roomId&&roomIntersects(f,candidate))||
       roomFurnitureClearances(plan,parent,candidate.type).some(rect=>roomIntersects(candidate,rect));
     candidate.needsRelocation=conflict;
@@ -1177,6 +1247,9 @@ function roomPlanFurniture(plan,cfg,signature){
 
 function roomPlacementRecord(p,g){
   return {...p.carpet,rotated:!!p.rotated,
+    ...(p.outline?{outline:JSON.parse(JSON.stringify(p.outline))}:{}),
+    ...(p.req.corridorId===undefined?{}:{corridorId:p.req.corridorId}),
+    ...(p.req.corridorRequired===undefined?{}:{corridorRequired:p.req.corridorRequired}),
     ...(p.req.stairEnclosure===undefined?{}:{stairEnclosure:p.req.stairEnclosure}),
     ...(p.req.stairEnclosure==='open'?{stairEntryEdge:roomStairEntryEdge(p,g)}:
       p.req.stairEntryEdge===undefined?{}:{stairEntryEdge:p.req.stairEntryEdge})};
@@ -1197,7 +1270,8 @@ function roomSaveManualLayout(ctx){
     if(room)saved.furniture[f.id]={id:f.id,type:f.type,label:f.label,roomId:f.roomId,custom:!!f.custom,
       ox:f.x-room.carpet.x,oy:f.y-room.carpet.y,w:f.w,h:f.h,rotated:!!f.rotated,
       ...(f.headLocal===undefined?{}:{headLocal:f.headLocal}),
-      ...(f.pinned===undefined?{}:{pinned:f.pinned})};
+      ...(f.pinned===undefined?{}:{pinned:f.pinned}),
+      ...(f.metadata===undefined?{}:{metadata:f.metadata})};
   });
   roomManualLayouts.set(ctx.signature,saved);
 }
@@ -1231,7 +1305,15 @@ function roomPreserveProgrammeChange(previous,plate,g,cfg,signature,project){
     previous.ownerProjectId!==project.id||previous.ownerFloorId!==project.activeFloorId||
     previous.plate.id!==plate.id||previous.plate.frontEdge!==plate.frontEdge||
     (!applyingRoomInputs&&JSON.stringify(previous.cfg.counts)===JSON.stringify(cfg.counts)))return;
-  if(['x','y','w','h'].some(key=>Math.abs(previous.g.core[key]-g.core[key])>ROOM_EPS))return;
+  if(['x','y','w','h'].some(key=>Math.abs(previous.g.core[key]-g.core[key])>ROOM_EPS)){
+    const reducedBands=applyingRoomInputs&&
+      ['front','side','back'].every(key=>cfg.corridors[key]<=previous.cfg.corridors[key])&&
+      JSON.stringify(cfg.walls)===JSON.stringify(previous.cfg.walls)&&
+      g.core.x<=previous.g.core.x+ROOM_EPS&&g.core.y<=previous.g.core.y+ROOM_EPS&&
+      g.core.x+g.core.w>=previous.g.core.x+previous.g.core.w-ROOM_EPS&&
+      g.core.y+g.core.h>=previous.g.core.y+previous.g.core.h-ROOM_EPS;
+    if(!reducedBands)return;
+  }
   roomSaveManualLayout(previous);
   const saved=JSON.parse(JSON.stringify(roomManualLayouts.get(previous.signature)));
   const requests=makeRoomRequests(cfg),wanted=new Set(requests.map(req=>req.id));
@@ -1309,7 +1391,8 @@ function roomCorridorOpenings(rect,g,width=ROOM_DOOR_WIDTH,minWidth=ROOM_DOOR_MI
 }
 
 function roomUsablePassages(plan){
-  return (plan.flexSpaces||[]).filter(r=>Math.min(r.w,r.h)>=ROOM_PASSAGE_MIN-ROOM_EPS);
+  return [...(plan.flexSpaces||[]),...plan.placed.filter(p=>p.req.type==='corridor').map(p=>p.carpet)]
+    .filter(r=>Math.min(r.w,r.h)>=ROOM_PASSAGE_MIN-ROOM_EPS);
 }
 
 function roomReservationHostOpenings(service,host,plan,width=ROOM_DOOR_WIDTH){
@@ -1373,14 +1456,15 @@ function roomCirculationAnalysis(g,plan){
     : [];
   const internalNetwork=living?flood(livingSeeds):entryNetwork;
   const accessByRoom=new Map();
+  const corridorStair=p=>p.req.type==='staircase'&&(p.req.corridorRequired||p.req.corridorId);
   if(living&&livingEntry)accessByRoom.set(living.req.id,livingEntry);
   plan.placed.filter(p=>p.req.type==='lift'||p.req.type==='staircase').forEach(p=>{
-    if(p.req.stairEnclosure==='open')return;
+    if(p.req.stairEnclosure==='open'||corridorStair(p))return;
     const outside=roomCorridorOpenings(p.module,g,ROOM_DOOR_WIDTH,ROOM_DOOR_MIN)
       .find(opening=>p.req.stairEnclosure===undefined||opening.edge===roomStairEntryEdge(p,g));
     if(outside)accessByRoom.set(p.req.id,outside);
   });
-  plan.placed.filter(p=>p!==living&&!accessByRoom.has(p.req.id)&&
+  plan.placed.filter(p=>p!==living&&!corridorStair(p)&&!accessByRoom.has(p.req.id)&&
     !(p.req.type==='bathroom'&&p.req.accessMode==='ensuite')).forEach(p=>{
     const width=p.req.type==='bathroom'?.75:ROOM_DOOR_WIDTH;
     const passage=passages.map((r,i)=>{
@@ -1393,7 +1477,7 @@ function roomCirculationAnalysis(g,plan){
     }).filter(Boolean).sort((a,b)=>a.distance-b.distance||b.available-a.available);
     let hall=living&&livingAccessible?roomSharedOpening(p.module,living.module,width):null;
     if(p.req.stairEnclosure!==undefined&&hall?.edge!==roomStairEntryEdge(p,g))hall=null;
-    const hallAccess=hall?[{...hall,targetType:'living',targetLabel:'Living / Dining',target:living}]:[];
+    const hallAccess=hall?[{...hall,targetType:'living',targetLabel:'Living',target:living}]:[];
     const candidates=p.req.type==='bathroom'&&p.req.accessMode==='shared'?passage:[...hallAccess,...passage];
     if(candidates[0])accessByRoom.set(p.req.id,candidates[0]);
   });
@@ -1404,7 +1488,7 @@ function roomCirculationAnalysis(g,plan){
     if(opening)accessByRoom.set(p.req.id,{...opening,targetType:'bedroom',
       targetLabel:bedroom.req.label,target:bedroom});
   });
-  for(const service of plan.placed.filter(p=>p.req.reserveFootprint&&!accessByRoom.has(p.req.id))){
+  for(const service of plan.placed.filter(p=>p.req.reserveFootprint&&!corridorStair(p)&&!accessByRoom.has(p.req.id))){
     const openings=plan.placed.filter(host=>!host.req.reserveFootprint&&accessByRoom.has(host.req.id))
       .flatMap(host=>roomReservationHostOpenings(service,host,plan))
       .filter(opening=>service.req.stairEnclosure===undefined||opening.edge===roomStairEntryEdge(service,g))
@@ -1416,7 +1500,7 @@ function roomCirculationAnalysis(g,plan){
     let changed=false;
     (plan.wallOpenings||[]).filter(opening=>opening.width>=ROOM_DOOR_MIN).forEach(opening=>{
       const room=plan.placed.find(p=>p.req.id===opening.roomId);
-      if(!room||accessByRoom.has(room.req.id))return;
+      if(!room||corridorStair(room)||accessByRoom.has(room.req.id))return;
       const target=opening.targetRoomId&&plan.placed.find(p=>p.req.id===opening.targetRoomId);
       const passage=!target&&passages.find((rect,i)=>{
         if(!internalNetwork.reachable.has(i))return false;
@@ -1437,6 +1521,14 @@ function roomCirculationAnalysis(g,plan){
       changed=true;
     }
     if(!changed)break;
+  }
+  for(const stair of plan.placed.filter(corridorStair)){
+    const connection=RoomCorridors.connection(stair,plan.placed,INT_WALL);
+    const corridor=connection&&plan.placed.find(p=>p.req.id===connection.corridorId);
+    if(corridor&&accessByRoom.has(corridor.req.id))
+      accessByRoom.set(stair.req.id,{edge:connection.edge,width:ROOM_DOOR_WIDTH,
+        segment:roomEdgeSegment(stair.module,connection.edge,ROOM_DOOR_WIDTH),
+        targetType:'corridor',targetLabel:corridor.req.label,target:corridor});
   }
   const inaccessible=plan.placed.filter(p=>!accessByRoom.has(p.req.id));
   return {accessByRoom,inaccessible,passages,
@@ -1516,12 +1608,12 @@ function roomPlanOpenings(g,plan,cfg){
     }).filter(Boolean);
   }
   window.HomePlanner?.preparePartitions(g,plan,cfg);
-  const windowTypes=new Set(['living','bedroom','kitchen','bathroom','pooja']);
+  const windowTypes=new Set(['living','dining','bedroom','kitchen','bathroom','pooja']);
   const circulation=roomCirculationAnalysis(g,plan);
   plan.circulation=circulation;
 
   plan.placed.forEach(p=>{
-    if(p.req.stairEnclosure==='open')return;
+    if(p.req.stairEnclosure==='open'||p.req.type==='corridor')return;
     const access=circulation.accessByRoom.get(p.req.id);
     if(!access)return;
     if((plan.wallOpenings||[]).some(opening=>opening.roomId===p.req.id&&opening.width>=ROOM_DOOR_MIN&&
@@ -1698,7 +1790,7 @@ function roomNearestOpeningWall(ctx,type,point){
   if(type==='wall-opening'){
     ctx.plan.placed.forEach((p,i)=>ctx.plan.placed.slice(i+1).forEach(target=>{
       const pair=new Set([p.req.type,target.req.type]);
-      if(!(pair.has('living')&&pair.has('kitchen')))return;
+      if(!((pair.has('living')||pair.has('dining'))&&pair.has('kitchen')))return;
       const shared=roomSharedOpening(p.module,target.module,1e4,.45,INT_WALL+.001);
       if(!shared)return;
       const s=shared.segment,mid={x:(s.x1+s.x2)/2,y:(s.y1+s.y2)/2};
@@ -1710,10 +1802,17 @@ function roomNearestOpeningWall(ctx,type,point){
 }
 
 function roomDropOpeningComponent(ctx,type,point){
-  const status=$('componentStatus'),candidate=roomNearestOpeningWall(ctx,type,point);
-  if(!candidate||candidate.distance>1.2){
+  const status=$('componentStatus'),candidate=type==='wall-opening'?roomNearestOpeningWall(ctx,type,point):null;
+  const scene=window.HomePlanner?.getScene?.();
+  const canonical=type==='wall-opening'?null:(scene?.walls||[])
+    .filter(wall=>!wall.removed&&wall.roomIds.length&&(type!=='window'||wall.exterior))
+    .map(wall=>({wall,distance:roomPointToSegmentDistance(point,{
+      x1:wall.start.x,y1:wall.start.y,x2:wall.end.x,y2:wall.end.y})}))
+    .sort((a,b)=>a.distance-b.distance||a.wall.id.localeCompare(b.wall.id))[0];
+  const nearest=type==='wall-opening'?candidate:canonical;
+  if(!nearest||nearest.distance>1.2){
     status.innerHTML=`<b style="color:var(--bad)">No valid wall near the drop point.</b> ${
-      type==='window'?'Use an exterior room wall.':type==='wall-opening'?'Use a living–kitchen shared wall or a room wall shared with a usable internal passage.':'Drop closer to a room wall.'}`;
+      type==='window'?'Use an exterior room wall.':type==='wall-opening'?'Use a Kitchen shared wall with Living or Dining, or a room wall shared with a usable internal passage.':'Drop closer to a room wall.'}`;
     return false;
   }
   const cfg=roomPlannerConfig(),id=`opening-${type}-${Date.now().toString(36)}-${++roomOpeningSeq}`;
@@ -1727,7 +1826,7 @@ function roomDropOpeningComponent(ctx,type,point){
       label:candidate.targetRoomId?`${candidate.p.req.label} + ${ctx.plan.placed.find(p=>p.req.id===candidate.targetRoomId).req.label}`:`${candidate.p.req.label} open partition`};
     const built=roomWallOpeningForRecord(record,candidate.p,ctx.plan);
     if(!built){
-      status.innerHTML='<b style="color:var(--bad)">That partition cannot be opened.</b> Use a living–kitchen shared wall or a wall adjoining a usable internal passage.';
+      status.innerHTML='<b style="color:var(--bad)">That partition cannot be opened.</b> Use a Kitchen shared wall with Living or Dining, or a wall adjoining a usable internal passage.';
       return false;
     }
     if((ctx.plan.wallOpenings||[]).some(o=>o.roomId===record.roomId&&o.edge===record.edge&&roomSegmentsOverlap(o.segment,built.segment))){
@@ -1735,9 +1834,9 @@ function roomDropOpeningComponent(ctx,type,point){
       return false;
     }
     const additions=[{...record,...built,custom:true}];
-    if(candidate.passage&&(candidate.p.req.type==='living'||candidate.p.req.type==='kitchen')){
-      const counterpartType=candidate.p.req.type==='living'?'kitchen':'living';
-      const counterpart=ctx.plan.placed.find(p=>p.req.type===counterpartType&&
+    if(candidate.passage&&['living','dining','kitchen'].includes(candidate.p.req.type)){
+      const counterpartTypes=candidate.p.req.type==='kitchen'?['living','dining']:['kitchen'];
+      const counterpart=ctx.plan.placed.find(p=>counterpartTypes.includes(p.req.type)&&
         roomSharedOpening(p.module,candidate.passage,1e4,.45,INT_WALL+.001));
       if(counterpart){
         const shared=roomSharedOpening(counterpart.module,candidate.passage,1e4,.45,INT_WALL+.001);
@@ -1748,38 +1847,23 @@ function roomDropOpeningComponent(ctx,type,point){
           fraction:roomPointToEdge(counterpart.module,shared.edge,mid).fraction,
           width:cfg.openingComponents.wallWidth,full:cfg.openingComponents.fullWall,targetRoomId:null,
           passageCx:candidate.passage.x+candidate.passage.w/2,passageCy:candidate.passage.y+candidate.passage.h/2,
-          label:`${candidate.p.req.type==='living'?candidate.p.req.label:counterpart.req.label} + ${candidate.p.req.type==='kitchen'?candidate.p.req.label:counterpart.req.label}`};
+          label:`${candidate.p.req.type==='kitchen'?counterpart.req.label:candidate.p.req.label} + ${candidate.p.req.type==='kitchen'?candidate.p.req.label:counterpart.req.label}`};
         const secondBuilt=roomWallOpeningForRecord(second,counterpart,ctx.plan);
         if(secondBuilt)additions.push({...second,...secondBuilt,custom:true});
       }
     }
     ctx.plan.wallOpenings=[...(ctx.plan.wallOpenings||[]),...additions];
     roomSaveManualLayout(ctx);renderRoomPlanner(window.__last);
-    const openedLabel=additions.length>1?'Living / dining and kitchen are linked through their shared internal passage':record.label;
+    const openedLabel=additions.length>1?`${additions[1].label} are linked through their shared internal passage`:record.label;
     $('componentStatus').innerHTML=`<b style="color:var(--ok)">${openedLabel}.</b> Use either red × to restore the connected partition set.`;
     return true;
   }
   const width=type==='window'?cfg.openingComponents.windowWidth:cfg.openingComponents.doorWidth;
-  if(type==='door'){
-    const scene=window.HomePlanner?.getScene?.();
-    const roomId=candidate.p.req.id;
-    const wallCandidates=(scene?.walls||[]).filter(wall=>Array.isArray(wall.roomIds)&&wall.roomIds.includes(roomId))
-      .map(wall=>{
-        const segment=roomOpeningSegmentFromRecord({edge:candidate.edge,fraction:candidate.fraction,width},candidate.p).segment;
-        return {wall,distance:roomPointToSegmentDistance(
-          {x:(segment.x1+segment.x2)/2,y:(segment.y1+segment.y2)/2},
-          {x1:wall.start.x,y1:wall.start.y,x2:wall.end.x,y2:wall.end.y})};
-      }).sort((a,b)=>a.distance-b.distance);
-    const host=wallCandidates[0]?.wall;
-    const offsetFt=Number($('manualDoorOffset')?.value);
-    const widthFt=Number($('manualDoorW')?.value);
+  if(type==='door'||type==='window'){
+    const host=canonical.wall;
+    const widthFt=width/FT;
     if(!host){
-      status.innerHTML='<b style="color:var(--bad)">No canonical wall host was found for this room.</b> Select the wall and use Add door in the shared inspector.';
-      return false;
-    }
-    if(!Number.isFinite(offsetFt)||offsetFt<0){
-      status.innerHTML='<b style="color:var(--bad)">Enter a non-negative wall-start offset for the door.</b>';
-      $('manualDoorOffset')?.focus();
+      status.innerHTML='<b style="color:var(--bad)">No canonical wall host was found for this room.</b> Select the wall and add the opening in the shared inspector.';
       return false;
     }
     if(!Number.isFinite(widthFt)||widthFt<=0){
@@ -1789,31 +1873,21 @@ function roomDropOpeningComponent(ctx,type,point){
     }
     try{
       const length=Math.hypot(host.end.x-host.start.x,host.end.y-host.start.y);
-      const offsetM=offsetFt*FT,widthM=widthFt*FT;
-      if(offsetM+widthM>length+1e-7)throw new Error('The door must fit within the selected wall span.');
-      window.HomePlanner.execute({type:'add-door',wallId:host.id,offsetM,widthM,heightM:cfg.openingComponents.doorHeight,
-        openFraction:0,hinge:'start',swing:'left'});
-      status.innerHTML=`<b style="color:var(--ok)">Door added to the wall.</b> Offset ${f1(offsetFt)} ft from wall start. Drag the door on the plan to move it.`;
+      const widthM=widthFt*FT;
+      const dx=(host.end.x-host.start.x)/length,dy=(host.end.y-host.start.y)/length;
+      const along=(point.x-host.start.x)*dx+(point.y-host.start.y)*dy;
+      const offsetM=roomClamp(along-widthM/2,0,Math.max(0,length-widthM));
+      if(offsetM+widthM>length+1e-7)throw new Error('The opening must fit within the selected wall span. Choose a longer wall or override its width.');
+      const heightM=type==='window'?cfg.openingComponents.windowHeight:cfg.openingComponents.doorHeight;
+      window.HomePlanner.execute({type:type==='window'?'add-window':'add-door',wallId:host.id,offsetM,widthM,heightM,
+        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM}:{hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
+      status.innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to the wall.</b> Offset ${f1(offsetM/FT)} ft from wall start. Drag the opening on the plan to move it.`;
       return true;
     }catch(error){
-      status.innerHTML=`<b style="color:var(--bad)">Door could not be added.</b> ${roomEscapeMarkup(error.message)}`;
+      status.innerHTML=`<b style="color:var(--bad)">${type==='window'?'Window':'Door'} could not be added.</b> ${roomEscapeMarkup(error.message)}`;
       return false;
     }
   }
-  const record={id,type,roomId:candidate.p.req.id,edge:candidate.edge,fraction:candidate.fraction,width,
-    label:type==='window'?`${candidate.p.req.label} custom window`:candidate.p.req.label};
-  if(type==='window')Object.assign(record,{height:cfg.openingComponents.windowHeight,
-    operability:cfg.window.operability,windowType:cfg.window.type});
-  const built=roomOpeningSegmentFromRecord(record,candidate.p);
-  const list=type==='window'?ctx.plan.openings.windows:ctx.plan.openings.doors;
-  if(list.some(o=>o.roomId===record.roomId&&o.edge===record.edge&&o.custom&&roomSegmentsOverlap(o.segment,built.segment))){
-    status.innerHTML=`<b style="color:var(--bad)">A custom ${type} already occupies that wall segment.</b>`;
-    return false;
-  }
-  ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),{...record,...built,custom:true}];
-  roomSaveManualLayout(ctx);renderRoomPlanner(window.__last);
-  $('componentStatus').innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to ${candidate.p.req.label}.</b> Use the red × on the opening to remove it.`;
-  return true;
 }
 
 function roomEditableError(ctx,item,rect){
@@ -1821,7 +1895,29 @@ function roomEditableError(ctx,item,rect){
     return 'Choose a finite position and positive dimensions.';
   if(item.kind==='room'){
     const p=item.room,module=roomCarpetModule(rect);
-    if(!roomModuleClear(module,p.req.id,p.req,ctx.plan,ctx.g))
+    const req=p.req.type==='staircase'?{...p.req,
+      ...(rect.stairEntryEdge?{stairEntryEdge:rect.stairEntryEdge}:{}),
+      ...(rect.corridorId?{corridorId:rect.corridorId}:{})}:p.req;
+    const group=p.req.type==='corridor'?roomCorridorMoveGroup(ctx,p,rect):null;
+    if(group?.error)return group.error;
+    if(p.req.type==='staircase'&&(p.req.corridorRequired||p.req.corridorId)&&
+      !RoomCorridors.connection({...p,req,carpet:rect,module},ctx.plan.placed,INT_WALL))
+      return `${p.req.label} must open onto its corridor with the full supplied entry approach. Drag to a corridor edge or add a corridor first.`;
+    const outline=rect.resetOutline?undefined:rect.outline||roomTransformOutline(p,rect);
+    if(outline){
+      let shape;
+      try{
+        shape=RoomRegions.orthogonalOutline(outline);
+        RoomRegions.offsetOutline(outline,INT_WALL);
+      }catch(error){return `Invalid right-angle room shape: ${error.message}`;}
+      const bounds=shape.bounds;
+      if(['x','y','w','h'].some(key=>Math.abs(bounds[key]-rect[key])>ROOM_EPS))
+        return 'The room footprint must match its actual corner bounds.';
+      if((ctx.plan.furniture||[]).some(f=>f.roomId===p.req.id&&
+        !RoomRegions.containsRectangle(shape.regions,{...f,x:f.x+rect.x-p.carpet.x,y:f.y+rect.y-p.carpet.y})))
+        return 'The new shape would put existing furniture outside the usable room. Move or remove that component first.';
+    }
+    if(!roomModuleClear(module,p.req.id,req,group?{...ctx.plan,placed:group.placed}:ctx.plan,ctx.g,outline))
       return p.req.reserveFootprint
         ? `${p.req.label} must stay inside the dwelling, including its reserved footprint, and cannot overlap another lift or staircase or block a stair landing approach.`
         : `${p.req.label} needs a free destination inside the dwelling, without overlapping another room or the prohibited pooja-bathroom wall. Move across other rooms to a valid destination before releasing.`;
@@ -1835,10 +1931,11 @@ function roomEditableError(ctx,item,rect){
       return `${b.label} cannot overlap a room or service block.`;
     const next=ctx.g.balconies.map(other=>other.id===b.id?{...other,...rect}:other);
     if(!roomBalconyAdjacencyValid(ctx.plan.placed,next))
-      return `${b.label} must keep a usable shared wall with living/dining, a bedroom, or the kitchen.`;
+      return `${b.label} must keep a usable shared wall with Living, Dining, a bedroom, or the kitchen.`;
   }else if(item.kind==='furniture'){
     const f=item.furniture,parent=item.parent;
-    if(!roomRectInside(rect,parent.carpet))return `${f.label} must stay fully inside ${parent.req.label}.`;
+    if(!roomRectInside(rect,parent.carpet)||!RoomRegions.containsRectangle(roomPlacementRegions(parent),rect))
+      return `${f.label} must stay fully inside ${parent.req.label}, including its actual shaped footprint.`;
     if((ctx.plan.furniture||[]).some(other=>other.id!==f.id&&other.roomId===f.roomId&&roomIntersects(rect,other)))
       return `${f.label} cannot overlap another component.`;
     if(roomFurnitureClearances(ctx.plan,parent,f.type).some(clearance=>roomIntersects(rect,clearance)))
@@ -1973,9 +2070,9 @@ function roomVastuItems(g,plan,cfg){
 
 function roomScienceItems(g,plan,cfg){
   if(!cfg.passive)return [];
-  const eligible=plan.placed.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.req.type));
+  const eligible=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const requestedCore=cfg.counts.living+cfg.counts.bedroom+cfg.counts.kitchen+cfg.counts.bathroom;
-  const unmetCore=plan.unmet.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.type));
+  const unmetCore=plan.unmet.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.type));
   const byRoom=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const doorFor=id=>plan.openings.doors.find(d=>d.roomId===id);
   const exterior=eligible.filter(p=>byRoom(p.req.id).length);
@@ -2053,8 +2150,8 @@ function roomGreenItems(g,plan,cfg){
   if(!cfg.green)return [];
   const windowsFor=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const openableFor=id=>windowsFor(id).reduce((s,w)=>s+w.openableArea,0);
-  const regular=plan.placed.filter(p=>['living','bedroom','kitchen'].includes(p.req.type));
-  const ventilated=plan.placed.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.req.type));
+  const regular=plan.placed.filter(p=>['living','dining','bedroom','kitchen'].includes(p.req.type));
+  const ventilated=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const regularArea=regular.reduce((s,p)=>s+roomUsableArea(p),0);
   const direct=regular.filter(p=>windowsFor(p.req.id).length);
   const directPct=regular.length?direct.length/regular.length*100:0;
@@ -2183,7 +2280,7 @@ function roomWindowRecords(ctx,p,mode){
 
 function roomFixWindows(mode){
   let ctx=window.__roomPlanner;if(!ctx)return false;
-  const types=new Set(['living','bedroom','kitchen','bathroom','pooja']);
+  const types=new Set(['living','dining','bedroom','kitchen','bathroom','pooja']);
   const replacements=new Map();
   ctx.plan.placed.filter(p=>types.has(p.req.type)).forEach(p=>{
     const records=roomWindowRecords(ctx,p,mode);
@@ -2230,7 +2327,7 @@ function roomExposureCandidate(ctx,p,mode){
 
 function roomFixExposure(mode){
   const ids=(window.__roomPlanner&&window.__roomPlanner.plan.placed||[])
-    .filter(p=>['living','bedroom','kitchen','bathroom','pooja'].includes(p.req.type)).map(p=>p.req.id);
+    .filter(p=>['living','dining','bedroom','kitchen','bathroom','pooja'].includes(p.req.type)).map(p=>p.req.id);
   let moved=false;
   ids.forEach(id=>{
     const ctx=window.__roomPlanner,p=ctx&&ctx.plan.placed.find(x=>x.req.id===id);
@@ -2332,7 +2429,7 @@ function roomComponentSpec(type,cfg){
 }
 
 function roomFurnitureCandidateValid(plan,parent,candidate){
-  return roomRectInside(candidate,parent.carpet)&&
+  return RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)&&
     !(plan.furniture||[]).some(other=>other.id!==candidate.id&&other.roomId===parent.req.id&&roomIntersects(candidate,other))&&
     !roomFurnitureClearances(plan,parent,candidate.type).some(c=>roomIntersects(candidate,c));
 }
@@ -2388,8 +2485,8 @@ function roomDropComponent(ctx,type,point){
     return roomDropOpeningComponent(ctx,type,point);
   const status=$('componentStatus'),spec=roomComponentSpec(type,ctx.cfg);
   if(!spec){status.innerHTML='<b style="color:var(--bad)">Unknown component.</b>';return false;}
-  const parent=ctx.plan.placed.find(p=>point.x>=p.carpet.x&&point.x<=p.carpet.x+p.carpet.w&&
-    point.y>=p.carpet.y&&point.y<=p.carpet.y+p.carpet.h);
+  const parent=ctx.plan.placed.find(p=>(p.usableRegions||roomPlacementRegions(p))
+    .some(region=>roomRectInside({x:point.x,y:point.y,w:0,h:0},region)));
   if(!parent){
     status.innerHTML='<b style="color:var(--bad)">Drop inside a room.</b> Components cannot sit in walls or corridors.';
     return false;
@@ -2433,12 +2530,12 @@ function roomUpdateComponentSizes(cfg=roomPlannerConfig()){
   const sizes=cfg.furniture.components;
   $('componentBedSize').textContent=`${cfg.furniture.bed.label} · ${f1(cfg.furniture.bed.w/FT)} × ${f1(cfg.furniture.bed.d/FT)} ft`;
   $('componentCupboardSize').textContent=`${f1(cfg.furniture.cupboardLength/FT)} × ${f1(cfg.furniture.cupboardDepth/FT)} ft · bedroom / living`;
-  $('componentDiningSize').textContent=`${f1(sizes['dining-table'].w/FT)} × ${f1(sizes['dining-table'].h/FT)} ft · living / kitchen`;
+  $('componentDiningSize').textContent=`${f1(sizes['dining-table'].w/FT)} × ${f1(sizes['dining-table'].h/FT)} ft · dining / living / kitchen`;
   $('componentStudySize').textContent=`${f1(sizes['study-table'].w/FT)} × ${f1(sizes['study-table'].h/FT)} ft · bedroom / living`;
-  $('componentChairSize').textContent=`${f1(sizes.chair.w/FT)} × ${f1(sizes.chair.h/FT)} ft · living / bedroom / kitchen`;
+  $('componentChairSize').textContent=`${f1(sizes.chair.w/FT)} × ${f1(sizes.chair.h/FT)} ft · dining / living / bedroom / kitchen`;
   $('componentSofaSize').textContent=`${f1(sizes.sofa.w/FT)} × ${f1(sizes.sofa.h/FT)} ft`;
   $('componentCounterSize').textContent=`${f1(sizes['kitchen-counter'].w/FT)} × ${f1(sizes['kitchen-counter'].h/FT)} ft · resizable`;
-  $('componentDoorSize').textContent=`${f1(cfg.openingComponents.doorWidth/FT)} ft clear · snap to room wall`;
+  $('componentDoorSize').textContent=`${f1(cfg.openingComponents.doorWidth/FT)} ft schematic span · ${cfg.openingComponents.doorLeafCount===2?'double':'single'} leaf`;
   $('componentWindowSize').textContent=`${f1(cfg.openingComponents.windowWidth/FT)} × ${f1(cfg.openingComponents.windowHeight/FT)} ft · exterior wall`;
   $('componentWallOpeningSize').textContent=cfg.openingComponents.fullWall
     ? 'Full shared edge · room to passage'
@@ -2448,13 +2545,15 @@ function roomUpdateComponentSizes(cfg=roomPlannerConfig()){
 function roomUpdateLibrarySummaries(){
   [
     ['livingCount','livingCountEcho','room','rooms'],
+    ['diningCount','diningCountEcho','room','rooms'],
     ['bedCount','bedCountEcho','bedroom','bedrooms'],
     ['kitchenCount','kitchenCountEcho','kitchen','kitchens'],
     ['bathCount','bathCountEcho','bathroom','bathrooms'],
     ['poojaCount','poojaCountEcho','room','rooms'],
     ['balconyCount','balconyCountEcho','balcony','balconies'],
     ['liftCount','liftCountEcho','lift','lifts'],
-    ['stairCount','stairCountEcho','staircase','staircases']
+    ['stairCount','stairCountEcho','staircase','staircases'],
+    ['corridorCount','corridorCountEcho','corridor','corridors']
   ].forEach(([inputId,echoId,singular,plural])=>{
     const value=HomePlannerRoomInputs.readCount(inputId);
     $(`${echoId}`).textContent=value?`${value} ${value===1?singular:plural}`:'None';
@@ -2463,13 +2562,15 @@ function roomUpdateLibrarySummaries(){
   const ranges=(minW,minD,maxW,maxD)=>`${n(minW)}–${n(maxW)} W × ${n(minD)}–${n(maxD)} D ft`;
   const dimensions={
     livingCount:`${n('livingW')} × ${n('livingD')} ft`,
+    diningCount:`${n('diningW')} × ${n('diningD')} ft`,
     bedCount:ranges('bedMinW','bedMinD','bedMaxW','bedMaxD'),
     kitchenCount:ranges('kitMinW','kitMinD','kitMaxW','kitMaxD'),
     bathCount:`${n('bathW')} × ${n('bathD')} ft`,
     poojaCount:ranges('poojaMinW','poojaMinD','poojaMaxW','poojaMaxD'),
     balconyCount:`${n('balconyDepth')} ft deep`,
     liftCount:`${n('liftW')} × ${n('liftD')} ft`,
-    stairCount:`${n('stairFlightW')} ft flight × ${n('stairD')} ft deep`
+    stairCount:`${n('stairFlightW')} ft flight × ${n('stairD')} ft deep`,
+    corridorCount:`${n('corridorW')} × ${n('corridorD')} ft`
   };
   Object.entries(dimensions).forEach(([id,text])=>{
     const echo=$(`${id}Dims`);if(echo)echo.textContent=text;
@@ -2564,6 +2665,10 @@ function roomPlaceLibraryDrop(ctx,item,point){
 function roomAddLibraryItem(inputId,point=null){
   const meta=ROOM_LIBRARY_CONFIG[inputId],input=$(inputId);
   if(!meta||!input)return false;
+  if(meta.type==='staircase'&&!window.__roomPlanner?.plan.placed.some(p=>p.req.type==='corridor')){
+    $('roomEditHint').textContent='Add a corridor before placing a new staircase. Existing stairs have not been changed.';
+    return false;
+  }
   const max=Number.isFinite(+input.max)?+input.max:99;
   const before=HomePlannerRoomInputs.readCount(input,max);
   if(before>=max){
@@ -2598,8 +2703,51 @@ function roomShowComponentPicker(){
   });
 }
 
+function roomGroupComponentIcons(){
+  const list=$('componentList');
+  if(!list||list.dataset.groupedIcons)return;
+  list.dataset.groupedIcons='true';
+  $('componentPicker').closest('label').classList.add('component-compat-select');
+  $('componentPicker').setAttribute('aria-hidden','true');$('componentPicker').tabIndex=-1;
+  const defaults=document.createElement('details');
+  defaults.className='component-defaults';
+  const summary=document.createElement('summary');summary.textContent='New component defaults';
+  defaults.appendChild(summary);
+  for(const group of HomePlannerComponentIcons.groups){
+    const section=document.createElement('section');section.className='component-icon-group';
+    const heading=document.createElement('h3');heading.textContent=group.label;section.appendChild(heading);
+    const grid=document.createElement('div');grid.className='component-icon-grid';section.appendChild(grid);
+    for(const type of group.types){
+      const panel=list.querySelector(`[data-component-panel="${type}"]`);
+      const tile=panel?.querySelector('.component-item');
+      if(!tile)continue;
+      const entry=document.createElement('div');entry.className='component-icon-entry';
+      HomePlannerComponentIcons.appendIcon(document,tile,type);
+      tile.title=`${tile.querySelector('b').textContent}: click to place, or drag onto the plan`;
+      entry.appendChild(tile);grid.appendChild(entry);
+      tile.addEventListener('click',()=>{$('componentPicker').value=type;roomShowComponentPicker();});
+      if(panel.children.length){
+        const settings=document.createElement('button');settings.type='button';settings.className='component-settings-toggle';
+        settings.textContent='…';settings.setAttribute('aria-label',`Edit new ${tile.querySelector('b').textContent} defaults`);
+        settings.title=settings.getAttribute('aria-label');
+        settings.addEventListener('click',()=>{
+          $('componentPicker').value=type;roomShowComponentPicker();defaults.open=true;
+          const input=panel.querySelector('input,select');
+          if(input)input.focus();
+        });
+        entry.appendChild(settings);defaults.appendChild(panel);
+      }else panel.remove();
+    }
+    list.appendChild(section);
+  }
+  list.appendChild(defaults);
+}
+
 function initRoomLibrary(){
   roomDecorateLibraryItems();
+  roomGroupComponentIcons();
+  const drafts=$('roomProgrammeDrafts');
+  if(drafts)drafts.parentElement.appendChild(drafts);
   document.querySelectorAll('[data-count-target]').forEach(button=>{
     button.addEventListener('click',()=>{
       const input=$(button.dataset.countTarget);
@@ -2662,6 +2810,7 @@ function initComponentPalette(){
     event.preventDefault();
   });
   document.addEventListener('homeplanner:project-context',()=>choose(null));
+  document.addEventListener('homeplanner:placement-mode',()=>choose(null));
   document.addEventListener('homeplanner:workspace-change',()=>choose(null));
   svg.addEventListener('dragover',ev=>{ev.preventDefault();ev.dataTransfer.dropEffect='copy';svg.classList.add('drop-ready');});
   svg.addEventListener('dragleave',ev=>{if(!svg.contains(ev.relatedTarget))svg.classList.remove('drop-ready');});
@@ -2706,9 +2855,25 @@ function roomCommitManual(ctx,p,carpet,fullRender=false,persist=true){
   const problem=roomEditableError(ctx,{kind:'room',room:p},carpet);
   if(problem)return roomEditBlocked(ctx,problem);
   roomSaveManualLayout(ctx);
+  const group=p.req.type==='corridor'?roomCorridorMoveGroup(ctx,p,carpet):null;
+  if(group){
+    for(const next of group.placed){
+      const original=ctx.plan.placed.find(room=>room.req.id===next.req.id);
+      if(original&&original!==p&&next!==original){original.carpet=next.carpet;original.module=next.module;}
+    }
+  }
   const module=roomCarpetModule(carpet);
   ctx.editError='';
-  p.carpet=carpet;p.module=module;
+  const outline=carpet.resetOutline?undefined:carpet.outline||roomTransformOutline(p,carpet);
+  p.carpet={x:carpet.x,y:carpet.y,w:carpet.w,h:carpet.h};p.module=module;
+  if(outline)p.outline=JSON.parse(JSON.stringify(outline));
+  else if(carpet.resetOutline)delete p.outline;
+  if(p.req.type==='staircase'){
+    const req={...p.req,...(carpet.stairEntryEdge?{stairEntryEdge:carpet.stairEntryEdge}:{}),
+      ...(carpet.corridorId?{corridorId:carpet.corridorId}:{})};
+    const connection=ctx.plan.placed.some(room=>room.req.type==='corridor')&&RoomCorridors.connection({...p,req},ctx.plan.placed,INT_WALL);
+    if(connection)p.req={...p.req,corridorRequired:true,corridorId:connection.corridorId,stairEntryEdge:connection.edge};
+  }
   roomAssignBalconies(ctx.plan,ctx.g,false);
   roomRecalculatePlan(ctx.plan,ctx.g);
   ctx.plan.openings=roomPlanOpenings(ctx.g,ctx.plan,ctx.cfg);
@@ -2743,6 +2908,11 @@ function roomCommitFurniture(ctx,f,parent,rect,fullRender=false,persist=true){
   if(problem)return roomEditBlocked(ctx,problem);
   ctx.editError='';
   Object.assign(f,rect);
+  if(f.needsRelocation){
+    f.needsRelocation=false;
+    const message=`${parent.req.label}: saved ${f.label} needs relocation; its dimensions were retained`;
+    ctx.plan.furnitureUnmet=(ctx.plan.furnitureUnmet||[]).filter(value=>value.toLowerCase()!==message.toLowerCase());
+  }
   if(persist){roomSaveManualLayout(ctx);roomManualHint();}
   if(fullRender)renderRoomPlanner(window.__last);
   else roomSvgPlan(ctx.plate,ctx.g,ctx.plan);
@@ -2809,7 +2979,107 @@ function roomCommitEditable(ctx,item,rect,fullRender=false,persist=true){
       : roomCommitFurniture(ctx,item.furniture,item.parent,{...rect,pinned:true},fullRender,persist);
 }
 
-function roomMoveCandidate(item,start,dx,dy,g){
+function roomBoundarySegments(p){
+  const r=p.carpet,clear=p.outline||[{x:r.x,y:r.y},{x:r.x+r.w,y:r.y},
+    {x:r.x+r.w,y:r.y+r.h},{x:r.x,y:r.y+r.h}];
+  const shape=RoomRegions.offsetOutline(clear,INT_WALL/2);
+  return shape.outline.map((a,i)=>{
+    const b=shape.outline[(i+1)%shape.outline.length],horizontal=a.y===b.y;
+    const edge=horizontal?((b.x>a.x)===shape.clockwise?'N':'S'):((b.y>a.y)===shape.clockwise?'E':'W');
+    return {edge,axis:horizontal?'y':'x',fixed:horizontal?a.y:a.x,
+      lo:horizontal?Math.min(a.x,b.x):Math.min(a.y,b.y),
+      hi:horizontal?Math.max(a.x,b.x):Math.max(a.y,b.y)};
+  });
+}
+
+function roomShapeSnapCandidate(ctx,item,rect,tolerance){
+  const moving=roomBoundarySegments({...item.room,carpet:rect,outline:roomTransformOutline(item.room,rect)});
+  const choices={x:[null],y:[null]},opposite={N:'S',S:'N',E:'W',W:'E'};
+  for(const p of ctx.plan.placed.filter(p=>p.req.id!==item.room.req.id&&!p.req.reserveFootprint&&
+    !['lift','staircase','corridor'].includes(p.req.type))){
+    for(const target of roomBoundarySegments(p))for(const [index,segment] of moving.entries()){
+      if(opposite[segment.edge]!==target.edge)continue;
+      const delta=target.fixed-segment.fixed,cross=segment.axis==='x'?'y':'x';
+      if(Math.abs(delta)>tolerance)continue;
+      const base={index,target,room:p,axis:segment.axis,delta};
+      choices[segment.axis].push(base);
+      for(const a of [segment.lo,segment.hi])for(const b of [target.lo,target.hi])
+        if(Math.abs(b-a)<=tolerance)choices[cross].push({...base,axis:cross,delta:b-a,corner:true});
+    }
+  }
+  const candidates=[];
+  for(const x of choices.x)for(const y of choices.y){
+    if(!x&&!y)continue;
+    const shift={x:x?.delta||0,y:y?.delta||0},next={...rect,x:rect.x+shift.x,y:rect.y+shift.y};
+    const contact=choice=>{
+      if(!choice)return true;
+      const segment=moving[choice.index],target=choice.target,cross=segment.axis==='x'?'y':'x';
+      if(Math.abs(segment.fixed+shift[segment.axis]-target.fixed)>ROOM_EPS)return false;
+      return Math.min(segment.hi+shift[cross],target.hi)-Math.max(segment.lo+shift[cross],target.lo)>ROOM_EPS;
+    };
+    if(!contact(x)||!contact(y)||roomEditableError(ctx,item,next))continue;
+    candidates.push({rect:next,count:Number(!!x)+Number(!!y),distance:Math.abs(shift.x)+Math.abs(shift.y),
+      key:[x?.room.req.id||'',x?.index||'',y?.room.req.id||'',y?.index||''].join(':')});
+  }
+  candidates.sort((a,b)=>b.count-a.count||a.distance-b.distance||a.key.localeCompare(b.key));
+  return candidates[0]?.rect||rect;
+}
+
+function roomSnapCandidate(item,rect,g,tolerance,edge=null){
+  const ctx=window.__roomPlanner;
+  const hasWalls=p=>!p.req.reserveFootprint&&!['lift','staircase','corridor'].includes(p.req.type);
+  if(item.kind!=='room'||!hasWalls(item.room)||!ctx||ctx.g!==g||
+    !Number.isFinite(tolerance)||tolerance<=0)return rect;
+  if(!edge&&(item.room.outline||ctx.plan.placed.some(p=>p.outline)))
+    return roomShapeSnapCandidate(ctx,item,rect,tolerance);
+  if(item.room.outline)return rect;
+  const half=INT_WALL/2,choices={x:[null],y:[null]};
+  const sides=edge?[edge]:['W','E','N','S'];
+  for(const p of ctx.plan.placed.filter(p=>p.req.id!==item.room.req.id&&!p.outline&&hasWalls(p))){
+    const m=p.module;
+    for(const side of sides){
+      const axis=side==='W'||side==='E'?'x':'y',size=axis==='x'?'w':'h';
+      const low=side==='W'||side==='N',start=m[axis],end=start+m[size];
+      const current=rect[axis]+(low?0:rect[size]);
+      for(const [value,opposing] of [[low?end+half:start-half,true],[low?start+half:end-half,false]]){
+        if(Math.abs(value-current)<=tolerance)
+          choices[axis].push({value,side,opposing,room:p});
+      }
+    }
+  }
+  const contact=(next,choice)=>{
+    if(!choice)return true;
+    const m=roomCarpetModule(next),other=choice.room.module;
+    const axis=choice.side==='W'||choice.side==='E'?'x':'y',cross=axis==='x'?'y':'x';
+    const size=axis==='x'?'w':'h',crossSize=cross==='x'?'w':'h';
+    if(choice.opposing)return Math.min(m[cross]+m[crossSize],other[cross]+other[crossSize])-
+      Math.max(m[cross],other[cross])>ROOM_EPS;
+    return Math.abs(m[cross]+m[crossSize]-other[cross])<=ROOM_EPS||
+      Math.abs(other[cross]+other[crossSize]-m[cross])<=ROOM_EPS;
+  };
+  const candidates=[];
+  for(const x of choices.x)for(const y of choices.y){
+    if(!x&&!y)continue;
+    const next={...rect};
+    for(const [axis,choice] of [['x',x],['y',y]]){
+      if(!choice)continue;
+      const size=axis==='x'?'w':'h',low=choice.side==='W'||choice.side==='N';
+      if(!edge)next[axis]=choice.value-(low?0:rect[size]);
+      else if(low){next[size]=rect[axis]+rect[size]-choice.value;next[axis]=choice.value;}
+      else next[size]=choice.value-rect[axis];
+    }
+    if(edge&&(next.w<2*FT||next.h<2*FT))continue;
+    if(!contact(next,x)||!contact(next,y)||roomEditableError(ctx,item,next))continue;
+    const distance=Math.abs(next.x-rect.x)+Math.abs(next.y-rect.y)+
+      Math.abs(next.w-rect.w)+Math.abs(next.h-rect.h);
+    candidates.push({rect:next,count:Number(!!x)+Number(!!y),distance,
+      key:[x?.room.req.id||'',x?.side||'',y?.room.req.id||'',y?.side||''].join(':')});
+  }
+  candidates.sort((a,b)=>b.count-a.count||a.distance-b.distance||a.key.localeCompare(b.key));
+  return candidates[0]?.rect||rect;
+}
+
+function roomMoveCandidate(item,start,dx,dy,g,snapToleranceM=0){
   if(item.kind==='balcony'){
     const zone=g.balconyPolicy.zone;
     const horizontal=g.balconyPolicy.edge==='N'||g.balconyPolicy.edge==='S';
@@ -2822,10 +3092,38 @@ function roomMoveCandidate(item,start,dx,dy,g){
   const outerX=start.x-pad/2,outerY=start.y-pad/2;
   const nx=roomClamp(outerX+dx,bounds.x,bounds.x+bounds.w-start.w-pad);
   const ny=roomClamp(outerY+dy,bounds.y,bounds.y+bounds.h-start.h-pad);
-  return {x:nx+pad/2,y:ny+pad/2,w:start.w,h:start.h};
+  const rect={x:nx+pad/2,y:ny+pad/2,w:start.w,h:start.h};
+  if(item.kind==='room'&&item.room.req.type==='staircase'&&(item.room.req.corridorRequired||item.room.req.corridorId)){
+    const ctx=window.__roomPlanner;
+    if(ctx){
+      const candidate=RoomCorridors.candidates({...item.room,carpet:rect,module:roomCarpetModule(rect)},ctx.plan.placed,INT_WALL)
+        .find(next=>next.corridorId===item.room.req.corridorId||!item.room.req.corridorId||
+          !ctx.plan.placed.some(p=>p.req.id===item.room.req.corridorId));
+      if(candidate)return {...candidate.rect,stairEntryEdge:candidate.edge,corridorId:candidate.corridorId};
+    }
+  }
+  return roomSnapCandidate(item,rect,g,snapToleranceM);
 }
 
-function roomResizeCandidate(item,start,dx,dy,g,edge){
+function roomCorridorMoveGroup(ctx,corridor,rect){
+  const dx=rect.x-corridor.carpet.x,dy=rect.y-corridor.carpet.y;
+  const attached=ctx.plan.placed.filter(p=>p.req.type==='staircase'&&
+    RoomCorridors.connection(p,ctx.plan.placed,INT_WALL)?.corridorId===corridor.req.id);
+  const placed=ctx.plan.placed.map(p=>{
+    if(p!==corridor&&!attached.includes(p))return p;
+    const carpet=p===corridor?rect:{...p.carpet,x:p.carpet.x+dx,y:p.carpet.y+dy};
+    return {...p,carpet,module:roomCarpetModule(carpet)};
+  });
+  const plan={...ctx.plan,placed};
+  for(const stair of attached){
+    const next=placed.find(p=>p.req.id===stair.req.id);
+    if(!RoomCorridors.connection(next,placed,INT_WALL)||!roomModuleClear(next.module,next.req.id,next.req,plan,ctx.g))
+      return {error:'The corridor and its attached staircase cannot fit here with the supplied entry approach. Both positions were kept.'};
+  }
+  return {placed};
+}
+
+function roomResizeCandidate(item,start,dx,dy,g,edge,snapToleranceM=0){
   if(item.kind==='furniture'&&!roomFurnitureResizable(item.furniture))return {...start};
   if(item.kind==='balcony'){
     const zone=g.balconyPolicy.zone,maxDepth=g.balconyPolicy.maxDepth;
@@ -2877,7 +3175,7 @@ function roomResizeCandidate(item,start,dx,dy,g,edge){
     const top=roomClamp(start.y+dy,topBound,start.y+start.h-minH);
     next.y=top;next.h=start.y+start.h-top;
   }
-  return next;
+  return roomSnapCandidate(item,next,g,snapToleranceM,edge);
 }
 
 function roomPointerLocal(svg,ev){
@@ -2936,7 +3234,7 @@ function roomLayoutRuntimeAdapter(){
     function roomSvgPlan(){if(surface&&!destroyed)surface.render(window.__roomPlanner);}
     function generate(){
       const previous=window.__roomPlanner;
-      const plate=window.__last?roomPlateFor(window.__last):previous?.plate;
+      const plate=window.__last?roomPlateFor(window.__last):previous?.plate||capturedPlate;
       if(!plate)throw new Error('A current applied Site or captured plate is required.');
       const cfg=roomPlannerConfig(),warnings=cfg.warnings.slice();
       cfg.frontEdge=plate.frontEdge;cfg.floors=plate.floors;
@@ -2961,8 +3259,8 @@ function roomLayoutRuntimeAdapter(){
       }
       if(changed)roomSaveManualLayout(window.__roomPlanner);
       $('roomReset').disabled=!roomManualLayouts.has(signature);
-      $('roomEditHint').textContent=plan.unmet.length?`${plan.unmet.map(req=>req.label).join(', ')} could not fit. Existing placements are retained.`:
-        'Drag to move or resize. Suggested placement and circulation remain schematic.';
+      $('roomEditHint').textContent=[plan.unmet.length?`${plan.unmet.map(req=>req.label).join(', ')} could not fit. New stairs require a corridor with their supplied entry approach. Existing placements are retained.`:
+        'Drag to move or resize. Suggested placement and circulation remain schematic.',...(plan.stairCorridorIssues||[])].join(' ');
       roomUpdateLibrarySummaries();roomUpdateComponentSizes(cfg);
       pendingGeneration=false;
       renderedControls=JSON.stringify(readControls());
@@ -2976,7 +3274,10 @@ function roomLayoutRuntimeAdapter(){
       authored=clone(legacy);
       window.__last=legacy.nativeSiteSource?.result||null;
       for(const input of controls.querySelectorAll('input[id],select[id]')){
-        const state=legacy.controls?.[input.id];if(!state)continue;
+        const state=legacy.controls?.[input.id]||
+          (input.id==='manualDoorLeaves'?{value:'1'}:
+            ['corridorCount','corridorW','corridorD','diningCount','diningW','diningD'].includes(input.id)?{value:input.defaultValue}:null);
+        if(!state)continue;
         if(input.type==='checkbox')input.checked=state.checked;
         else if(HomePlannerRoomInputs.isSetting(input))HomePlannerRoomInputs.writeCommitted(input,state.value);
         else if(!['roomFloor','roomTarget'].includes(input.id)||[...input.options].some(option=>option.value===state.value))input.value=state.value;
@@ -2986,12 +3287,18 @@ function roomLayoutRuntimeAdapter(){
       for(const [key,value] of legacy.manualLayouts||[])roomManualLayouts.set(key,clone(value));
       window.__roomPlanner=legacy.context?clone(legacy.context):null;
       const ctx=window.__roomPlanner;
-      if(!ctx)return;
+      if(!ctx){pendingGeneration=true;renderedControls=null;return;}
+      capturedPlate=clone(ctx.plate);
       INT_WALL=ctx.cfg.walls.internal;
       ctx.signature=roomPlanSignature(ctx.plate,ctx.cfg);
       ctx.ownerProjectId=controller?.getProject().id;
       ctx.ownerFloorId=controller?.getProject().activeFloorId;
       roomRecalculatePlan(ctx.plan,ctx.g);
+      roomUpdateLibrarySummaries();roomUpdateComponentSizes(ctx.cfg);
+      $('roomReset').disabled=!roomManualLayouts.has(ctx.signature);
+      $('roomEditHint').textContent=['Drag to move or resize. Suggested placement and circulation remain schematic.',
+        ...(ctx.plan.stairCorridorIssues||[])].join(' ');
+      $('componentStatus').textContent='Choose a component or drag its tile to the plan.';
       pendingGeneration=false;
       renderedControls=JSON.stringify(readControls());
     }
@@ -3003,11 +3310,18 @@ function roomLayoutRuntimeAdapter(){
         customOpenings:ctx.plan.customOpenings,furniture:ctx.plan.furniture
       }}):null;
       return Bridge.preserveLegacyMetadata(authored,{controls:readControls(),
-        ...(authored.roomIdentities?{roomIdentities:clone(roomIdentityState)}:{}),
-        manualLayouts:clone([...roomManualLayouts]),context});
+        ...(authored.roomIdentities||Object.keys(roomIdentityState).length?{roomIdentities:clone(roomIdentityState)}:{}),
+        manualLayouts:clone([...roomManualLayouts]),context},
+        {...Object.fromEntries(['corridorCount','corridorW','corridorD','diningCount','diningW','diningD'].map(id=>[id,$(id)?.defaultValue])),
+          manualDoorLeaves:'1'});
     }
     const adapter={
       capture,restore,render:renderRoomPlanner,
+      layoutPoint(point){
+        const view=surface?.getView();
+        if(!view?.toLocal)throw new Error('The active layout has no coordinate mapping.');
+        return view.toLocal(point.x,point.y);
+      },
       applyNativeSite(source){
         const previous=window.__roomPlanner;
         if(!previous)throw new Error('Choose a captured floor before applying Site.');
@@ -3070,10 +3384,10 @@ deleteRoom(entity){
       roomRemoveFromPlan(ctx,entity.sourceId);
     },
 deleteBalcony(entity){
-      const ctx=root.__roomPlanner,input=document.getElementById('balconyCount');
+      const ctx=root.__roomPlanner,input=$('balconyCount');
       if(!ctx||!ctx.g.balconies.some(item=>item.id===entity.sourceId))
         throw new Error('The selected balcony is no longer on this floor.');
-      const count=setting(input)?numericInputs().readNumber(input):input?.valueAsNumber;
+      const count=HomePlannerRoomInputs.readCount(input,Number(input?.max));
       if(!Number.isSafeInteger(count)||count<1)throw new Error('The balcony quantity is inconsistent. Reopen this floor before deleting.');
       roomStableIds('balcony',count);
       const identities=roomIdentityState.balcony,index=identities.ids.indexOf(entity.sourceId);
@@ -3085,11 +3399,35 @@ deleteBalcony(entity){
       saved.wallOpenings=saved.wallOpenings.filter(item=>item.balconyId!==entity.sourceId);
       saved.preserveRooms=true;
       identities.ids.splice(index,1);
-      if(setting(input))numericInputs().writeCommitted(input,count-1);
-      else input.value=String(count-1);
+      HomePlannerRoomInputs.writeCommitted(input,count-1);
       const cfg=roomPlannerConfig();
       makeRoomRequests(cfg);
       roomManualLayouts.set(roomPlanSignature(ctx.plate,cfg),saved);
+    },
+addFurniture(properties,point){
+      const ctx=root.__roomPlanner;
+      if(!ctx)throw new Error('Generate a valid floor plate before pasting a component.');
+      if(!properties||!Object.prototype.hasOwnProperty.call(ROOM_COMPONENTS,properties.type)||
+        typeof properties.label!=='string')throw new Error('This copied component type is unsupported.');
+      const x=finite(point?.x,'Component X'),y=finite(point?.y,'Component Y');
+      const w=finite(properties.w,'Component width',true),h=finite(properties.h,'Component depth',true);
+      const parent=ctx.plan.placed.find(p=>(p.usableRegions||roomPlacementRegions(p))
+        .some(region=>roomRectInside({x,y,w:0,h:0},region)));
+      if(!parent||!ROOM_COMPONENTS[properties.type].rooms.includes(parent.req.type))
+        throw new Error('Click inside a compatible room. The copied component was not placed.');
+      const candidate={id:freshId('furniture'),type:properties.type,label:properties.label,
+        roomId:parent.req.id,custom:true,x:x-w/2,y:y-h/2,w,h,
+        ...(Object.prototype.hasOwnProperty.call(properties,'headLocal')?{headLocal:properties.headLocal}:{}),
+        ...(Object.prototype.hasOwnProperty.call(properties,'pinned')?{pinned:properties.pinned}:{}),
+        ...(Object.prototype.hasOwnProperty.call(properties,'metadata')?{metadata:clone(properties.metadata)}:{})};
+      if(candidate.headLocal!==undefined&&(candidate.type!=='bed'||!['N','E','S','W'].includes(candidate.headLocal)))
+        throw new Error('The copied bed head direction is invalid.');
+      if(candidate.pinned!==undefined&&typeof candidate.pinned!=='boolean')
+        throw new Error('The copied placement pin is invalid.');
+      const problem=roomEditableError(ctx,{kind:'furniture',furniture:candidate,parent},candidate);
+      if(problem)throw new Error(problem);
+      ctx.plan.furniture.push(candidate);roomSaveManualLayout(ctx);
+      return candidate.id;
     },
 restoreWall(wall){
       const ctx=root.__roomPlanner;if(!ctx)return false;
@@ -3110,10 +3448,16 @@ edit(command,entity,doc){
         const enclosure=Object.prototype.hasOwnProperty.call(command,'stairEnclosure');
         if(enclosure&&(room.req.type!=='staircase'||!['open','enclosed'].includes(command.stairEnclosure)))
           throw new Error('Choose an open or enclosed style for a staircase only.');
-        const rect=command.rect===undefined&&enclosure?entity.rect:command.rect;
+        const hasOutline=Object.prototype.hasOwnProperty.call(command,'outline');
+        if(hasOutline&&(room.req.reserveFootprint||['lift','staircase','corridor'].includes(room.req.type)))
+          throw new Error('Right-angle shapes apply to ordinary rooms, not service reservations or corridors.');
+        const shape=hasOutline&&command.outline!==null?RoomRegions.orthogonalOutline(command.outline):null;
+        const rect=hasOutline?{...(shape?shape.bounds:entity.rect),
+          ...(shape?{outline:shape.outline}:{resetOutline:true})}:
+          command.rect===undefined&&enclosure?entity.rect:command.rect;
         for(const key of ['x','y','w','h'])finite(rect?.[key],key,key==='w'||key==='h');
         if(enclosure)room.req={...room.req,stairEnclosure:command.stairEnclosure};
-        if(!enclosure||['x','y','w','h'].some(key=>rect[key]!==entity.rect[key])){
+        if(hasOutline||!enclosure||['x','y','w','h'].some(key=>rect[key]!==entity.rect[key])){
           if(!roomCommitManual(ctx,room,rect,false,false))throw new Error(ctx.editError);
         }
       }else{
@@ -3152,8 +3496,19 @@ addOpening(command,wall){
         offsetM:command.offsetM,widthM:command.widthM,heightM:command.heightM,sillM:command.sillM,
         width:command.widthM,height:command.heightM,openFraction:command.openFraction,custom:true,
         label:`${room?.label||'Wall'} ${type}`};
-      if(type==='door'){record.hinge=command.hinge;record.swing=command.swing;}
-      else if(Number.isFinite(ctx.cfg.window?.operability))record.operability=ctx.cfg.window.operability;
+      if(command.copiedProperties){
+        for(const key of ['label','metadata','optics','operability','windowType','visibleTransmittance',
+          'requestedClearWidthM','nominalLeafWidthM','dimensionConvention','clearWidthVerified','leafWidthAssumed','handingAssumed'])
+          if(Object.prototype.hasOwnProperty.call(command.copiedProperties,key))
+            record[key]=clone(command.copiedProperties[key]);
+      }
+      if(type==='door'){record.hinge=command.hinge;record.swing=command.swing;
+        if(command.leafCount!==undefined){
+          if(![1,2].includes(command.leafCount))throw new Error('Choose one or two door leaves.');
+          record.leafCount=command.leafCount;
+        }}
+      else if(!Object.prototype.hasOwnProperty.call(record,'operability')&&Number.isFinite(ctx.cfg.window?.operability))
+        record.operability=ctx.cfg.window.operability;
       ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),record];
       roomSaveManualLayout(ctx);
       return record.id;
@@ -3340,12 +3695,14 @@ addOpening(command,wall){
         out+=`<line x1="${a.x+nx}" y1="${a.y+ny}" x2="${mx+nx+4*tx}" y2="${my+ny+4*ty}" stroke="var(--warn)" stroke-width="3"/>`+
           `<line x1="${mx-nx-4*tx}" y1="${my-ny-4*ty}" x2="${b.x-nx}" y2="${b.y-ny}" stroke="var(--warn)" stroke-width="3"/>`;
       }else{
-        const geometry=Model.doorGeometry(opening,wall);
+        const door=Model.doorGeometry(opening,wall);
+        for(const geometry of door.leaves||[door]){
         const hinge=point(geometry.hinge.x,geometry.hinge.y);
         const closed=point(geometry.closedEnd.x,geometry.closedEnd.y),open=point(geometry.openEnd.x,geometry.openEnd.y);
         const radius=geometry.radiusM*scale;
         out+=`<path d="M${closed.x} ${closed.y} A${radius} ${radius} 0 0 ${geometry.arcSweep} ${open.x} ${open.y}" fill="none" stroke="var(--warn)" stroke-width="1.2" pointer-events="none"/>`+
           `<line x1="${hinge.x}" y1="${hinge.y}" x2="${open.x}" y2="${open.y}" stroke="var(--warn)" stroke-width="2"/>`;
+        }
       }
       out+=line(opening.segment,isSelected?'var(--acc)':'transparent',12,
         isSelected?'opacity=".2"':'pointer-events="stroke"');
@@ -3465,11 +3822,440 @@ addOpening(command,wall){
     }
     reviewOwners.set(controller,review);
     cleanup.push(()=>reviewOwners.delete(controller));
+    const aiCandidates=new Map();
+    const aiTypes=['living','dining','bedroom','kitchen','bathroom','pooja','lift','staircase'];
+    const aiRangeKeys={living:'living',dining:'dining',bedroom:'bed',kitchen:'kitchen',bathroom:'bathroom',pooja:'pooja',lift:'lift',staircase:'staircase'};
+    function aiSource(sourceKey){
+      if(destroyed||controller.isBusy())throw new Error('Finish the current Design operation first.');
+      if(sourceKey!==controller.exportProject())throw new Error('Design changed since generation. Generate fresh alternatives; the current plan was kept.');
+      const ctx=window.__roomPlanner;
+      if(!ctx?.g?.core)throw new Error('Create a Design from the applied Site first.');
+      return ctx;
+    }
+    const ai={
+      describe(){
+        const ctx=window.__roomPlanner;
+        if(!ctx)throw new Error('Create a Design from the applied Site first.');
+        return clone({sourceKey:controller.exportProject(),floorId:controller.getProject().activeFloorId,
+          counts:Object.fromEntries(aiTypes.map(type=>[type,ctx.cfg.counts[type]??0])),
+          ranges:Object.fromEntries(aiTypes.map(type=>[type,ctx.cfg[aiRangeKeys[type]]??
+            {minW:roomFt('diningW'),minD:roomFt('diningD'),maxW:roomFt('diningW'),maxD:roomFt('diningD')}])),
+          core:ctx.g.core});
+      },
+      apiVersion:6,
+      clear(){aiCandidates.clear();},
+      solverRequest(input,requestId,maxCandidates){
+        const result=ai.attempt({...input,solverPrepare:{requestId,maxCandidates}});
+        if(!result.solverRequest)throw new Error(result.failures.join(' '));
+        return result.solverRequest;
+      },
+      acceptSolved(input,solved){return ai.attempt({...input,solved});},
+      attempt(input){
+        const source=aiSource(input.sourceKey),doc=clone(controller.getProject());
+        if(input.objectives!==undefined&&(!Array.isArray(input.objectives)||
+          new Set(input.objectives).size!==input.objectives.length||
+          input.objectives.some(id=>!['vastu','space','plumbing','perimeter'].includes(id))))
+          throw new Error('Unsupported planning objective. Light/Energy require simulation integration; no proxy fallback was used.');
+        const adjacencyRules=input.adjacency??[],adjacency=[],inactiveAdjacency=[];
+        if(!Array.isArray(adjacencyRules)||adjacencyRules.length>20)throw new Error('Supply at most 20 adjacency rules.');
+        const adjacencyPairs=new Set();
+        for(const rule of adjacencyRules){
+          if(!rule||!aiTypes.includes(rule.fromType)||!aiTypes.includes(rule.toType)||rule.fromType===rule.toType||
+            !['required','forbidden'].includes(rule.relation))throw new Error('Invalid adjacency room types or relation.');
+          if(!input.counts?.[rule.fromType]||!input.counts?.[rule.toType]){
+            inactiveAdjacency.push(`Inactive adjacency: ${rule.fromType} -> ${rule.toType}; a room type has count zero. Rule retained but not imposed in this campaign.`);
+            continue;
+          }
+          if([rule.fromType,rule.toType].includes('staircase'))
+            throw new Error('Open staircases have no enclosing shared walls. Use their required corridor attachment, not a room-wall adjacency rule.');
+          const pair=[rule.fromType,rule.toType].sort().join(':');
+          if(adjacencyPairs.has(pair))throw new Error('Duplicate or conflicting adjacency rules.');
+          adjacencyPairs.add(pair);
+          if(pair==='bathroom:pooja'&&rule.relation==='required')throw new Error('Pooja/bathroom adjacency conflicts with existing separation.');
+          if(pair==='bathroom:kitchen'&&rule.relation==='required')throw new Error('Required kitchen/bathroom adjacency conflicts with mandatory kitchen/bathroom separation.');
+          adjacency.push(rule);
+        }
+        if(input.counts?.kitchen>0&&input.counts?.bathroom>0&&!adjacencyPairs.has('bathroom:kitchen'))
+          adjacency.push({fromType:'kitchen',toType:'bathroom',relation:'forbidden'});
+        const cfg=clone(source.cfg),g=clone(source.g),plate=clone(source.plate);
+        const passageWidthM=input.passageWidthM??.9144;
+        if(!Number.isFinite(passageWidthM)||passageWidthM<=0)throw new Error('Supply a positive clear passage width.');
+        const vastuFailures=plan=>{
+          if(!input.objectives?.includes('vastu'))return [];
+          return plan.placed.filter(item=>item.req.type==='kitchen').flatMap(item=>{
+            const gaps={N:item.module.y-g.core.y,S:g.core.y+g.core.h-item.module.y-item.module.h,
+              W:item.module.x-g.core.x,E:g.core.x+g.core.w-item.module.x-item.module.w};
+            const globalGaps=Object.fromEntries(Object.entries(gaps).map(([edge,gap])=>[roomLocalEdgeGlobal(edge,g.frontEdge),gap]));
+            return ['S','E'].some(edge=>Math.abs(globalGaps[edge])>.00011)
+              ?[`${item.req.label}: Vastu requires the geographic southeast corner of the planning core; this interior/non-SE placement was rejected.`]:[];
+          });
+        };
+        for(const type of aiTypes){
+          const count=input.counts?.[type]??(['dining','lift','staircase'].includes(type)?0:undefined),limit={living:1,dining:2,bedroom:8,kitchen:3,bathroom:8,pooja:2,lift:3,staircase:2}[type];
+          if(!Number.isSafeInteger(count)||count<0||count>limit)throw new Error(`Enter a ${type} count between 0 and ${limit}.`);
+          cfg.counts[type]=count;
+          const range=input.ranges?.[type]??(['lift','staircase'].includes(type)?cfg[aiRangeKeys[type]]:type==='dining'?{minW:roomFt('diningW'),minD:roomFt('diningD'),maxW:roomFt('diningW'),maxD:roomFt('diningD')}:undefined);
+          if(!range||!['minW','minD','maxW','maxD'].every(key=>Number.isFinite(range[key])&&range[key]>0)||
+            range.minW>range.maxW||range.minD>range.maxD)throw new Error(`${type}: enter positive, ordered dimensional ranges.`);
+          cfg[aiRangeKeys[type]]=clone(range);
+        }
+        if(!aiTypes.some(type=>cfg.counts[type]))throw new Error('Request at least one room.');
+        if((cfg.counts.lift||cfg.counts.staircase)&&!input.requireAccess)
+          throw new Error('Lift/stair proposals require modeled entrance, passage and door access. Enable the access checks.');
+        if(cfg.counts.bathroom>cfg.counts.bedroom+1)throw new Error('This access model supports one shared bathroom plus one ensuite per bedroom.');
+        if(cfg.bathroom.minW!==cfg.bathroom.maxW||cfg.bathroom.minD!==cfg.bathroom.maxD||
+          Math.abs(cfg.living.maxW-cfg.living.minW*1.5)>ROOM_EPS||
+          Math.abs(cfg.living.maxD-cfg.living.minD*1.45)>ROOM_EPS)
+          throw new Error('Living uses the stated 1.5/1.45 expansion bounds; bathroom dimensions are fixed in this adapter.');
+        cfg.counts.corridor=0;
+        cfg.stairPassageWidthM=passageWidthM;
+        const minimumArea=aiTypes.reduce((sum,type)=>{
+          if(['lift','staircase'].includes(type))return sum;
+          const range=cfg[aiRangeKeys[type]];
+          return sum+cfg.counts[type]*(range.minW+cfg.walls.internal)*(range.minD+cfg.walls.internal);
+        },0);
+        if(minimumArea>g.core.w*g.core.h+ROOM_EPS)return {candidate:null,stopReason:'minimum-area',failures:[
+          `The requested minimum room modules require ${(minimumArea/(FT*FT)).toFixed(1)} ft², but the fixed planning core has ${(g.core.w*g.core.h/(FT*FT)).toFixed(1)} ft². These minimum dimensions cannot all fit; reduce the requested counts/dimensions or explicitly change Site/perimeter bands. No constraint was changed.`
+        ]};
+        const oldIdentities=roomIdentityState,oldPlanner=window.HomePlanner,oldGenerator=roomLayoutGeneratorInstance;
+        let requests,signature,plan,identities,candidatePlans;
+        try{
+          roomIdentityState=clone(doc.legacy.roomIdentities||{});
+          window.HomePlanner=null;
+          roomLayoutGeneratorInstance=null;
+          requests=makeRoomRequests(cfg);
+          const bedrooms=requests.filter(request=>request.type==='bedroom');
+          requests.filter(request=>request.type==='bathroom').forEach((request,index)=>{
+            request.accessMode=index===0?'shared':'ensuite';
+            request.bedroomId=index===0?null:bedrooms[index-1].id;
+          });
+          signature=roomPlanSignature(plate,cfg);
+          identities=clone(roomIdentityState);
+          if(input.solverPrepare){
+            if(requests.length>20)throw new Error('Local CP-SAT supports at most 20 ordinary rooms per campaign. No room was omitted.');
+            return {solverRequest:clone({
+              ...input.solverPrepare,core:g.core,internalWallM:cfg.walls.internal,
+              doorWidthM:ROOM_DOOR_WIDTH,bathroomDoorWidthM:.75,balconyDoorWidthM:ROOM_BALCONY_SLIDER_MIN,
+              rooms:requests.filter(request=>!request.reserveFootprint).map(request=>({id:request.id,type:request.type,range:request.range,
+                requiredEdges:input.objectives?.includes('vastu')&&request.type==='kitchen'
+                  ?['S','E'].map(global=>['N','S','E','W'].find(local=>roomLocalEdgeGlobal(local,g.frontEdge)===global)):[],
+                ...(request.accessMode?{accessMode:request.accessMode,bedroomId:request.bedroomId}:{}),
+                preferredEdges:input.objectives?.includes('vastu')||input.objectives===undefined
+                  ?roomPreferredDirections(request).map(choice=>choice.map(global=>
+                    ['N','S','E','W'].find(local=>roomLocalEdgeGlobal(local,g.frontEdge)===global))):[]})),
+              balconies:g.balconies.map(b=>({roomId:b.attachedRoomId,edge:b.attachEdge,coordinate:b.attachCoord,
+                lo:['N','S'].includes(b.attachEdge)?b.x:b.y,
+                hi:['N','S'].includes(b.attachEdge)?b.x+b.w:b.y+b.h})),
+              allowRotation:input.allowRotation,requireAccess:input.requireAccess,seed:input.seed,
+              adjacency:adjacency.filter(rule=>!['lift','staircase'].includes(rule.fromType)&&!['lift','staircase'].includes(rule.toType)),
+              passageWidthM
+            }),candidate:null,failures:[]};
+          }
+          if(input.solved){
+            const placements=input.solved.placements;
+            const ordinaryRequests=requests.filter(request=>!request.reserveFootprint);
+            if(!Array.isArray(placements)||placements.length!==ordinaryRequests.length||
+              new Set(placements.map(item=>item.id)).size!==ordinaryRequests.length)
+              throw new Error('CP-SAT returned an incomplete or duplicate room set. Current Design unchanged.');
+            const placed=ordinaryRequests.map(req=>{
+              const item=placements.find(item=>item.id===req.id),carpet=item?.carpet;
+              if(!carpet||!['x','y','w','h'].every(key=>Number.isFinite(carpet[key]))||typeof item.rotated!=='boolean')
+                throw new Error('CP-SAT returned invalid room geometry. Current Design unchanged.');
+              const rotated=item.rotated,range=req.range;
+              return {req,carpet:clone(carpet),module:roomCarpetModule(carpet),rotated,
+                minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
+                maxW:rotated?range.maxD:range.maxW,maxD:rotated?range.maxW:range.maxD};
+            });
+            plan={placed,unmet:[],free:placed.reduce((free,item)=>roomSubtractFree(free,item.module),[clone(g.core)]),
+              totalDeviation:0,index:0};
+            const invalid=[...dependencies.Generator.validateCandidate(plan,ordinaryRequests,g.core,null,
+              {...input,requireAccess:false,internalWallM:cfg.walls.internal}),...vastuFailures(plan)];
+            if(invalid.length)return {candidate:null,failures:invalid};
+            roomAssignBalconies(plan,g,false);
+            roomRecalculatePlan(plan,g);
+          }else plan=input.baseline&&input.allowRotation
+            ? roomLayoutGenerator().packProgram(g,cfg,requests.filter(request=>!request.reserveFootprint))
+            : input.strategy==='beam'
+              ? roomLayoutGenerator().packBeam(g,requests.filter(request=>!request.reserveFootprint),input.seed,input.allowRotation,input.requireAccess)
+              : roomLayoutGenerator().packVariant(g,requests.filter(request=>!request.reserveFootprint),input.seed,input.allowRotation,input.requireAccess);
+          candidatePlans=plan.alternatives?.length?plan.alternatives:[plan];
+          for(const candidate of candidatePlans){
+            candidate.wallOpenings=[];candidate.customOpenings=[];candidate.furniture=[];
+            candidate.openings=roomPlanOpenings(g,candidate,cfg);
+            candidate.preserveRooms=true;
+          }
+        }finally{roomIdentityState=oldIdentities;window.HomePlanner=oldPlanner;roomLayoutGeneratorInstance=oldGenerator;}
+        const compile=plan=>{
+        let passage=input.solved?.passage;
+        if(input.requireAccess&&!passage&&!input.solved){
+          const xs=[g.core.x,...plan.placed.map(item=>item.module.x+item.module.w+cfg.walls.internal/2)].sort((a,b)=>a-b);
+          passage=xs.map(x=>({x,y:g.core.y,w:passageWidthM,h:g.core.h})).find(region=>
+            region.x>g.core.x+ROOM_EPS&&region.x+region.w<g.core.x+g.core.w-ROOM_EPS&&
+            !plan.placed.some(item=>RoomRegions.intersection(region,RoomRegions.reservationBounds(item.carpet,item.module))));
+        }
+        if(input.requireAccess&&(!passage||!['x','y','w','h'].every(key=>Number.isFinite(passage[key]))||
+          Math.abs(passage.w-passageWidthM)>.00011||Math.abs(passage.y-g.core.y)>.00011||
+          Math.abs(passage.h-g.core.h)>.00011||passage.x<=g.core.x||passage.x+passage.w>=g.core.x+g.core.w))
+          return {candidate:null,failures:['No reserved front-to-rear internal passage of the requested clear width. This bounded straight-spine search does not prove general infeasibility.']};
+        const services=requests.filter(request=>request.reserveFootprint);
+        if(services.length){
+          const currentIdentities=roomIdentityState;
+          let corridorId;
+          try{roomIdentityState=clone(identities);corridorId=roomStableIds('corridor',1)[0];identities=clone(roomIdentityState);}
+          finally{roomIdentityState=currentIdentities;}
+          const corridorReq={id:corridorId,type:'corridor',label:'Internal passage',
+            range:{minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h},priority:-1,seq:-1};
+          const corridor={req:corridorReq,carpet:clone(passage),module:clone(passage),rotated:false,
+            minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h};
+          const hosts=plan.placed.filter(item=>['living','dining','bedroom'].includes(item.req.type));
+          const hostRegions=hosts.map(item=>RoomRegions.reservationBounds(item.carpet,item.module));
+          if(!hostRegions.length)return {candidate:null,failures:['Service reservations need a Living, Dining or Bedroom host; no host was invented.']};
+          plan=roomLayoutGenerator().packAttempt(g,services,'minimum',0,0,[...plan.placed,corridor],[],null,
+            {regions:hostRegions,allowRotation:input.allowRotation});
+          if(plan.unmet.length)return {candidate:null,failures:plan.unmet.map(request=>`${request.label}: no valid wall-inclusive reservation with passage access fits this candidate. Rooms were not moved or dropped.`)};
+          roomRecalculatePlan(plan,g);
+          cfg.counts.corridor=1;
+          cfg.corridor=clone(corridorReq.range);
+          signature=roomPlanSignature(plate,cfg);
+          plan.customOpenings=[];plan.wallOpenings=[];plan.furniture=[];
+          plan.openings=roomPlanOpenings(g,plan,cfg);
+        }
+        plan.openings.doors=plan.openings.doors.filter(door=>door.targetType==='balcony');
+        const context=clone({plate,g,cfg,plan});
+        const saved={rooms:Object.fromEntries(plan.placed.map(item=>[item.req.id,roomPlacementRecord(item,g)])),
+          balconies:Object.fromEntries(g.balconies.map(item=>[item.id,{x:item.x,y:item.y,w:item.w,h:item.h}])),
+          furniture:{},furnitureRooms:plan.placed.map(item=>item.req.id),preserveRooms:true,
+          unplacedRoomIds:[],openings:[],wallOpenings:[],hiddenFurniture:[]};
+        const legacy={...clone(doc.legacy),roomIdentities:identities,context,manualLayouts:[[signature,saved]]};
+        const countControls={living:'livingCount',dining:'diningCount',bedroom:'bedCount',kitchen:'kitchenCount',bathroom:'bathCount',pooja:'poojaCount',lift:'liftCount',staircase:'stairCount'};
+        for(const type of aiTypes)legacy.controls[countControls[type]]={value:String(cfg.counts[type])};
+        legacy.controls.corridorCount={value:String(cfg.counts.corridor)};
+        if(cfg.counts.corridor){
+          legacy.controls.corridorW={value:String(cfg.corridor.minW/FT)};
+          legacy.controls.corridorD={value:String(cfg.corridor.minD/FT)};
+        }
+        for(const [type,prefix] of [['bedroom','bed'],['kitchen','kit'],['pooja','pooja']])
+          for(const [key,suffix] of [['minW','MinW'],['minD','MinD'],['maxW','MaxW'],['maxD','MaxD']])
+            legacy.controls[prefix+suffix]={value:String(input.ranges[type][key]/FT)};
+        for(const [type,prefix] of [['living','living'],['dining','dining'],['bathroom','bath'],['lift','lift']]){
+          legacy.controls[prefix+'W']={value:String(cfg[aiRangeKeys[type]].minW/FT)};
+          legacy.controls[prefix+'D']={value:String(cfg[aiRangeKeys[type]].minD/FT)};
+        }
+        legacy.controls.stairFlightW={value:String(cfg.staircase.minW/(2*FT))};
+        legacy.controls.stairD={value:String(cfg.staircase.minD/FT)};
+        legacy.controls.stairPassageW={value:String(passageWidthM/FT)};
+        const staged=clone(doc);staged.legacy=legacy;
+        const floor=staged.floors.find(item=>item.id===staged.activeFloorId);floor.legacy=clone(legacy);
+        for(const key of ['wallEdits','doorEdits','windowEdits','furnitureEdits']){staged[key]={};floor[key]={};}
+        Model.validateProject(staged);
+        let scene=Model.buildScene(context,staged);
+        const accessNotes=[];
+        if(input.requireAccess&&plan.placed.filter(item=>item.req.type!=='corridor').length===requests.length){
+          const publicRoom=room=>['living','dining','passage','corridor'].includes(room.type);
+          const requested=room=>requests.find(request=>request.id===room.sourceId);
+          const connected=new Set();
+          const doors=()=>scene.openings.filter(opening=>['hinged','sliding','passage'].includes(opening.kind));
+          const flood=()=>{
+            connected.clear();
+            for(const door of doors()){
+              const wall=scene.walls.find(item=>item.id===door.wallId);
+              if(wall?.exterior&&Math.abs(wall.start.y-(g.outerY+cfg.walls.external/2))<ROOM_EPS&&
+                Math.abs(wall.end.y-(g.outerY+cfg.walls.external/2))<ROOM_EPS&&
+                scene.rooms.some(room=>room.id===door.roomId&&publicRoom(room)))
+                connected.add(door.roomId);
+            }
+            let changed=true;
+            while(changed){
+              changed=false;
+              for(const door of doors()){
+                const a=scene.rooms.find(room=>room.id===door.roomId),b=scene.rooms.find(room=>room.id===door.targetRoomId);
+                if(!a||!b)continue;
+                if(connected.has(a.id)&&publicRoom(a)&&!connected.has(b.id)){connected.add(b.id);changed=true;}
+                if(connected.has(b.id)&&publicRoom(b)&&!connected.has(a.id)){connected.add(a.id);changed=true;}
+              }
+            }
+          };
+          const addDoor=(wall,room,target,width,label)=>{
+            if(!wall)return false;
+            const length=Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y);
+            const margin=wall.exterior&&room.type==='corridor'?0:.05;
+            if(length<width+2*margin)return false;
+            let spans=[[margin,length-margin]];
+            for(const opening of scene.openings.filter(item=>item.wallId===wall.id)){
+              const lo=opening.offsetM-.05,hi=opening.offsetM+opening.widthM+.05;
+              spans=spans.flatMap(([a,b])=>hi<=a||lo>=b?[[a,b]]:[[a,Math.max(a,lo)],[Math.min(b,hi),b]]);
+            }
+            let span=spans.filter(([a,b])=>b-a>=width).sort((a,b)=>(b[1]-b[0])-(a[1]-a[0]))[0];
+            if(!span){
+              const windows=scene.openings.filter(item=>item.wallId===wall.id&&item.kind==='window');
+              if(!windows.length)return false;
+              const ids=new Set(windows.flatMap(item=>item.sourceIds||[item.sourceId]));
+              const retained=plan.openings.windows.filter(item=>!ids.has(item.id));
+              if(retained.length===plan.openings.windows.length)return false;
+              plan.openings.windows=retained;
+              accessNotes.push(`${room.label}: a generated window on the doorway host was omitted to retain a physical door span; opening/daylight provision requires review.`);
+              context.plan.openings=clone(plan.openings);
+              scene=Model.buildScene(context,staged);
+              return addDoor(scene.walls.find(item=>item.id===wall.id),room,target,width,label);
+            }
+            const record={id:`ai-door-${plan.customOpenings.length+1}`,type:'door',kind:'hinged',custom:true,
+              roomId:room.sourceId,...(target?{targetRoomId:target.sourceId}:{}),wallId:wall.id,
+              offsetM:span[0]+(span[1]-span[0]-width)/2,widthM:width,heightM:2.1,sillM:0,
+              hinge:'start',swing:'left',openFraction:0,label};
+            plan.customOpenings.push(record);context.plan.customOpenings=clone(plan.customOpenings);
+            saved.openings=clone(plan.customOpenings);
+            staged.floors.find(item=>item.id===staged.activeFloorId).legacy=clone(legacy);
+            scene=Model.buildScene(context,staged);
+            return true;
+          };
+          flood();
+          if(!connected.size){
+            const frontY=g.outerY+cfg.walls.external/2;
+            const entrances=scene.walls.filter(wall=>wall.exterior&&
+              Math.abs(wall.start.y-frontY)<ROOM_EPS&&Math.abs(wall.end.y-frontY)<ROOM_EPS&&
+              wall.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&publicRoom(room))))
+              .sort((a,b)=>Number(b.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&room.type==='corridor')))-
+                Number(a.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&room.type==='corridor')))||
+                Math.hypot(b.end.x-b.start.x,b.end.y-b.start.y)-Math.hypot(a.end.x-a.start.x,a.end.y-a.start.y));
+            for(const wall of entrances){
+              const room=scene.rooms.find(item=>wall.roomIds.includes(item.id)&&publicRoom(item));
+              if(addDoor(wall,room,null,ROOM_DOOR_WIDTH,'AI main entrance'))break;
+            }
+            flood();
+          }
+          for(let step=0;step<scene.rooms.length;step++){
+            let added=false;
+            for(const wall of scene.walls.filter(item=>!item.exterior&&item.roomIds.length===2)){
+              const pair=wall.roomIds.map(id=>scene.rooms.find(room=>room.id===id));
+              const from=pair.find(room=>connected.has(room.id)&&publicRoom(room));
+              const to=pair.find(room=>!connected.has(room.id));
+              if(!from||!to||requested(to)?.accessMode==='ensuite'||
+                (from.type==='dining'&&!['kitchen','living','passage','corridor'].includes(to.type))||
+                (to.type==='dining'&&!['living','passage','corridor'].includes(from.type)))continue;
+              if(addDoor(wall,to,from,to.type==='bathroom'?.75:ROOM_DOOR_WIDTH,`${to.label} access`)){
+                flood();added=true;break;
+              }
+            }
+            if(!added)break;
+          }
+          for(const request of requests.filter(item=>item.accessMode==='ensuite')){
+            const room=scene.rooms.find(item=>item.sourceId===request.id),parent=scene.rooms.find(item=>item.sourceId===request.bedroomId);
+            if(!room||!parent||!connected.has(parent.id)||doors().some(door=>
+              (door.roomId===room.id&&door.targetRoomId===parent.id)||(door.roomId===parent.id&&door.targetRoomId===room.id)))continue;
+            const wall=scene.walls.find(item=>!item.exterior&&item.roomIds.includes(room.id)&&item.roomIds.includes(parent.id));
+            if(wall)addDoor(wall,room,parent,.75,`${room.label} ensuite access`);
+          }
+        }
+        const ordinaryPlan={...plan,placed:plan.placed.filter(item=>!item.req.reserveFootprint&&item.req.type!=='corridor')};
+        const failures=[...dependencies.Generator.validateCandidate(ordinaryPlan,requests.filter(request=>!request.reserveFootprint),g.core,scene,{...input,internalWallM:cfg.walls.internal}),...vastuFailures(plan)];
+        const passageRooms=scene.rooms.filter(room=>room.type==='corridor'||room.derivedSpace&&room.type==='passage');
+        const passageRoom=passage&&passageRooms.find(room=>
+          RoomRegions.area(RoomRegions.subtractRectangle(passage,room.usableRegions??[room.rect]))<1e-6);
+        if(input.requireAccess&&!passageRoom)failures.push('The reserved 3 ft passage is not contained in one canonical connected clear-floor region.');
+        for(const room of scene.rooms.filter(room=>!room.derivedSpace&&room.type!=='corridor')){
+          if(room.type==='bathroom'&&!scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id)))
+            failures.push(`${room.label}: bathroom requires a physical outer wall; interior placement was rejected.`);
+          if(!input.requireAccess)continue;
+          const request=requests.find(item=>item.id===room.sourceId);
+          if(room.type==='staircase'){
+            const item=plan.placed.find(item=>item.req.id===room.sourceId);
+            if(!RoomCorridors.connection(item,plan.placed,cfg.walls.internal))
+              failures.push(`${room.label}: missing canonical corridor attachment and full entry approach.`);
+            continue;
+          }
+          const allowed=scene.rooms.filter(other=>request.accessMode==='ensuite'
+            ?other.sourceId===request.bedroomId:other.type==='living'||other.id===passageRoom?.id||
+              (room.type==='kitchen'&&other.type==='dining'));
+          const doorTo=other=>scene.openings.some(opening=>['hinged','sliding','passage'].includes(opening.kind)&&
+            ((opening.roomId===room.id&&opening.targetRoomId===other.id)||(opening.targetRoomId===room.id&&opening.roomId===other.id)));
+          if(room.type!=='living'&&!allowed.some(doorTo))
+            failures.push(`${room.label}: no actual door to ${request.accessMode==='ensuite'?'its assigned bedroom':'the connected passage or living/dining'}.`);
+          if(room.type==='living'&&passageRoom&&!doorTo(passageRoom))
+            failures.push(`${room.label}: no actual door to the connected internal passage.`);
+        }
+        for(const rule of adjacency){
+          const from=scene.rooms.filter(room=>!room.derivedSpace&&room.type===rule.fromType);
+          const to=scene.rooms.filter(room=>!room.derivedSpace&&room.type===rule.toType);
+          const minimum=(rule.fromType==='bathroom'||rule.toType==='bathroom' ? .75 : ROOM_DOOR_WIDTH)+cfg.walls.internal+.1;
+          const shared=(a,b)=>scene.walls.filter(wall=>!wall.exterior&&wall.roomIds.includes(a.id)&&wall.roomIds.includes(b.id));
+          for(const room of from){
+            if(rule.relation==='required'&&!to.some(other=>shared(room,other).some(wall=>
+              Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y)>=minimum-ROOM_EPS)))
+              failures.push(`${room.label}: required adjacency to ${rule.toType} has no door-sized physical shared wall.`);
+            if(rule.relation==='forbidden'&&to.some(other=>shared(room,other).length))
+              failures.push(`${room.label}: forbidden adjacency to ${rule.toType} shares a physical wall.`);
+          }
+        }
+        if(scene.balconies.some(balcony=>!balcony.roomId))
+          return {candidate:null,failures:[...failures,'A fixed balcony has no resolved room attachment in this attempt.']};
+        if(JSON.stringify(g.balconies)!==JSON.stringify(source.g.balconies))
+          return {candidate:null,failures:[...failures,'This attempt changed a fixed balcony; it was rejected.']};
+        if(failures.length)return {candidate:null,failures};
+        const rooms=scene.rooms.filter(item=>!item.derivedSpace&&item.type!=='corridor');
+        const exteriorExposureM=rooms.reduce((sum,room)=>sum+scene.walls
+          .filter(wall=>wall.exterior&&wall.roomIds.includes(room.id))
+          .reduce((length,wall)=>length+Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y),0),0);
+        const kitchen=rooms.filter(room=>room.type==='kitchen'),baths=rooms.filter(room=>room.type==='bathroom');
+        const distance=(a,b)=>Math.hypot(a.rect.x+a.rect.w/2-b.rect.x-b.rect.w/2,a.rect.y+a.rect.h/2-b.rect.y-b.rect.h/2);
+        const plumbingDistanceM=kitchen.length?baths.reduce((sum,bath)=>sum+Math.min(...kitchen.map(room=>distance(room,bath))),0):null;
+        const vastuPenalty=plan.placed.reduce((sum,item)=>sum+roomDirectionPenalty(item.req,item.module,g),0);
+        const id=freshId('ai-plan');
+        const summary=clone({id,seed:input.seed,sourceKey:input.sourceKey,floorId:doc.activeFloorId,core:g.core,
+          directions:Object.fromEntries(['N','E','S','W'].map(edge=>[edge,roomLocalEdgeGlobal(edge,g.frontEdge)])),
+          passageRegions:passageRoom?(passageRoom.usableRegions??[passageRoom.rect]):[],
+          doors:scene.openings.filter(opening=>['hinged','sliding'].includes(opening.kind)).map(opening=>{
+            const wall=scene.walls.find(wall=>wall.id===opening.wallId);
+            return {id:opening.id,roomId:opening.roomId,targetRoomId:opening.targetRoomId??null,
+              start:Model.wallPoint(wall,opening.offsetM),end:Model.wallPoint(wall,opening.offsetM+opening.widthM)};
+          }),
+          accessChecked:input.requireAccess,
+          rooms:rooms.map(room=>({id:room.sourceId,label:room.label,type:room.type,rect:room.rect,
+            areaM2:dependencies.Regions.area(room.usableRegions??[room.rect])})),
+          metrics:{usableAreaM2:rooms.reduce((sum,room)=>sum+dependencies.Regions.area(room.usableRegions??[room.rect]),0),unassignedAreaM2:plan.unassigned,exteriorExposureM,plumbingDistanceM,vastuPenalty,
+            exteriorRoomCount:rooms.filter(room=>scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id))).length},
+          warnings:[...(input.solved?['Generated by local OR-Tools CP-SAT on a finite lattice; independently compiled and checked. Direct-contact topology, not exhaustive architectural search.']:[]),
+            ...(input.objectives?.includes('vastu')?['Vastu: kitchen geographic southeast planning-core corner enforced; other directions remain ranked preferences.']:[]),
+            ...(input.requireAccess?[`Reserved ${passageWidthM/FT} ft clear straight internal passage; actual room/living and ensuite-bedroom door hosts checked. Width is user-selected, not certified clear aperture or accessibility compliance.`]:[]),
+            ...adjacency.map(rule=>`${rule.relation==='required'?'Required':'Forbidden'} adjacency: ${rule.fromType} -> ${rule.toType}; independently checked on physical shared walls.`),
+            ...inactiveAdjacency,
+            ...accessNotes,...scene.diagnostics.filter(item=>item.level!=='error').map(item=>item.message)]});
+        if(aiCandidates.size>=64)throw new Error('This campaign reached the 64-candidate limit. Start a new campaign.');
+        aiCandidates.set(id,{summary,legacy,requests:[...requests,...plan.placed.filter(item=>item.req.type==='corridor').map(item=>item.req)],core:g.core,input:clone(input)});
+        return {candidate:summary,failures:[]};
+        };
+        const rejected=new Set();
+        for(const candidatePlan of candidatePlans){
+          const result=compile(candidatePlan);
+          if(result.candidate)return result;
+          for(const failure of result.failures)rejected.add(failure);
+        }
+        return {candidate:null,failures:[...rejected]};
+      },
+      use(id){
+        const candidate=aiCandidates.get(id);
+        if(!candidate)throw new Error('Select a generated option from the current campaign.');
+        aiSource(candidate.summary.sourceKey);
+        if(browser.HomePlannerDrafts?.hasPending(controller))throw new Error('Apply or discard pending Design drafts before using a plan.');
+        const staged=clone(controller.getProject());staged.legacy=clone(candidate.legacy);
+        const floor=staged.floors.find(item=>item.id===staged.activeFloorId);floor.legacy=clone(candidate.legacy);
+        for(const key of ['wallEdits','doorEdits','windowEdits','furnitureEdits']){staged[key]={};floor[key]={};}
+        const scene=Model.buildScene(candidate.legacy.context,staged);
+        const failures=dependencies.Generator.validateCandidate(candidate.legacy.context.plan,candidate.requests,candidate.core,scene,
+          {...candidate.input,internalWallM:candidate.legacy.context.cfg.walls.internal});
+        if(failures.length)throw new Error(`The selected plan failed revalidation: ${failures.join(' ')}`);
+        return controller.execute({type:'use-ai-plan',confirmReplacement:true,sourceKey:candidate.summary.sourceKey,
+          floorId:candidate.summary.floorId,legacy:candidate.legacy,requests:candidate.requests,
+          allowRotation:candidate.input.allowRotation,requireAccess:candidate.input.requireAccess});
+      }
+    };
+    aiOwners.set(controller,ai);
+    cleanup.push(()=>{aiOwners.delete(controller);aiCandidates.clear();});
     initRoomLibrary();initComponentPalette();
     const dimensions=$('showPlanDims');
     dimensions.addEventListener('change',roomSvgPlan);
     cleanup.push(()=>dimensions.removeEventListener('change',roomSvgPlan));
-    for(const input of controls.querySelectorAll('select,input[type="checkbox"]')){
+    for(const input of controls.querySelectorAll('select[id],input[type="checkbox"][id]')){
+      if(input.closest('#plannerInspector,#plannerProjectTools,[data-native-three]'))continue;
       if(['showPlanDims','componentPicker'].includes(input.id))continue;
       const handler=()=>{
         roomSaveManualLayout(window.__roomPlanner);
@@ -3486,5 +4272,5 @@ addOpening(command,wall){
       destroy(){if(destroyed)return;surface.destroy();destroyed=true;unsubscribe();cleanup.splice(0).forEach(fn=>fn());window.__roomPlanner=null;}
     };
   }
-  return {mount,getReview:planner=>reviewOwners.get(planner)||null};
+  return {mount,getReview:planner=>reviewOwners.get(planner)||null,getAIPlans:planner=>aiOwners.get(planner)||null};
 });

@@ -48,7 +48,7 @@ test('guide URLs use real local pages and round-trip through workspace routing',
     const url = Guide.plannerURL(route);
     assert.match(url, /^index\.html\?workspace=[a-z]+&section=[a-z-]+$/);
     assert.equal(Workspace.normalizeRoute(url).destination + '/' + Workspace.normalizeRoute(url).section, route);
-    assert.match(Guide.anchorFor(route), /^guide-[a-z]+-[a-z]+$/);
+    assert.match(Guide.anchorFor(route), /^guide-[a-z]+-[a-z]+(?:-[a-z]+)*$/);
   }
   Guide.introduction.steps.forEach(step => assert.ok(Guide.getGuide(step.route)));
   assert.ok(Guide.glossary.length >= 12);

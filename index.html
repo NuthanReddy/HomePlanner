@@ -225,6 +225,17 @@ body.room-plan-lock{overflow:hidden}
 .component-groups{display:grid;gap:8px;margin:10px 0 12px}
 .component-group{display:grid;gap:7px}
 .component-group h3{margin:0;color:var(--dim);font-size:10.5px;font-weight:650;letter-spacing:.55px;text-transform:uppercase}
+.component-compat-select{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0);white-space:nowrap}
+.component-icon-group{display:grid;gap:8px}
+.component-icon-group h3{font-size:12px;margin:8px 0 0;color:var(--dim)}
+.component-icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.component-icon-entry{position:relative;min-width:0}
+.component-icon-grid .component-item{display:grid;grid-template-columns:1fr;justify-items:center;gap:6px;min-height:72px;padding:8px 4px;text-align:center}
+[data-component-icon]{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;background:none;border:0;border-radius:0}
+.component-icon-grid .component-item :is(.component-shape,small){display:none}
+.component-settings-toggle{position:absolute;right:0;top:0;width:26px;min-height:26px;padding:0;font-size:16px;border:0;background:var(--panel)}
+.component-defaults{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.component-defaults>summary{cursor:pointer;min-height:40px}
 .component-entry{display:grid;gap:5px}
 .component-size-fields{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:0 2px}
 .component-size-fields label,.component-entry>label{margin:0;color:var(--dim);font-size:9.5px}
@@ -330,9 +341,11 @@ body.room-plan-lock{overflow:hidden}
 <link rel="stylesheet" href="planner-guide.css">
 <link rel="stylesheet" href="planner-requirements-ui.css">
 <script src="planner-regions.js"></script>
+<script src="planner-corridors.js"></script>
 <script src="planner-layout-generator.js"></script>
 <script src="planner-room-inputs.js"></script>
 <script src="planner-layout-runtime.js"></script>
+<script src="planner-component-icons.js"></script>
 <link rel="stylesheet" href="planner-drawing-ui.css">
 <link rel="stylesheet" href="planner-structure-ui.css">
 <link rel="stylesheet" href="planner-elevation-ui.css">
@@ -788,7 +801,7 @@ body.room-plan-lock{overflow:hidden}
         </h2>
         <div class="library-stack">
           <details class="library-item">
-            <summary><span>Living / Dining</span><span class="library-count" id="livingCountEcho">None</span></summary>
+            <summary><span>Living</span><span class="library-count" id="livingCountEcho">None</span></summary>
             <div class="library-body">
               <div class="quantity-row"><label>Quantity</label><div class="quantity-control">
                 <button type="button" data-count-target="livingCount" data-delta="-1" aria-label="Remove living room">-</button>
@@ -802,7 +815,21 @@ body.room-plan-lock{overflow:hidden}
               <div class="library-note">Recommended as the internal entry hub, but no room is mandatory.</div>
             </div>
           </details>
-
+          <details class="library-item">
+            <summary><span>Dining</span><span class="library-count" id="diningCountEcho">None</span></summary>
+            <div class="library-body">
+              <div class="quantity-row"><label>Quantity</label><div class="quantity-control">
+                <button type="button" data-count-target="diningCount" data-delta="-1" aria-label="Remove dining room">-</button>
+                <input id="diningCount" type="number" min="0" max="2" step="1" value="0" aria-label="Dining room quantity">
+                <button type="button" data-count-target="diningCount" data-delta="1" aria-label="Add dining room">+</button>
+              </div></div>
+              <div class="component-size-fields">
+                <label>Width (ft)<input id="diningW" type="number" min="0.5" step="0.5" value="10"></label>
+                <label>Depth (ft)<input id="diningD" type="number" min="0.5" step="0.5" value="10"></label>
+              </div>
+              <div class="library-note">Separate dining room; adding one does not split or resize existing Living rooms.</div>
+            </div>
+          </details>
           <details class="library-item">
             <summary><span>Bedroom</span><span class="library-count" id="bedCountEcho">None</span></summary>
             <div class="library-body">
@@ -925,21 +952,33 @@ body.room-plan-lock{overflow:hidden}
               </div>
               <div class="library-note" id="stairWidthEcho">Two 2.5 ft flights = 5.0 ft total stair-block width.</div>
               <label for="stairPassageW">Along-stair passage width (ft)<input id="stairPassageW" type="number" min="0" step="0.25" value="3"></label>
-              <div class="library-note">New stairs align their long side parallel to the road. A 3 ft passage clearance is shown alongside by default; use 0 to disable it. The strip remains part of the existing floor area, not additional area. Access, headroom, landings and floor openings still need review.</div>
+              <div class="library-note">Add a corridor first. New stairs snap their entry end onto its clear approach. Moving the corridor carries attached stairs; deleting it retains stairs with a missing-access warning. The supplied approach depth must be positive. This is a schematic connection, not verified egress, headroom or landing design.</div>
             </div>
           </details>
 
           <details class="library-item">
-            <summary><span>Corridors</span><span class="library-count">Front / side / rear</span></summary>
+            <summary><span>Corridor</span><span class="library-count" id="corridorCountEcho">None</span></summary>
             <div class="library-body">
+              <div class="quantity-row"><label>Quantity</label><div class="quantity-control">
+                <button type="button" data-count-target="corridorCount" data-delta="-1" aria-label="Remove corridor">-</button>
+                <input id="corridorCount" type="number" min="0" max="12" step="1" value="0" aria-label="Corridor quantity">
+                <button type="button" data-count-target="corridorCount" data-delta="1" aria-label="Add corridor">+</button>
+              </div></div>
               <div class="component-size-fields">
-                <label>Front depth (ft)<input id="frontCorr" type="number" min="0" step="0.5" value="4"></label>
-                <label>Rear depth (ft)<input id="backCorr" type="number" min="0" step="0.5" value="3"></label>
+                <label>Clear width (ft)<input id="corridorW" type="number" min="1" step="0.25" value="3"></label>
+                <label>Clear length (ft)<input id="corridorD" type="number" min="1" step="0.25" value="12"></label>
+              </div>
+              <div class="library-note">Optional addon: click or drag the tile to add, then move, resize or delete it like a room. Existing rooms are not moved to make space. No enclosing walls are added for the corridor itself.</div>
+              <details><summary>Optional perimeter bands (existing layouts retained)</summary>
+              <div class="component-size-fields">
+                <label>Front depth (ft)<input id="frontCorr" type="number" min="0" step="0.5" value="0"></label>
+                <label>Rear depth (ft)<input id="backCorr" type="number" min="0" step="0.5" value="0"></label>
               </div>
               <div class="component-size-fields">
-                <label>Side width (ft)<input id="sideCorr" type="number" min="0" step="0.5" value="3"></label>
+                <label>Side width (ft)<input id="sideCorr" type="number" min="0" step="0.5" value="0"></label>
                 <label>Side edge<select id="sideCorrEdge"><option value="right">Right</option><option value="left">Left</option></select></label>
               </div>
+              </details>
             </div>
           </details>
 
@@ -966,7 +1005,24 @@ body.room-plan-lock{overflow:hidden}
                 <option value="dining-table">Dining table</option>
                 <option value="study-table">Study table</option>
                 <option value="chair">Chair</option>
+                <option value="workstation">Table / workstation</option>
+                <option value="office-chair">Office chair</option>
+                <option value="projector">Projector</option>
+                <option value="table-rack">Table rack / shelving</option>
+                <option value="stool">Stool</option>
+                <option value="sink">Kitchen sink</option>
+                <option value="wash-basin">Wash basin</option>
+                <option value="commode">Commode / WC</option>
+                <option value="shower">Shower</option>
                 <option value="kitchen-counter">Kitchen counter</option>
+                <option value="fan">Fan</option>
+                <option value="refrigerator">Refrigerator</option>
+                <option value="washing-machine">Washing machine</option>
+                <option value="dishwasher">Dishwasher</option>
+                <option value="cooker">Cooker</option>
+                <option value="microwave">Microwave</option>
+                <option value="tv">TV</option>
+                <option value="ac">Air conditioner</option>
                 <option value="door">Door</option>
                 <option value="window">Window</option>
                 <option value="wall-opening">Open-plan connection</option>
@@ -981,7 +1037,7 @@ body.room-plan-lock{overflow:hidden}
                   <option value="queen" selected>Queen — 5 × 6.5 ft</option>
                   <option value="king">King — 6 × 6.5 ft</option>
                   <option value="double">Double cot — 4.5 × 6.25 ft</option>
-                  <option value="single">Single — 3 × 6.25 ft</option>
+                  <option value="single">Single cot — 3 × 6.25 ft</option>
                 </select></label>
               </div>
               <div class="component-entry component-config" data-component-panel="cupboard" hidden>
@@ -1004,7 +1060,7 @@ body.room-plan-lock{overflow:hidden}
               </div>
               <div class="component-entry component-config" data-component-panel="dining-table" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="dining-table">
-                  <span class="component-shape">TABLE</span><span><b>Dining table</b><small id="componentDiningSize">6 × 3 ft · living / kitchen</small></span>
+                  <span class="component-shape">TABLE</span><span><b>Dining table</b><small id="componentDiningSize">6 × 3 ft · dining / living / kitchen</small></span>
                 </button>
                 <div class="component-size-fields">
                   <label>Length (ft)<input id="diningTableW" type="number" min="2" step="0.5" value="6"></label>
@@ -1022,7 +1078,7 @@ body.room-plan-lock{overflow:hidden}
               </div>
               <div class="component-entry component-config" data-component-panel="chair" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="chair">
-                  <span class="component-shape">CHAIR</span><span><b>Chair</b><small id="componentChairSize">1.7 × 1.7 ft · living / bedroom / kitchen</small></span>
+                  <span class="component-shape">CHAIR</span><span><b>Chair</b><small id="componentChairSize">1.7 × 1.7 ft · dining / living / bedroom / kitchen</small></span>
                 </button>
                 <div class="component-size-fields">
                   <label>Width (ft)<input id="chairW" type="number" min="1.2" step="0.1" value="1.7"></label>
@@ -1038,19 +1094,91 @@ body.room-plan-lock{overflow:hidden}
                   <label>Depth (ft)<input id="counterD" type="number" min="1.5" step="0.25" value="2"></label>
                 </div>
               </div>
+                <div class="component-entry" data-component-panel="workstation" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="workstation"><span class="component-shape">DESK</span><span><b>Table / workstation</b><small>4 × 2 ft suggested footprint</small></span></button>
+                  <p>Living / bedroom. Edit actual dimensions in Properties; seating and reach clearances are not included.</p>
+                </div>
+                <div class="component-entry" data-component-panel="office-chair" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="office-chair"><span class="component-shape">SEAT</span><span><b>Office chair</b><small>2 × 2 ft suggested footprint</small></span></button>
+                  <p>Living / bedroom. Movement and pull-back clearance require separate review.</p>
+                </div>
+                <div class="component-entry" data-component-panel="projector" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="projector"><span class="component-shape">PROJ</span><span><b>Projector</b><small>1.5 × 1 ft suggested plan envelope</small></span></button>
+                  <p>Living / bedroom. Placement symbol only; no ceiling host, mounting height, throw distance or electrical load is inferred.</p>
+                </div>
+                <div class="component-entry" data-component-panel="table-rack" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="table-rack"><span class="component-shape">RACK</span><span><b>Table rack / shelving</b><small>3 × 1.5 ft suggested footprint</small></span></button>
+                  <p>Living / bedroom / kitchen. Standalone shelving envelope; stacking, anchorage and load capacity are not modelled.</p>
+                </div>
+                <div class="component-entry" data-component-panel="stool" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="stool"><span class="component-shape">STOOL</span><span><b>Stool</b><small>1.5 × 1.5 ft suggested footprint</small></span></button>
+                  <p>Living / bedroom / kitchen / bathroom. Edit actual dimensions in Properties.</p>
+                </div>
+                <div class="component-entry" data-component-panel="sink" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="sink"><span class="component-shape">SINK</span><span><b>Kitchen sink</b><small>2 × 2 ft suggested footprint</small></span></button>
+                  <p>Kitchen. Standalone symbol; countertop overlap, fixture ports, water and waste connections are not inferred.</p>
+                </div>
+                <div class="component-entry" data-component-panel="wash-basin" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="wash-basin"><span class="component-shape">BASIN</span><span><b>Wash basin</b><small>2 × 1.5 ft suggested footprint</small></span></button>
+                  <p>Bathroom / kitchen. Water and waste connections, mounting height and access clearances require separate review.</p>
+                </div>
+                <div class="component-entry" data-component-panel="commode" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="commode"><span class="component-shape">WC</span><span><b>Commode / WC</b><small>1.5 × 2.5 ft suggested footprint</small></span></button>
+                  <p>Bathroom. Placement does not create soil or water connections or establish accessible clearance.</p>
+                </div>
+                <div class="component-entry" data-component-panel="shower" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="shower"><span class="component-shape">SHWR</span><span><b>Shower</b><small>3 × 3 ft suggested plan envelope</small></span></button>
+                  <p>Bathroom. No drain, water connection, floor fall, waterproofing or enclosure-door clearance is inferred.</p>
+                </div>
+              <div class="component-entry" data-component-panel="fan" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="fan"><span class="component-shape">FAN</span><span><b>Fan</b><small>4 × 4 ft suggested plan envelope</small></span></button>
+                <p>Placement symbol only; no ceiling host, mounting height, blade clearance or airflow is inferred. Edit dimensions in Properties.</p>
+              </div>
+              <div class="component-entry" data-component-panel="refrigerator" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="refrigerator"><span class="component-shape">FRIDGE</span><span><b>Refrigerator</b><small>3 × 2.5 ft suggested footprint</small></span></button>
+                <p>Kitchen / living. Edit actual dimensions in Properties; opening and ventilation clearances are not included.</p>
+              </div>
+              <div class="component-entry" data-component-panel="washing-machine" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="washing-machine"><span class="component-shape">WASH</span><span><b>Washing machine</b><small>2 × 2 ft suggested footprint</small></span></button>
+                <p>Kitchen / bathroom / living. Connections and wet-area installation require separate review.</p>
+              </div>
+              <div class="component-entry" data-component-panel="dishwasher" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="dishwasher"><span class="component-shape">DISH</span><span><b>Dishwasher</b><small>2 × 2 ft suggested footprint</small></span></button>
+                <p>Kitchen. Edit actual dimensions in Properties; door sweep and service connections are not modelled.</p>
+              </div>
+              <div class="component-entry" data-component-panel="cooker" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="cooker"><span class="component-shape">COOK</span><span><b>Cooker</b><small>2 × 2 ft suggested footprint</small></span></button>
+                <p>Kitchen. Placement does not establish heat, fire, gas or electrical installation clearances.</p>
+              </div>
+              <div class="component-entry" data-component-panel="microwave" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="microwave"><span class="component-shape">MICRO</span><span><b>Microwave</b><small>2 × 1.5 ft suggested footprint</small></span></button>
+                <p>Kitchen / living. Standalone plan envelope; countertop stacking and mounting height are not inferred.</p>
+              </div>
+              <div class="component-entry" data-component-panel="tv" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="tv"><span class="component-shape">TV</span><span><b>TV</b><small>4 × 1 ft suggested plan envelope</small></span></button>
+                <p>Living / bedroom. No wall host, mounting height or viewing-distance assessment is implied.</p>
+              </div>
+              <div class="component-entry" data-component-panel="ac" hidden>
+                <button type="button" class="component-item" draggable="true" data-component="ac"><span class="component-shape">AC</span><span><b>Air conditioner</b><small>3 × 1 ft suggested plan envelope</small></span></button>
+                <p>Living / bedroom / kitchen. No wall host, outdoor unit, capacity, cooling or electrical load is inferred.</p>
+              </div>
               <div class="component-entry component-config" data-component-panel="door" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="door">
                   <span class="component-shape">DOOR</span><span><b>Door</b><small id="componentDoorSize">3 ft clear · snap to room wall</small></span>
                 </button>
-                <label>Clear width (ft)<input id="manualDoorW" type="number" min="2.25" max="8" step="0.25" value="3"></label>
-                <label>Clear height (ft)<input id="manualDoorH" type="number" min="6" max="12" step="0.25" value="7"></label>
-                <label>Offset from wall start (ft)<input id="manualDoorOffset" type="number" min="0" step="0.25" value="0"></label>
-                <div class="library-note">Drop near a room wall. The opening is added to that wall at this offset and can be moved along the wall.</div>
+                <label>Hinged door type<select id="manualDoorLeaves"><option value="1">Single leaf · one hinge</option><option value="2">Double leaf · opens at centre</option></select></label>
+                <details><summary>Override door size (optional)</summary>
+                  <label>Opening width (ft)<input id="manualDoorW" type="number" min="2.25" max="8" step="0.25" value="3"></label>
+                  <label>Opening height (ft)<input id="manualDoorH" type="number" min="6" max="12" step="0.25" value="7"></label>
+                </details>
+                <input id="manualDoorOffset" type="hidden" value="0">
+                <div class="library-note">Choose Door, then click a wall. Starts at 3 × 7 ft and centres on your click, fitting within the wall ends. Resize or move it later in Properties. Preset sizes are schematic, not verified clearances.</div>
               </div>
               <div class="component-entry component-config" data-component-panel="window" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="window">
                   <span class="component-shape">WIN</span><span><b>Window</b><small id="componentWindowSize">4 × 4 ft · snap to exterior wall</small></span>
                 </button>
+                <details><summary>Override window size and type (optional)</summary>
                 <label>Window type / operability<select id="windowType">
                   <option value="casement" selected>Casement — 90% openable</option>
                   <option value="sliding2">2-pane sliding — 50% openable</option>
@@ -1062,7 +1190,8 @@ body.room-plan-lock{overflow:hidden}
                   <label>Height (ft)<input id="manualWindowH" type="number" min="1.5" max="10" step="0.5" value="4"></label>
                 </div>
                 <label>Window head height (ft)<input id="windowHeadHeight" type="number" min="4" step="0.5" value="7"></label>
-                <div class="library-note">Drop near an exterior room wall; the window snaps to the closest valid edge.</div>
+                </details>
+                <div class="library-note">Choose Window, then click an exterior wall. Starts at 4 × 4 ft with a 7 ft head and centres on your click. Resize it later by dragging an edge or in Properties. Optional overrides apply to new placements only.</div>
               </div>
               <div class="component-entry component-config" data-component-panel="wall-opening" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="wall-opening">
@@ -1070,7 +1199,7 @@ body.room-plan-lock{overflow:hidden}
                 </button>
                 <div class="chk"><input type="checkbox" id="fullWallOpening" checked><label for="fullWallOpening" style="margin:0">Remove the full shared partition</label></div>
                 <label>Opening width when not full (ft)<input id="manualWallOpeningW" type="number" min="3" max="20" step="0.5" value="8"></label>
-                <div class="library-note">Use this to integrate a kitchen with living/dining or open living to an internal passage. Drop on a room wall shared with internal flex or passage. Exterior walls cannot be removed here. Use the red × to restore the partition.</div>
+                <div class="library-note">Use this to integrate a kitchen with Living or Dining, or open either room to an internal passage. Drop on a room wall shared with internal flex or passage. Exterior walls cannot be removed here. Use the red × to restore the partition.</div>
               </div>
             </div>
             <div class="library-note" id="componentStatus" aria-live="polite">Click a component to choose it, then click the plan to place it, or drag the full tile onto a compatible room or wall. Placed items keep their own dimensions.</div>
@@ -2032,7 +2161,7 @@ const ROOM_DOOR_WIDTH = .9;
 const ROOM_DOOR_MIN = .68;
 const ROOM_PASSAGE_MIN = .9;
 const ROOM_COLORS = {
-  living:'#1f6feb', bedroom:'#238636', kitchen:'#9e6a03', bathroom:'#8957e5',
+  living:'#1f6feb', dining:'#b77926', bedroom:'#238636', kitchen:'#9e6a03', bathroom:'#8957e5',
   pooja:'#c05a9d',lift:'#6e7681', staircase:'#b35900', balcony:'#1b7c83', corridor:'var(--plan-corridor)',
   bed:'#7ee787',cupboard:'#d2a8ff',sofa:'#f2cc60','dining-table':'#ffa657','study-table':'#79c0ff',chair:'#ff7b72',
   'kitchen-counter':'#a5d6ff',
@@ -2046,6 +2175,7 @@ const ROOM_BED_SIZES={
 };
 const roomManualLayouts = new Map();
 const RoomRegions = window.HomePlannerRegions;
+const RoomCorridors = window.HomePlannerCorridors;
 let roomIdentityState = {};
 let roomFurnitureSeq = 0;
 let roomOpeningSeq = 0;
@@ -2059,26 +2189,47 @@ const ROOM_VASTU_NAMES = Object.freeze({
 });
 
 const ROOM_LIBRARY_CONFIG = {
-  livingCount:{type:'living',prefix:'living',label:'Living / Dining'},
+  livingCount:{type:'living',prefix:'living',label:'Living'},
+  diningCount:{type:'dining',prefix:'dining',label:'Dining'},
   bedCount:{type:'bedroom',prefix:'bed',label:'Bedroom'},
   kitchenCount:{type:'kitchen',prefix:'kitchen',label:'Kitchen'},
   bathCount:{type:'bathroom',prefix:'bath',label:'Bathroom'},
   poojaCount:{type:'pooja',prefix:'pooja',label:'Pooja Room'},
   balconyCount:{type:'balcony',prefix:'balcony',label:'Balcony'},
   liftCount:{type:'lift',prefix:'lift',label:'Lift'},
-  stairCount:{type:'staircase',prefix:'stair',label:'Staircase'}
+  stairCount:{type:'staircase',prefix:'stair',label:'Staircase'},
+  corridorCount:{type:'corridor',prefix:'corridor',label:'Corridor'}
 };
 
 const ROOM_COMPONENTS = {
   bed:{rooms:['bedroom']},
   cupboard:{label:'Cupboard',rooms:['bedroom','living']},
   sofa:{label:'Sofa',rooms:['living'],w:7*FT,h:3*FT},
-  'dining-table':{label:'Dining table',rooms:['living','kitchen'],w:6*FT,h:3*FT},
+  'dining-table':{label:'Dining table',rooms:['dining','living','kitchen'],w:6*FT,h:3*FT},
   'study-table':{label:'Study table',rooms:['bedroom','living'],w:4*FT,h:2*FT},
-  chair:{label:'Chair',rooms:['living','bedroom','kitchen'],w:1.7*FT,h:1.7*FT},
-  'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT}
+  chair:{label:'Chair',rooms:['dining','living','bedroom','kitchen'],w:1.7*FT,h:1.7*FT},
+  workstation:{label:'Table / workstation',rooms:['living','bedroom'],w:4*FT,h:2*FT},
+  'office-chair':{label:'Office chair',rooms:['living','bedroom'],w:2*FT,h:2*FT},
+  projector:{label:'Projector',rooms:['living','bedroom'],w:1.5*FT,h:1*FT},
+  'table-rack':{label:'Table rack / shelving',rooms:['living','bedroom','kitchen'],w:3*FT,h:1.5*FT},
+  stool:{label:'Stool',rooms:['living','bedroom','kitchen','bathroom'],w:1.5*FT,h:1.5*FT},
+  sink:{label:'Kitchen sink',rooms:['kitchen'],w:2*FT,h:2*FT},
+  'wash-basin':{label:'Wash basin',rooms:['bathroom','kitchen'],w:2*FT,h:1.5*FT},
+  commode:{label:'Commode / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
+  shower:{label:'Shower',rooms:['bathroom'],w:3*FT,h:3*FT},
+  'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT},
+  fan:{label:'Fan',rooms:['dining','living','bedroom','kitchen'],w:4*FT,h:4*FT},
+  refrigerator:{label:'Refrigerator',rooms:['kitchen','living'],w:3*FT,h:2.5*FT},
+  'washing-machine':{label:'Washing machine',rooms:['kitchen','bathroom','living'],w:2*FT,h:2*FT},
+  dishwasher:{label:'Dishwasher',rooms:['kitchen'],w:2*FT,h:2*FT},
+  cooker:{label:'Cooker',rooms:['kitchen'],w:2*FT,h:2*FT},
+  microwave:{label:'Microwave',rooms:['kitchen','living'],w:2*FT,h:1.5*FT},
+  tv:{label:'TV',rooms:['living','bedroom'],w:4*FT,h:1*FT},
+  ac:{label:'Air conditioner',rooms:['dining','living','bedroom','kitchen'],w:3*FT,h:1*FT}
 };
-const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter']);
+const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter','fan','refrigerator',
+  'washing-machine','dishwasher','cooker','microwave','tv','ac','workstation','office-chair',
+  'projector','table-rack','stool','sink','wash-basin','commode','shower']);
 
 const roomClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const roomFt = id => HomePlannerRoomInputs.readNumber(id) * FT;
@@ -2105,9 +2256,9 @@ function roomPlannerConfig(){
   const livingW=roomFt('livingW'), livingD=roomFt('livingD');
   const liftW=roomFt('liftW'),liftD=roomFt('liftD');
   const stairFlightW=roomFt('stairFlightW'),stairD=roomFt('stairD');
-  const counts={living:roomCount('livingCount',1),bedroom:roomCount('bedCount',8),kitchen:roomCount('kitchenCount',3),
+  const counts={living:roomCount('livingCount',1),dining:roomCount('diningCount',2),bedroom:roomCount('bedCount',8),kitchen:roomCount('kitchenCount',3),
     pooja:roomCount('poojaCount',2),bathroom:roomCount('bathCount',8),balcony:roomCount('balconyCount',4),
-    lift:roomCount('liftCount',3),staircase:roomCount('stairCount',2)};
+    lift:roomCount('liftCount',3),staircase:roomCount('stairCount',2),corridor:roomCount('corridorCount',12)};
   if(counts.bathroom>counts.bedroom+1)
     warnings.push(`${counts.bathroom-counts.bedroom-1} bathroom request${counts.bathroom-counts.bedroom-1===1?'':'s'} exceed the shared-access-plus-one-per-bedroom access limit and will remain unplaced.`);
   $('stairWidthEcho').innerHTML=`Two <b>${f1(stairFlightW/FT)} ft</b> flights = <b>${f1(2*stairFlightW/FT)} ft</b> total stair-block width.`;
@@ -2118,9 +2269,11 @@ function roomPlannerConfig(){
     bed,kitchen,pooja,
     bathroom:{minW:bathW,minD:bathD,maxW:bathW,maxD:bathD},
     living:{minW:livingW,minD:livingD,maxW:livingW*1.5,maxD:livingD*1.45},
+    dining:{minW:roomFt('diningW'),minD:roomFt('diningD'),maxW:roomFt('diningW'),maxD:roomFt('diningD')},
     lift:{minW:liftW,minD:liftD,maxW:liftW,maxD:liftD},
     staircase:{minW:2*stairFlightW,minD:stairD,maxW:2*stairFlightW,maxD:stairD},
     stairPassageWidthM:roomFt('stairPassageW'),
+    corridor:{minW:roomFt('corridorW'),minD:roomFt('corridorD'),maxW:roomFt('corridorW'),maxD:roomFt('corridorD')},
     corridors:{front:roomFt('frontCorr'),side:roomFt('sideCorr'),back:roomFt('backCorr')},
     side:$('sideCorrEdge').value,
     balconyDepth:roomFt('balconyDepth'),
@@ -2146,6 +2299,7 @@ function roomPlannerConfig(){
     openingComponents:{
       doorWidth:roomFt('manualDoorW'),
       doorHeight:roomFt('manualDoorH'),
+      doorLeafCount:Number($('manualDoorLeaves').value),
       windowWidth:roomFt('manualWindowW'),
       windowHeight:roomFt('manualWindowH'),
       wallWidth:roomFt('manualWallOpeningW'),
@@ -2333,6 +2487,8 @@ function makeRoomRequests(cfg){
   const kitchens=roomStableIds('kitchen',cfg.counts.kitchen),pooja=roomStableIds('pooja',cfg.counts.pooja);
   for(const id of living)
     req.push({id,label:names.living,type:'living',range:cfg.living,priority:0,seq:seq++});
+  for(const id of roomStableIds('dining',cfg.counts.dining||0))
+    req.push({id,label:names.dining||'Dining Room',type:'dining',range:cfg.dining,priority:0,seq:seq++});
   for(const id of beds){
     const number=Number(id.slice(4));
     req.push({id,label:number===1?names.master_bedroom:`${names.other_bedroom} ${number}`,
@@ -2353,11 +2509,15 @@ function makeRoomRequests(cfg){
   for(const id of roomStableIds('lift',cfg.counts.lift))
     req.push({id,label:`Lift ${id.slice(5)}`,type:'lift',reserveFootprint:true,range:cfg.lift,priority:5,seq:seq++});
   const priorStairs=globalThis.HomePlanner?.getProject()?.legacy?.context?.plan?.placed||[];
+  for(const id of roomStableIds('corridor',cfg.counts.corridor||0))
+    req.push({id,label:`Corridor ${id.slice(9)}`,type:'corridor',range:cfg.corridor,priority:-1,seq:seq++});
   for(const id of roomStableIds('stair',cfg.counts.staircase)){
     const prior=priorStairs.find(p=>p.req?.id===id)?.req;
     req.push({id,label:`${names.stairs} ${id.slice(6)}`,type:'staircase',reserveFootprint:true,
       ...(!prior?{stairEnclosure:'open'}:prior.stairEnclosure===undefined?{}:{stairEnclosure:prior.stairEnclosure}),
       ...(prior?.stairEntryEdge?{stairEntryEdge:prior.stairEntryEdge}:{}),
+      ...(!prior?{corridorRequired:true}:prior.corridorRequired?{corridorRequired:true}:{}),
+      ...(prior?.corridorId?{corridorId:prior.corridorId}:{}),
       ...(Number.isFinite(cfg.stairPassageWidthM)?{passageWidthM:cfg.stairPassageWidthM}:{}),
       range:cfg.staircase,priority:6,seq:seq++});
   }
@@ -2604,7 +2764,7 @@ function roomSharedTypePairs(plan,a,b){
 }
 
 function roomBalconyEligible(req){
-  return ['living','bedroom','kitchen'].includes(req.type);
+  return ['living','dining','bedroom','kitchen'].includes(req.type);
 }
 
 function roomBalconySharedWallLength(module,balcony){
@@ -2682,8 +2842,8 @@ function roomPackProgram(g,cfg){
 function roomPlanSignature(plate,cfg){
   return JSON.stringify({
     plate:[plate.id,plate.width,plate.depth,plate.frontEdge,plate.floorIndex,plate.floorElevation,plate.balconyProjectionAllowed],
-    counts:cfg.counts,roomIds:roomIdentitySignature(),bed:cfg.bed,kitchen:cfg.kitchen,pooja:cfg.pooja,bathroom:cfg.bathroom,living:cfg.living,
-    lift:cfg.lift,staircase:cfg.staircase,walls:cfg.walls,
+    counts:cfg.counts,roomIds:roomIdentitySignature(),bed:cfg.bed,kitchen:cfg.kitchen,pooja:cfg.pooja,bathroom:cfg.bathroom,living:cfg.living,dining:cfg.dining,
+    lift:cfg.lift,staircase:cfg.staircase,corridor:cfg.corridor,walls:cfg.walls,
     corridors:cfg.corridors,side:cfg.side,balconyDepth:cfg.balconyDepth,
     passive:cfg.passive,vastu:cfg.vastu,wind:cfg.wind
   });
@@ -2692,6 +2852,11 @@ function roomPlanSignature(plate,cfg){
 function roomRecalculatePlan(plan,g){
   const reservations=plan.placed.filter(p=>p.req.reserveFootprint).map(roomOccupiedBounds);
   plan.stairPassages=[];plan.stairApproaches=[];plan.stairPassageIssues=[];
+  plan.stairCorridorIssues=[];
+  for(const stair of plan.placed.filter(p=>p.req.type==='staircase')){
+    if(!plan.placed.some(p=>p.req.type==='corridor')||!RoomCorridors.connection(stair,plan.placed,INT_WALL))
+      plan.stairCorridorIssues.push(`${stair.req.label}: missing corridor access at the entry end. Existing stairs are retained; add or reconnect a corridor.`);
+  }
   for(const stair of plan.placed.filter(p=>p.req.type==='staircase'&&p.req.passageWidthM>0)){
     const passage=roomStairPassage(stair,plan,g);
     if(passage)plan.stairPassages.push(passage);
@@ -2701,21 +2866,23 @@ function roomRecalculatePlan(plan,g){
     else plan.stairPassageIssues.push(`${stair.req.label}: the entry end needs room for its landing approach`);
   }
   for(const p of plan.placed){
-    p.usableRegions=p.req.reserveFootprint?[{...p.carpet}]:RoomRegions.subtractRectangle(p.carpet,reservations);
+    p.usableRegions=roomPlacementRegions(p).flatMap(region=>p.req.reserveFootprint?[region]:
+      RoomRegions.subtractRectangle(region,reservations));
     p.usableAreaM2=RoomRegions.area(p.usableRegions);
-    p.reservedAreaM2=Math.max(0,p.carpet.w*p.carpet.h-p.usableAreaM2);
+    p.reservedAreaM2=Math.max(0,RoomRegions.area(roomPlacementRegions(p))-p.usableAreaM2);
   }
   plan.carpetArea=plan.placed.reduce((s,p)=>s+roomUsableArea(p),0);
   plan.serviceArea=plan.placed.filter(p=>p.req.type==='lift'||p.req.type==='staircase').reduce((s,p)=>s+p.carpet.w*p.carpet.h,0);
-  plan.habitableCarpetArea=Math.max(0,plan.carpetArea-plan.serviceArea);
-  const occupied=plan.placed.map(roomOccupiedBounds);
+  plan.internalCorridorArea=plan.placed.filter(p=>p.req.type==='corridor').reduce((s,p)=>s+roomUsableArea(p),0);
+  plan.habitableCarpetArea=Math.max(0,plan.carpetArea-plan.serviceArea-plan.internalCorridorArea);
+  const occupied=plan.placed.flatMap(p=>roomPlacementRegions(p,true));
   plan.moduleArea=g.W*g.D-RoomRegions.area(RoomRegions.subtractRectangle({x:0,y:0,w:g.W,h:g.D},occupied));
   plan.coreModuleArea=g.core.w*g.core.h-RoomRegions.area(RoomRegions.subtractRectangle(g.core,occupied));
   plan.balconyArea=g.balconies.reduce((s,b)=>s+b.w*b.h,0);
   plan.serviceCorridorOverlap=plan.placed
     .filter(p=>p.req.type==='lift'||p.req.type==='staircase')
     .reduce((s,p)=>s+g.corridors.reduce((a,c)=>a+roomIntersectionArea(p.carpet,c),0),0);
-  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open');
+  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open'&&p.req.type!=='corridor');
   const moduleWallArea=walled.reduce((s,p)=>s+p.module.w*p.module.h-p.carpet.w*p.carpet.h,0);
   const externalWallOverlap=walled.reduce((sum,p)=>sum+g.externalWalls.reduce((s,w)=>
     s+Math.max(0,roomIntersectionArea(p.module,w)-roomIntersectionArea(p.carpet,w)),0),0);
@@ -2730,7 +2897,20 @@ function roomUsableArea(p){
 }
 
 function roomOccupiedBounds(p){
+  if(p.req.type==='corridor')return p.carpet;
   return p.req.reserveFootprint?RoomRegions.reservationBounds(p.carpet,p.module):p.module;
+}
+
+function roomPlacementRegions(p,module=false){
+  if(!p.outline)return [module?roomOccupiedBounds(p):p.carpet];
+  const shape=module?RoomRegions.offsetOutline(p.outline,INT_WALL/2):RoomRegions.orthogonalOutline(p.outline);
+  return shape.regions;
+}
+
+function roomTransformOutline(p,rect){
+  if(!p.outline)return undefined;
+  return p.outline.map(point=>({x:rect.x+(point.x-p.carpet.x)*rect.w/p.carpet.w,
+    y:rect.y+(point.y-p.carpet.y)*rect.h/p.carpet.h}));
 }
 
 function roomReservationCuts(p,plan){
@@ -2739,7 +2919,12 @@ function roomReservationCuts(p,plan){
 }
 
 function roomPlacementConflict(a,b){
-  return !!a.req.reserveFootprint===!!b.req.reserveFootprint&&roomIntersects(roomOccupiedBounds(a),roomOccupiedBounds(b));
+  if(a.req.type==='corridor'||b.req.type==='corridor'){
+    const bounds=p=>p.req.type==='corridor'?p.carpet:roomOccupiedBounds(p);
+    return roomPlacementRegions(a,true).some(x=>roomPlacementRegions(b,true).some(y=>roomIntersects(x,y)));
+  }
+  return !!a.req.reserveFootprint===!!b.req.reserveFootprint&&
+    roomPlacementRegions(a,true).some(x=>roomPlacementRegions(b,true).some(y=>roomIntersects(x,y)));
 }
 
 function roomServiceKeepClear(plan,g){
@@ -2806,7 +2991,8 @@ function roomStairPassage(stair,plan,g){
 }
 
 function roomFlexSpaces(plan,g){
-  const blockers=g.balconies.concat(plan.placed.map(p=>roomIntersectionRect(roomOccupiedBounds(p),g.core)).filter(Boolean));
+  const blockers=g.balconies.concat(plan.placed.flatMap(p=>roomPlacementRegions(p,true))
+    .map(rect=>roomIntersectionRect(rect,g.core)).filter(Boolean));
   const clipped=blockers.map(r=>roomIntersectionRect(r,g.core)).filter(Boolean);
   const xs=[...new Set([g.core.x,g.core.x+g.core.w,...clipped.flatMap(r=>[r.x,r.x+r.w])])].sort((a,b)=>a-b);
   const ys=[...new Set([g.core.y,g.core.y+g.core.h,...clipped.flatMap(r=>[r.y,r.y+r.h])])].sort((a,b)=>a-b);
@@ -2903,10 +3089,12 @@ function roomModuleInside(module,g,req){
   return roomRectInside(bounds,g.core);
 }
 
-function roomModuleClear(module,id,req,plan,g){
+function roomModuleClear(module,id,req,plan,g,outline){
   if (!roomModuleInside(module,g,req)) return false;
   if (g.balconies.some(b=>roomIntersects(module,b))) return false;
-  const candidate={req,module,carpet:{x:module.x+INT_WALL/2,y:module.y+INT_WALL/2,w:module.w-INT_WALL,h:module.h-INT_WALL}};
+  const candidate={req,module,carpet:{x:module.x+INT_WALL/2,y:module.y+INT_WALL/2,w:module.w-INT_WALL,h:module.h-INT_WALL},outline};
+  if(req.type==='staircase'&&req.corridorRequired&&
+    (!plan.placed.some(p=>p.req.type==='corridor')||!RoomCorridors.connection(candidate,plan.placed,INT_WALL)))return false;
   if(plan.placed.some(p=>p.req.id!==id&&roomPlacementConflict(candidate,p)))return false;
   if(req.reserveFootprint&&roomServiceKeepClear(plan,g).some(passage=>
     passage.stairId!==id&&roomIntersects(roomOccupiedBounds(candidate),passage.rect)))return false;
@@ -2929,8 +3117,11 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       const carpet={x:s.x,y:s.y,w:s.w,h:s.h};
       const savedReq=req.type==='staircase'?{...req,
         ...(s.stairEnclosure===undefined?{}:{stairEnclosure:s.stairEnclosure}),
-        ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge})}:req;
+        ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge}),
+        ...(s.corridorId===undefined?{}:{corridorId:s.corridorId}),
+        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired})}:req;
       return {req:savedReq,carpet,module:roomCarpetModule(carpet),rotated,
+        ...(s.outline?{outline:JSON.parse(JSON.stringify(s.outline))}:{}),
         minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
         maxW:rotated?range.maxD:range.maxW,maxD:rotated?range.maxW:range.maxD};
     });
@@ -2950,12 +3141,16 @@ function roomApplyManualLayout(plan,g,signature,cfg){
     if(p.req.type==='staircase'){
       if(s.stairEnclosure!==undefined)p.req={...p.req,stairEnclosure:s.stairEnclosure};
       if(s.stairEntryEdge!==undefined)p.req={...p.req,stairEntryEdge:s.stairEntryEdge};
+      if(s.corridorId!==undefined)p.req={...p.req,corridorId:s.corridorId};
+      if(s.corridorRequired!==undefined)p.req={...p.req,corridorRequired:s.corridorRequired};
     }
-    return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},
+    return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},outline:s.outline,
       module:{x:s.x-INT_WALL/2,y:s.y-INT_WALL/2,w:s.w+INT_WALL,h:s.h+INT_WALL}};
   });
   let valid=candidates.every(c=>roomModuleInside(c.module,g,c.p.req)&&!g.balconies.some(b=>roomIntersects(c.module,b)))&&
-    candidates.every((a,i)=>candidates.every((b,j)=>i===j||!roomPlacementConflict({req:a.p.req,module:a.module,carpet:a.carpet},{req:b.p.req,module:b.module,carpet:b.carpet})))&&
+    candidates.every((a,i)=>candidates.every((b,j)=>i===j||!roomPlacementConflict(
+      {req:a.p.req,module:a.module,carpet:a.carpet,outline:a.outline},
+      {req:b.p.req,module:b.module,carpet:b.carpet,outline:b.outline})))&&
     roomHardAdjacencyValid(candidates.map(c=>({req:c.p.req,module:c.module})),false);
   if(valid){
     const shadow={...plan,placed:candidates.map(c=>({...c.p,carpet:c.carpet,module:c.module}))};
@@ -2965,7 +3160,8 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       plan.manualWarning=(plan.manualWarning?plan.manualWarning+' ':'')+`Manual layout retained, but ${inaccessible.map(p=>p.req.label).join(', ')} ${inaccessible.length===1?'has':'have'} no resolved internal access yet. Continue arranging the layout or provide a reachable connection.`;
   }
   if (valid){
-    candidates.forEach(c=>{c.p.carpet=c.carpet;c.p.module=c.module;});
+    candidates.forEach(c=>{c.p.carpet=c.carpet;c.p.module=c.module;
+      if(c.outline)c.p.outline=JSON.parse(JSON.stringify(c.outline));});
     roomAssignBalconies(plan,g,false);
   }else if(candidates.some(c=>c.p.req.type==='lift'&&!roomModuleInside(c.module,g,c.p.req))){
     plan.manualWarning='A saved lift position is outside the dwelling or lacks corridor access. The preview shows a new inside-dwelling suggestion; the previous saved layout is retained until you reposition items or reset it.';
@@ -3014,8 +3210,7 @@ function roomFurnitureClearances(plan,p,type){
   doors.push(...passages);
   doors.push(...roomReservationCuts(p,plan),
     ...(plan.stairApproaches||[]).map(passage=>roomIntersectionRect(p.carpet,passage.rect)).filter(Boolean));
-  (plan.openings?.doors||[]).filter(door=>door.sweep).forEach(door=>{
-    const s=door.sweep;
+  (plan.openings?.doors||[]).filter(door=>door.sweep).flatMap(door=>door.sweep.leaves||[door.sweep]).forEach(s=>{
     const xs=[s.hinge.x,s.closedEnd.x,s.openEnd.x],ys=[s.hinge.y,s.closedEnd.y,s.openEnd.y];
     const bounds={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
     const clipped=roomIntersectionRect(bounds,p.carpet);
@@ -3069,7 +3264,7 @@ function roomFurnitureDefaults(p,cfg,plan){
 
 function roomRestoreFurnitureFlags(candidate,saved){
   const source=globalThis.HomePlanner?.getProject?.()?.legacy?.context?.plan?.furniture?.find(item=>item.id===candidate.id);
-  for(const key of ['headLocal','pinned']){
+  for(const key of ['headLocal','pinned','metadata']){
     if(saved[key]===undefined){
       if(source&&Object.prototype.hasOwnProperty.call(source,key))candidate[key]=source[key];
       else delete candidate[key];
@@ -3100,10 +3295,10 @@ function roomPlanFurniture(plan,cfg,signature){
         rotated:!!s.rotated}:f;
       if(s)roomRestoreFurnitureFlags(candidate,s);
       const clearances=roomFurnitureClearances(plan,p,f.type);
-      const valid=roomRectInside(candidate,p.carpet)&&
+      const valid=RoomRegions.containsRectangle(roomPlacementRegions(p),candidate)&&
         !furniture.some(other=>other.roomId===p.req.id&&roomIntersects(candidate,other))&&
         !clearances.some(c=>roomIntersects(candidate,c));
-      const fallbackValid=roomRectInside(f,p.carpet)&&
+      const fallbackValid=RoomRegions.containsRectangle(roomPlacementRegions(p),f)&&
         !furniture.some(other=>other.roomId===p.req.id&&roomIntersects(f,other))&&
         !clearances.some(c=>roomIntersects(f,c));
       if(valid)furniture.push(candidate);
@@ -3131,7 +3326,7 @@ function roomPlanFurniture(plan,cfg,signature){
       ...(s.headLocal===undefined?{}:{headLocal:s.headLocal}),pinned:!!s.pinned};
     roomRestoreFurnitureFlags(candidate,s);
     const clearances=roomFurnitureClearances(plan,parent,candidate.type);
-    const valid=roomRectInside(candidate,parent.carpet)&&
+    const valid=RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)&&
       !furniture.some(other=>other.roomId===candidate.roomId&&roomIntersects(candidate,other))&&
       !clearances.some(c=>roomIntersects(candidate,c));
     if(valid)furniture.push(candidate);
@@ -3147,7 +3342,7 @@ function roomPlanFurniture(plan,cfg,signature){
       ...(s.headLocal===undefined?{}:{headLocal:s.headLocal}),pinned:!!s.pinned,needsRelocation:true};
     roomRestoreFurnitureFlags(candidate,s);
     if(!['x','y','w','h'].every(key=>Number.isFinite(candidate[key]))||candidate.w<=0||candidate.h<=0)continue;
-    const conflict=!roomRectInside(candidate,parent.carpet)||
+    const conflict=!RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)||
       furniture.some(f=>f.roomId===candidate.roomId&&roomIntersects(f,candidate))||
       roomFurnitureClearances(plan,parent,candidate.type).some(rect=>roomIntersects(candidate,rect));
     candidate.needsRelocation=conflict;
@@ -3165,6 +3360,9 @@ function roomPlanFurniture(plan,cfg,signature){
 
 function roomPlacementRecord(p,g){
   return {...p.carpet,rotated:!!p.rotated,
+    ...(p.outline?{outline:JSON.parse(JSON.stringify(p.outline))}:{}),
+    ...(p.req.corridorId===undefined?{}:{corridorId:p.req.corridorId}),
+    ...(p.req.corridorRequired===undefined?{}:{corridorRequired:p.req.corridorRequired}),
     ...(p.req.stairEnclosure===undefined?{}:{stairEnclosure:p.req.stairEnclosure}),
     ...(p.req.stairEnclosure==='open'?{stairEntryEdge:roomStairEntryEdge(p,g)}:
       p.req.stairEntryEdge===undefined?{}:{stairEntryEdge:p.req.stairEntryEdge})};
@@ -3185,7 +3383,8 @@ function roomSaveManualLayout(ctx){
     if(room)saved.furniture[f.id]={id:f.id,type:f.type,label:f.label,roomId:f.roomId,custom:!!f.custom,
       ox:f.x-room.carpet.x,oy:f.y-room.carpet.y,w:f.w,h:f.h,rotated:!!f.rotated,
       ...(f.headLocal===undefined?{}:{headLocal:f.headLocal}),
-      ...(f.pinned===undefined?{}:{pinned:f.pinned})};
+      ...(f.pinned===undefined?{}:{pinned:f.pinned}),
+      ...(f.metadata===undefined?{}:{metadata:f.metadata})};
   });
   roomManualLayouts.set(ctx.signature,saved);
 }
@@ -3219,7 +3418,15 @@ function roomPreserveProgrammeChange(previous,plate,g,cfg,signature,project){
     previous.ownerProjectId!==project.id||previous.ownerFloorId!==project.activeFloorId||
     previous.plate.id!==plate.id||previous.plate.frontEdge!==plate.frontEdge||
     (!applyingRoomInputs&&JSON.stringify(previous.cfg.counts)===JSON.stringify(cfg.counts)))return;
-  if(['x','y','w','h'].some(key=>Math.abs(previous.g.core[key]-g.core[key])>ROOM_EPS))return;
+  if(['x','y','w','h'].some(key=>Math.abs(previous.g.core[key]-g.core[key])>ROOM_EPS)){
+    const reducedBands=applyingRoomInputs&&
+      ['front','side','back'].every(key=>cfg.corridors[key]<=previous.cfg.corridors[key])&&
+      JSON.stringify(cfg.walls)===JSON.stringify(previous.cfg.walls)&&
+      g.core.x<=previous.g.core.x+ROOM_EPS&&g.core.y<=previous.g.core.y+ROOM_EPS&&
+      g.core.x+g.core.w>=previous.g.core.x+previous.g.core.w-ROOM_EPS&&
+      g.core.y+g.core.h>=previous.g.core.y+previous.g.core.h-ROOM_EPS;
+    if(!reducedBands)return;
+  }
   roomSaveManualLayout(previous);
   const saved=JSON.parse(JSON.stringify(roomManualLayouts.get(previous.signature)));
   const requests=makeRoomRequests(cfg),wanted=new Set(requests.map(req=>req.id));
@@ -3297,7 +3504,8 @@ function roomCorridorOpenings(rect,g,width=ROOM_DOOR_WIDTH,minWidth=ROOM_DOOR_MI
 }
 
 function roomUsablePassages(plan){
-  return (plan.flexSpaces||[]).filter(r=>Math.min(r.w,r.h)>=ROOM_PASSAGE_MIN-ROOM_EPS);
+  return [...(plan.flexSpaces||[]),...plan.placed.filter(p=>p.req.type==='corridor').map(p=>p.carpet)]
+    .filter(r=>Math.min(r.w,r.h)>=ROOM_PASSAGE_MIN-ROOM_EPS);
 }
 
 function roomReservationHostOpenings(service,host,plan,width=ROOM_DOOR_WIDTH){
@@ -3361,14 +3569,15 @@ function roomCirculationAnalysis(g,plan){
     : [];
   const internalNetwork=living?flood(livingSeeds):entryNetwork;
   const accessByRoom=new Map();
+  const corridorStair=p=>p.req.type==='staircase'&&(p.req.corridorRequired||p.req.corridorId);
   if(living&&livingEntry)accessByRoom.set(living.req.id,livingEntry);
   plan.placed.filter(p=>p.req.type==='lift'||p.req.type==='staircase').forEach(p=>{
-    if(p.req.stairEnclosure==='open')return;
+    if(p.req.stairEnclosure==='open'||corridorStair(p))return;
     const outside=roomCorridorOpenings(p.module,g,ROOM_DOOR_WIDTH,ROOM_DOOR_MIN)
       .find(opening=>p.req.stairEnclosure===undefined||opening.edge===roomStairEntryEdge(p,g));
     if(outside)accessByRoom.set(p.req.id,outside);
   });
-  plan.placed.filter(p=>p!==living&&!accessByRoom.has(p.req.id)&&
+  plan.placed.filter(p=>p!==living&&!corridorStair(p)&&!accessByRoom.has(p.req.id)&&
     !(p.req.type==='bathroom'&&p.req.accessMode==='ensuite')).forEach(p=>{
     const width=p.req.type==='bathroom'?.75:ROOM_DOOR_WIDTH;
     const passage=passages.map((r,i)=>{
@@ -3381,7 +3590,7 @@ function roomCirculationAnalysis(g,plan){
     }).filter(Boolean).sort((a,b)=>a.distance-b.distance||b.available-a.available);
     let hall=living&&livingAccessible?roomSharedOpening(p.module,living.module,width):null;
     if(p.req.stairEnclosure!==undefined&&hall?.edge!==roomStairEntryEdge(p,g))hall=null;
-    const hallAccess=hall?[{...hall,targetType:'living',targetLabel:'Living / Dining',target:living}]:[];
+    const hallAccess=hall?[{...hall,targetType:'living',targetLabel:'Living',target:living}]:[];
     const candidates=p.req.type==='bathroom'&&p.req.accessMode==='shared'?passage:[...hallAccess,...passage];
     if(candidates[0])accessByRoom.set(p.req.id,candidates[0]);
   });
@@ -3392,7 +3601,7 @@ function roomCirculationAnalysis(g,plan){
     if(opening)accessByRoom.set(p.req.id,{...opening,targetType:'bedroom',
       targetLabel:bedroom.req.label,target:bedroom});
   });
-  for(const service of plan.placed.filter(p=>p.req.reserveFootprint&&!accessByRoom.has(p.req.id))){
+  for(const service of plan.placed.filter(p=>p.req.reserveFootprint&&!corridorStair(p)&&!accessByRoom.has(p.req.id))){
     const openings=plan.placed.filter(host=>!host.req.reserveFootprint&&accessByRoom.has(host.req.id))
       .flatMap(host=>roomReservationHostOpenings(service,host,plan))
       .filter(opening=>service.req.stairEnclosure===undefined||opening.edge===roomStairEntryEdge(service,g))
@@ -3404,7 +3613,7 @@ function roomCirculationAnalysis(g,plan){
     let changed=false;
     (plan.wallOpenings||[]).filter(opening=>opening.width>=ROOM_DOOR_MIN).forEach(opening=>{
       const room=plan.placed.find(p=>p.req.id===opening.roomId);
-      if(!room||accessByRoom.has(room.req.id))return;
+      if(!room||corridorStair(room)||accessByRoom.has(room.req.id))return;
       const target=opening.targetRoomId&&plan.placed.find(p=>p.req.id===opening.targetRoomId);
       const passage=!target&&passages.find((rect,i)=>{
         if(!internalNetwork.reachable.has(i))return false;
@@ -3425,6 +3634,14 @@ function roomCirculationAnalysis(g,plan){
       changed=true;
     }
     if(!changed)break;
+  }
+  for(const stair of plan.placed.filter(corridorStair)){
+    const connection=RoomCorridors.connection(stair,plan.placed,INT_WALL);
+    const corridor=connection&&plan.placed.find(p=>p.req.id===connection.corridorId);
+    if(corridor&&accessByRoom.has(corridor.req.id))
+      accessByRoom.set(stair.req.id,{edge:connection.edge,width:ROOM_DOOR_WIDTH,
+        segment:roomEdgeSegment(stair.module,connection.edge,ROOM_DOOR_WIDTH),
+        targetType:'corridor',targetLabel:corridor.req.label,target:corridor});
   }
   const inaccessible=plan.placed.filter(p=>!accessByRoom.has(p.req.id));
   return {accessByRoom,inaccessible,passages,
@@ -3504,12 +3721,12 @@ function roomPlanOpenings(g,plan,cfg){
     }).filter(Boolean);
   }
   window.HomePlanner?.preparePartitions(g,plan,cfg);
-  const windowTypes=new Set(['living','bedroom','kitchen','bathroom','pooja']);
+  const windowTypes=new Set(['living','dining','bedroom','kitchen','bathroom','pooja']);
   const circulation=roomCirculationAnalysis(g,plan);
   plan.circulation=circulation;
 
   plan.placed.forEach(p=>{
-    if(p.req.stairEnclosure==='open')return;
+    if(p.req.stairEnclosure==='open'||p.req.type==='corridor')return;
     const access=circulation.accessByRoom.get(p.req.id);
     if(!access)return;
     if((plan.wallOpenings||[]).some(opening=>opening.roomId===p.req.id&&opening.width>=ROOM_DOOR_MIN&&
@@ -3686,7 +3903,7 @@ function roomNearestOpeningWall(ctx,type,point){
   if(type==='wall-opening'){
     ctx.plan.placed.forEach((p,i)=>ctx.plan.placed.slice(i+1).forEach(target=>{
       const pair=new Set([p.req.type,target.req.type]);
-      if(!(pair.has('living')&&pair.has('kitchen')))return;
+      if(!((pair.has('living')||pair.has('dining'))&&pair.has('kitchen')))return;
       const shared=roomSharedOpening(p.module,target.module,1e4,.45,INT_WALL+.001);
       if(!shared)return;
       const s=shared.segment,mid={x:(s.x1+s.x2)/2,y:(s.y1+s.y2)/2};
@@ -3698,10 +3915,17 @@ function roomNearestOpeningWall(ctx,type,point){
 }
 
 function roomDropOpeningComponent(ctx,type,point){
-  const status=$('componentStatus'),candidate=roomNearestOpeningWall(ctx,type,point);
-  if(!candidate||candidate.distance>1.2){
+  const status=$('componentStatus'),candidate=type==='wall-opening'?roomNearestOpeningWall(ctx,type,point):null;
+  const scene=window.HomePlanner?.getScene?.();
+  const canonical=type==='wall-opening'?null:(scene?.walls||[])
+    .filter(wall=>!wall.removed&&wall.roomIds.length&&(type!=='window'||wall.exterior))
+    .map(wall=>({wall,distance:roomPointToSegmentDistance(point,{
+      x1:wall.start.x,y1:wall.start.y,x2:wall.end.x,y2:wall.end.y})}))
+    .sort((a,b)=>a.distance-b.distance||a.wall.id.localeCompare(b.wall.id))[0];
+  const nearest=type==='wall-opening'?candidate:canonical;
+  if(!nearest||nearest.distance>1.2){
     status.innerHTML=`<b style="color:var(--bad)">No valid wall near the drop point.</b> ${
-      type==='window'?'Use an exterior room wall.':type==='wall-opening'?'Use a living–kitchen shared wall or a room wall shared with a usable internal passage.':'Drop closer to a room wall.'}`;
+      type==='window'?'Use an exterior room wall.':type==='wall-opening'?'Use a Kitchen shared wall with Living or Dining, or a room wall shared with a usable internal passage.':'Drop closer to a room wall.'}`;
     return false;
   }
   const cfg=roomPlannerConfig(),id=`opening-${type}-${Date.now().toString(36)}-${++roomOpeningSeq}`;
@@ -3715,7 +3939,7 @@ function roomDropOpeningComponent(ctx,type,point){
       label:candidate.targetRoomId?`${candidate.p.req.label} + ${ctx.plan.placed.find(p=>p.req.id===candidate.targetRoomId).req.label}`:`${candidate.p.req.label} open partition`};
     const built=roomWallOpeningForRecord(record,candidate.p,ctx.plan);
     if(!built){
-      status.innerHTML='<b style="color:var(--bad)">That partition cannot be opened.</b> Use a living–kitchen shared wall or a wall adjoining a usable internal passage.';
+      status.innerHTML='<b style="color:var(--bad)">That partition cannot be opened.</b> Use a Kitchen shared wall with Living or Dining, or a wall adjoining a usable internal passage.';
       return false;
     }
     if((ctx.plan.wallOpenings||[]).some(o=>o.roomId===record.roomId&&o.edge===record.edge&&roomSegmentsOverlap(o.segment,built.segment))){
@@ -3723,9 +3947,9 @@ function roomDropOpeningComponent(ctx,type,point){
       return false;
     }
     const additions=[{...record,...built,custom:true}];
-    if(candidate.passage&&(candidate.p.req.type==='living'||candidate.p.req.type==='kitchen')){
-      const counterpartType=candidate.p.req.type==='living'?'kitchen':'living';
-      const counterpart=ctx.plan.placed.find(p=>p.req.type===counterpartType&&
+    if(candidate.passage&&['living','dining','kitchen'].includes(candidate.p.req.type)){
+      const counterpartTypes=candidate.p.req.type==='kitchen'?['living','dining']:['kitchen'];
+      const counterpart=ctx.plan.placed.find(p=>counterpartTypes.includes(p.req.type)&&
         roomSharedOpening(p.module,candidate.passage,1e4,.45,INT_WALL+.001));
       if(counterpart){
         const shared=roomSharedOpening(counterpart.module,candidate.passage,1e4,.45,INT_WALL+.001);
@@ -3736,38 +3960,23 @@ function roomDropOpeningComponent(ctx,type,point){
           fraction:roomPointToEdge(counterpart.module,shared.edge,mid).fraction,
           width:cfg.openingComponents.wallWidth,full:cfg.openingComponents.fullWall,targetRoomId:null,
           passageCx:candidate.passage.x+candidate.passage.w/2,passageCy:candidate.passage.y+candidate.passage.h/2,
-          label:`${candidate.p.req.type==='living'?candidate.p.req.label:counterpart.req.label} + ${candidate.p.req.type==='kitchen'?candidate.p.req.label:counterpart.req.label}`};
+          label:`${candidate.p.req.type==='kitchen'?counterpart.req.label:candidate.p.req.label} + ${candidate.p.req.type==='kitchen'?candidate.p.req.label:counterpart.req.label}`};
         const secondBuilt=roomWallOpeningForRecord(second,counterpart,ctx.plan);
         if(secondBuilt)additions.push({...second,...secondBuilt,custom:true});
       }
     }
     ctx.plan.wallOpenings=[...(ctx.plan.wallOpenings||[]),...additions];
     roomSaveManualLayout(ctx);renderRoomPlanner(window.__last);
-    const openedLabel=additions.length>1?'Living / dining and kitchen are linked through their shared internal passage':record.label;
+    const openedLabel=additions.length>1?`${additions[1].label} are linked through their shared internal passage`:record.label;
     $('componentStatus').innerHTML=`<b style="color:var(--ok)">${openedLabel}.</b> Use either red × to restore the connected partition set.`;
     return true;
   }
   const width=type==='window'?cfg.openingComponents.windowWidth:cfg.openingComponents.doorWidth;
-  if(type==='door'){
-    const scene=window.HomePlanner?.getScene?.();
-    const roomId=candidate.p.req.id;
-    const wallCandidates=(scene?.walls||[]).filter(wall=>Array.isArray(wall.roomIds)&&wall.roomIds.includes(roomId))
-      .map(wall=>{
-        const segment=roomOpeningSegmentFromRecord({edge:candidate.edge,fraction:candidate.fraction,width},candidate.p).segment;
-        return {wall,distance:roomPointToSegmentDistance(
-          {x:(segment.x1+segment.x2)/2,y:(segment.y1+segment.y2)/2},
-          {x1:wall.start.x,y1:wall.start.y,x2:wall.end.x,y2:wall.end.y})};
-      }).sort((a,b)=>a.distance-b.distance);
-    const host=wallCandidates[0]?.wall;
-    const offsetFt=Number($('manualDoorOffset')?.value);
-    const widthFt=Number($('manualDoorW')?.value);
+  if(type==='door'||type==='window'){
+    const host=canonical.wall;
+    const widthFt=width/FT;
     if(!host){
-      status.innerHTML='<b style="color:var(--bad)">No canonical wall host was found for this room.</b> Select the wall and use Add door in the shared inspector.';
-      return false;
-    }
-    if(!Number.isFinite(offsetFt)||offsetFt<0){
-      status.innerHTML='<b style="color:var(--bad)">Enter a non-negative wall-start offset for the door.</b>';
-      $('manualDoorOffset')?.focus();
+      status.innerHTML='<b style="color:var(--bad)">No canonical wall host was found for this room.</b> Select the wall and add the opening in the shared inspector.';
       return false;
     }
     if(!Number.isFinite(widthFt)||widthFt<=0){
@@ -3777,31 +3986,21 @@ function roomDropOpeningComponent(ctx,type,point){
     }
     try{
       const length=Math.hypot(host.end.x-host.start.x,host.end.y-host.start.y);
-      const offsetM=offsetFt*FT,widthM=widthFt*FT;
-      if(offsetM+widthM>length+1e-7)throw new Error('The door must fit within the selected wall span.');
-      window.HomePlanner.execute({type:'add-door',wallId:host.id,offsetM,widthM,heightM:cfg.openingComponents.doorHeight,
-        openFraction:0,hinge:'start',swing:'left'});
-      status.innerHTML=`<b style="color:var(--ok)">Door added to the wall.</b> Offset ${f1(offsetFt)} ft from wall start. Drag the door on the plan to move it.`;
+      const widthM=widthFt*FT;
+      const dx=(host.end.x-host.start.x)/length,dy=(host.end.y-host.start.y)/length;
+      const along=(point.x-host.start.x)*dx+(point.y-host.start.y)*dy;
+      const offsetM=roomClamp(along-widthM/2,0,Math.max(0,length-widthM));
+      if(offsetM+widthM>length+1e-7)throw new Error('The opening must fit within the selected wall span. Choose a longer wall or override its width.');
+      const heightM=type==='window'?cfg.openingComponents.windowHeight:cfg.openingComponents.doorHeight;
+      window.HomePlanner.execute({type:type==='window'?'add-window':'add-door',wallId:host.id,offsetM,widthM,heightM,
+        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM}:{hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
+      status.innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to the wall.</b> Offset ${f1(offsetM/FT)} ft from wall start. Drag the opening on the plan to move it.`;
       return true;
     }catch(error){
-      status.innerHTML=`<b style="color:var(--bad)">Door could not be added.</b> ${roomEscapeMarkup(error.message)}`;
+      status.innerHTML=`<b style="color:var(--bad)">${type==='window'?'Window':'Door'} could not be added.</b> ${roomEscapeMarkup(error.message)}`;
       return false;
     }
   }
-  const record={id,type,roomId:candidate.p.req.id,edge:candidate.edge,fraction:candidate.fraction,width,
-    label:type==='window'?`${candidate.p.req.label} custom window`:candidate.p.req.label};
-  if(type==='window')Object.assign(record,{height:cfg.openingComponents.windowHeight,
-    operability:cfg.window.operability,windowType:cfg.window.type});
-  const built=roomOpeningSegmentFromRecord(record,candidate.p);
-  const list=type==='window'?ctx.plan.openings.windows:ctx.plan.openings.doors;
-  if(list.some(o=>o.roomId===record.roomId&&o.edge===record.edge&&o.custom&&roomSegmentsOverlap(o.segment,built.segment))){
-    status.innerHTML=`<b style="color:var(--bad)">A custom ${type} already occupies that wall segment.</b>`;
-    return false;
-  }
-  ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),{...record,...built,custom:true}];
-  roomSaveManualLayout(ctx);renderRoomPlanner(window.__last);
-  $('componentStatus').innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to ${candidate.p.req.label}.</b> Use the red × on the opening to remove it.`;
-  return true;
 }
 
 function roomEditableError(ctx,item,rect){
@@ -3809,7 +4008,29 @@ function roomEditableError(ctx,item,rect){
     return 'Choose a finite position and positive dimensions.';
   if(item.kind==='room'){
     const p=item.room,module=roomCarpetModule(rect);
-    if(!roomModuleClear(module,p.req.id,p.req,ctx.plan,ctx.g))
+    const req=p.req.type==='staircase'?{...p.req,
+      ...(rect.stairEntryEdge?{stairEntryEdge:rect.stairEntryEdge}:{}),
+      ...(rect.corridorId?{corridorId:rect.corridorId}:{})}:p.req;
+    const group=p.req.type==='corridor'?roomCorridorMoveGroup(ctx,p,rect):null;
+    if(group?.error)return group.error;
+    if(p.req.type==='staircase'&&(p.req.corridorRequired||p.req.corridorId)&&
+      !RoomCorridors.connection({...p,req,carpet:rect,module},ctx.plan.placed,INT_WALL))
+      return `${p.req.label} must open onto its corridor with the full supplied entry approach. Drag to a corridor edge or add a corridor first.`;
+    const outline=rect.resetOutline?undefined:rect.outline||roomTransformOutline(p,rect);
+    if(outline){
+      let shape;
+      try{
+        shape=RoomRegions.orthogonalOutline(outline);
+        RoomRegions.offsetOutline(outline,INT_WALL);
+      }catch(error){return `Invalid right-angle room shape: ${error.message}`;}
+      const bounds=shape.bounds;
+      if(['x','y','w','h'].some(key=>Math.abs(bounds[key]-rect[key])>ROOM_EPS))
+        return 'The room footprint must match its actual corner bounds.';
+      if((ctx.plan.furniture||[]).some(f=>f.roomId===p.req.id&&
+        !RoomRegions.containsRectangle(shape.regions,{...f,x:f.x+rect.x-p.carpet.x,y:f.y+rect.y-p.carpet.y})))
+        return 'The new shape would put existing furniture outside the usable room. Move or remove that component first.';
+    }
+    if(!roomModuleClear(module,p.req.id,req,group?{...ctx.plan,placed:group.placed}:ctx.plan,ctx.g,outline))
       return p.req.reserveFootprint
         ? `${p.req.label} must stay inside the dwelling, including its reserved footprint, and cannot overlap another lift or staircase or block a stair landing approach.`
         : `${p.req.label} needs a free destination inside the dwelling, without overlapping another room or the prohibited pooja-bathroom wall. Move across other rooms to a valid destination before releasing.`;
@@ -3823,10 +4044,11 @@ function roomEditableError(ctx,item,rect){
       return `${b.label} cannot overlap a room or service block.`;
     const next=ctx.g.balconies.map(other=>other.id===b.id?{...other,...rect}:other);
     if(!roomBalconyAdjacencyValid(ctx.plan.placed,next))
-      return `${b.label} must keep a usable shared wall with living/dining, a bedroom, or the kitchen.`;
+      return `${b.label} must keep a usable shared wall with Living, Dining, a bedroom, or the kitchen.`;
   }else if(item.kind==='furniture'){
     const f=item.furniture,parent=item.parent;
-    if(!roomRectInside(rect,parent.carpet))return `${f.label} must stay fully inside ${parent.req.label}.`;
+    if(!roomRectInside(rect,parent.carpet)||!RoomRegions.containsRectangle(roomPlacementRegions(parent),rect))
+      return `${f.label} must stay fully inside ${parent.req.label}, including its actual shaped footprint.`;
     if((ctx.plan.furniture||[]).some(other=>other.id!==f.id&&other.roomId===f.roomId&&roomIntersects(rect,other)))
       return `${f.label} cannot overlap another component.`;
     if(roomFurnitureClearances(ctx.plan,parent,f.type).some(clearance=>roomIntersects(rect,clearance)))
@@ -3974,9 +4196,9 @@ function roomVastuItems(g,plan,cfg){
 
 function roomScienceItems(g,plan,cfg){
   if(!cfg.passive)return [];
-  const eligible=plan.placed.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.req.type));
+  const eligible=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const requestedCore=cfg.counts.living+cfg.counts.bedroom+cfg.counts.kitchen+cfg.counts.bathroom;
-  const unmetCore=plan.unmet.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.type));
+  const unmetCore=plan.unmet.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.type));
   const byRoom=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const doorFor=id=>plan.openings.doors.find(d=>d.roomId===id);
   const exterior=eligible.filter(p=>byRoom(p.req.id).length);
@@ -4054,8 +4276,8 @@ function roomGreenItems(g,plan,cfg){
   if(!cfg.green)return [];
   const windowsFor=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const openableFor=id=>windowsFor(id).reduce((s,w)=>s+w.openableArea,0);
-  const regular=plan.placed.filter(p=>['living','bedroom','kitchen'].includes(p.req.type));
-  const ventilated=plan.placed.filter(p=>['living','bedroom','kitchen','bathroom'].includes(p.req.type));
+  const regular=plan.placed.filter(p=>['living','dining','bedroom','kitchen'].includes(p.req.type));
+  const ventilated=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const regularArea=regular.reduce((s,p)=>s+roomUsableArea(p),0);
   const direct=regular.filter(p=>windowsFor(p.req.id).length);
   const directPct=regular.length?direct.length/regular.length*100:0;
@@ -4253,7 +4475,7 @@ function roomWindowRecords(ctx,p,mode){
 
 function roomFixWindows(mode){
   let ctx=window.__roomPlanner;if(!ctx)return false;
-  const types=new Set(['living','bedroom','kitchen','bathroom','pooja']);
+  const types=new Set(['living','dining','bedroom','kitchen','bathroom','pooja']);
   const replacements=new Map();
   ctx.plan.placed.filter(p=>types.has(p.req.type)).forEach(p=>{
     const records=roomWindowRecords(ctx,p,mode);
@@ -4300,7 +4522,7 @@ function roomExposureCandidate(ctx,p,mode){
 
 function roomFixExposure(mode){
   const ids=(window.__roomPlanner&&window.__roomPlanner.plan.placed||[])
-    .filter(p=>['living','bedroom','kitchen','bathroom','pooja'].includes(p.req.type)).map(p=>p.req.id);
+    .filter(p=>['living','dining','bedroom','kitchen','bathroom','pooja'].includes(p.req.type)).map(p=>p.req.id);
   let moved=false;
   ids.forEach(id=>{
     const ctx=window.__roomPlanner,p=ctx&&ctx.plan.placed.find(x=>x.req.id===id);
@@ -4457,7 +4679,7 @@ function roomComponentSpec(type,cfg){
 }
 
 function roomFurnitureCandidateValid(plan,parent,candidate){
-  return roomRectInside(candidate,parent.carpet)&&
+  return RoomRegions.containsRectangle(roomPlacementRegions(parent),candidate)&&
     !(plan.furniture||[]).some(other=>other.id!==candidate.id&&other.roomId===parent.req.id&&roomIntersects(candidate,other))&&
     !roomFurnitureClearances(plan,parent,candidate.type).some(c=>roomIntersects(candidate,c));
 }
@@ -4513,8 +4735,8 @@ function roomDropComponent(ctx,type,point){
     return roomDropOpeningComponent(ctx,type,point);
   const status=$('componentStatus'),spec=roomComponentSpec(type,ctx.cfg);
   if(!spec){status.innerHTML='<b style="color:var(--bad)">Unknown component.</b>';return false;}
-  const parent=ctx.plan.placed.find(p=>point.x>=p.carpet.x&&point.x<=p.carpet.x+p.carpet.w&&
-    point.y>=p.carpet.y&&point.y<=p.carpet.y+p.carpet.h);
+  const parent=ctx.plan.placed.find(p=>(p.usableRegions||roomPlacementRegions(p))
+    .some(region=>roomRectInside({x:point.x,y:point.y,w:0,h:0},region)));
   if(!parent){
     status.innerHTML='<b style="color:var(--bad)">Drop inside a room.</b> Components cannot sit in walls or corridors.';
     return false;
@@ -4558,12 +4780,12 @@ function roomUpdateComponentSizes(cfg=roomPlannerConfig()){
   const sizes=cfg.furniture.components;
   $('componentBedSize').textContent=`${cfg.furniture.bed.label} · ${f1(cfg.furniture.bed.w/FT)} × ${f1(cfg.furniture.bed.d/FT)} ft`;
   $('componentCupboardSize').textContent=`${f1(cfg.furniture.cupboardLength/FT)} × ${f1(cfg.furniture.cupboardDepth/FT)} ft · bedroom / living`;
-  $('componentDiningSize').textContent=`${f1(sizes['dining-table'].w/FT)} × ${f1(sizes['dining-table'].h/FT)} ft · living / kitchen`;
+  $('componentDiningSize').textContent=`${f1(sizes['dining-table'].w/FT)} × ${f1(sizes['dining-table'].h/FT)} ft · dining / living / kitchen`;
   $('componentStudySize').textContent=`${f1(sizes['study-table'].w/FT)} × ${f1(sizes['study-table'].h/FT)} ft · bedroom / living`;
-  $('componentChairSize').textContent=`${f1(sizes.chair.w/FT)} × ${f1(sizes.chair.h/FT)} ft · living / bedroom / kitchen`;
+  $('componentChairSize').textContent=`${f1(sizes.chair.w/FT)} × ${f1(sizes.chair.h/FT)} ft · dining / living / bedroom / kitchen`;
   $('componentSofaSize').textContent=`${f1(sizes.sofa.w/FT)} × ${f1(sizes.sofa.h/FT)} ft`;
   $('componentCounterSize').textContent=`${f1(sizes['kitchen-counter'].w/FT)} × ${f1(sizes['kitchen-counter'].h/FT)} ft · resizable`;
-  $('componentDoorSize').textContent=`${f1(cfg.openingComponents.doorWidth/FT)} ft clear · snap to room wall`;
+  $('componentDoorSize').textContent=`${f1(cfg.openingComponents.doorWidth/FT)} ft schematic span · ${cfg.openingComponents.doorLeafCount===2?'double':'single'} leaf`;
   $('componentWindowSize').textContent=`${f1(cfg.openingComponents.windowWidth/FT)} × ${f1(cfg.openingComponents.windowHeight/FT)} ft · exterior wall`;
   $('componentWallOpeningSize').textContent=cfg.openingComponents.fullWall
     ? 'Full shared edge · room to passage'
@@ -4573,13 +4795,15 @@ function roomUpdateComponentSizes(cfg=roomPlannerConfig()){
 function roomUpdateLibrarySummaries(){
   [
     ['livingCount','livingCountEcho','room','rooms'],
+    ['diningCount','diningCountEcho','room','rooms'],
     ['bedCount','bedCountEcho','bedroom','bedrooms'],
     ['kitchenCount','kitchenCountEcho','kitchen','kitchens'],
     ['bathCount','bathCountEcho','bathroom','bathrooms'],
     ['poojaCount','poojaCountEcho','room','rooms'],
     ['balconyCount','balconyCountEcho','balcony','balconies'],
     ['liftCount','liftCountEcho','lift','lifts'],
-    ['stairCount','stairCountEcho','staircase','staircases']
+    ['stairCount','stairCountEcho','staircase','staircases'],
+    ['corridorCount','corridorCountEcho','corridor','corridors']
   ].forEach(([inputId,echoId,singular,plural])=>{
     const value=HomePlannerRoomInputs.readCount(inputId);
     $(`${echoId}`).textContent=value?`${value} ${value===1?singular:plural}`:'None';
@@ -4588,13 +4812,15 @@ function roomUpdateLibrarySummaries(){
   const ranges=(minW,minD,maxW,maxD)=>`${n(minW)}–${n(maxW)} W × ${n(minD)}–${n(maxD)} D ft`;
   const dimensions={
     livingCount:`${n('livingW')} × ${n('livingD')} ft`,
+    diningCount:`${n('diningW')} × ${n('diningD')} ft`,
     bedCount:ranges('bedMinW','bedMinD','bedMaxW','bedMaxD'),
     kitchenCount:ranges('kitMinW','kitMinD','kitMaxW','kitMaxD'),
     bathCount:`${n('bathW')} × ${n('bathD')} ft`,
     poojaCount:ranges('poojaMinW','poojaMinD','poojaMaxW','poojaMaxD'),
     balconyCount:`${n('balconyDepth')} ft deep`,
     liftCount:`${n('liftW')} × ${n('liftD')} ft`,
-    stairCount:`${n('stairFlightW')} ft flight × ${n('stairD')} ft deep`
+    stairCount:`${n('stairFlightW')} ft flight × ${n('stairD')} ft deep`,
+    corridorCount:`${n('corridorW')} × ${n('corridorD')} ft`
   };
   Object.entries(dimensions).forEach(([id,text])=>{
     const echo=$(`${id}Dims`);if(echo)echo.textContent=text;
@@ -4689,6 +4915,10 @@ function roomPlaceLibraryDrop(ctx,item,point){
 function roomAddLibraryItem(inputId,point=null){
   const meta=ROOM_LIBRARY_CONFIG[inputId],input=$(inputId);
   if(!meta||!input)return false;
+  if(meta.type==='staircase'&&!window.__roomPlanner?.plan.placed.some(p=>p.req.type==='corridor')){
+    $('roomEditHint').textContent='Add a corridor before placing a new staircase. Existing stairs have not been changed.';
+    return false;
+  }
   const max=Number.isFinite(+input.max)?+input.max:99;
   const before=HomePlannerRoomInputs.readCount(input,max);
   if(before>=max){
@@ -4723,8 +4953,51 @@ function roomShowComponentPicker(){
   });
 }
 
+function roomGroupComponentIcons(){
+  const list=$('componentList');
+  if(!list||list.dataset.groupedIcons)return;
+  list.dataset.groupedIcons='true';
+  $('componentPicker').closest('label').classList.add('component-compat-select');
+  $('componentPicker').setAttribute('aria-hidden','true');$('componentPicker').tabIndex=-1;
+  const defaults=document.createElement('details');
+  defaults.className='component-defaults';
+  const summary=document.createElement('summary');summary.textContent='New component defaults';
+  defaults.appendChild(summary);
+  for(const group of HomePlannerComponentIcons.groups){
+    const section=document.createElement('section');section.className='component-icon-group';
+    const heading=document.createElement('h3');heading.textContent=group.label;section.appendChild(heading);
+    const grid=document.createElement('div');grid.className='component-icon-grid';section.appendChild(grid);
+    for(const type of group.types){
+      const panel=list.querySelector(`[data-component-panel="${type}"]`);
+      const tile=panel?.querySelector('.component-item');
+      if(!tile)continue;
+      const entry=document.createElement('div');entry.className='component-icon-entry';
+      HomePlannerComponentIcons.appendIcon(document,tile,type);
+      tile.title=`${tile.querySelector('b').textContent}: click to place, or drag onto the plan`;
+      entry.appendChild(tile);grid.appendChild(entry);
+      tile.addEventListener('click',()=>{$('componentPicker').value=type;roomShowComponentPicker();});
+      if(panel.children.length){
+        const settings=document.createElement('button');settings.type='button';settings.className='component-settings-toggle';
+        settings.textContent='…';settings.setAttribute('aria-label',`Edit new ${tile.querySelector('b').textContent} defaults`);
+        settings.title=settings.getAttribute('aria-label');
+        settings.addEventListener('click',()=>{
+          $('componentPicker').value=type;roomShowComponentPicker();defaults.open=true;
+          const input=panel.querySelector('input,select');
+          if(input)input.focus();
+        });
+        entry.appendChild(settings);defaults.appendChild(panel);
+      }else panel.remove();
+    }
+    list.appendChild(section);
+  }
+  list.appendChild(defaults);
+}
+
 function initRoomLibrary(){
   roomDecorateLibraryItems();
+  roomGroupComponentIcons();
+  const drafts=$('roomProgrammeDrafts');
+  if(drafts)drafts.parentElement.appendChild(drafts);
   document.querySelectorAll('[data-count-target]').forEach(button=>{
     button.addEventListener('click',()=>{
       const input=$(button.dataset.countTarget);
@@ -4787,6 +5060,7 @@ function initComponentPalette(){
     event.preventDefault();
   });
   document.addEventListener('homeplanner:project-context',()=>choose(null));
+  document.addEventListener('homeplanner:placement-mode',()=>choose(null));
   document.addEventListener('homeplanner:workspace-change',()=>choose(null));
   svg.addEventListener('dragover',ev=>{ev.preventDefault();ev.dataTransfer.dropEffect='copy';svg.classList.add('drop-ready');});
   svg.addEventListener('dragleave',ev=>{if(!svg.contains(ev.relatedTarget))svg.classList.remove('drop-ready');});
@@ -4831,9 +5105,25 @@ function roomCommitManual(ctx,p,carpet,fullRender=false,persist=true){
   const problem=roomEditableError(ctx,{kind:'room',room:p},carpet);
   if(problem)return roomEditBlocked(ctx,problem);
   roomSaveManualLayout(ctx);
+  const group=p.req.type==='corridor'?roomCorridorMoveGroup(ctx,p,carpet):null;
+  if(group){
+    for(const next of group.placed){
+      const original=ctx.plan.placed.find(room=>room.req.id===next.req.id);
+      if(original&&original!==p&&next!==original){original.carpet=next.carpet;original.module=next.module;}
+    }
+  }
   const module=roomCarpetModule(carpet);
   ctx.editError='';
-  p.carpet=carpet;p.module=module;
+  const outline=carpet.resetOutline?undefined:carpet.outline||roomTransformOutline(p,carpet);
+  p.carpet={x:carpet.x,y:carpet.y,w:carpet.w,h:carpet.h};p.module=module;
+  if(outline)p.outline=JSON.parse(JSON.stringify(outline));
+  else if(carpet.resetOutline)delete p.outline;
+  if(p.req.type==='staircase'){
+    const req={...p.req,...(carpet.stairEntryEdge?{stairEntryEdge:carpet.stairEntryEdge}:{}),
+      ...(carpet.corridorId?{corridorId:carpet.corridorId}:{})};
+    const connection=ctx.plan.placed.some(room=>room.req.type==='corridor')&&RoomCorridors.connection({...p,req},ctx.plan.placed,INT_WALL);
+    if(connection)p.req={...p.req,corridorRequired:true,corridorId:connection.corridorId,stairEntryEdge:connection.edge};
+  }
   roomAssignBalconies(ctx.plan,ctx.g,false);
   roomRecalculatePlan(ctx.plan,ctx.g);
   ctx.plan.openings=roomPlanOpenings(ctx.g,ctx.plan,ctx.cfg);
@@ -4868,6 +5158,11 @@ function roomCommitFurniture(ctx,f,parent,rect,fullRender=false,persist=true){
   if(problem)return roomEditBlocked(ctx,problem);
   ctx.editError='';
   Object.assign(f,rect);
+  if(f.needsRelocation){
+    f.needsRelocation=false;
+    const message=`${parent.req.label}: saved ${f.label} needs relocation; its dimensions were retained`;
+    ctx.plan.furnitureUnmet=(ctx.plan.furnitureUnmet||[]).filter(value=>value.toLowerCase()!==message.toLowerCase());
+  }
   if(persist){roomSaveManualLayout(ctx);roomManualHint();}
   if(fullRender)renderRoomPlanner(window.__last);
   else roomSvgPlan(ctx.plate,ctx.g,ctx.plan);
@@ -4934,7 +5229,107 @@ function roomCommitEditable(ctx,item,rect,fullRender=false,persist=true){
       : roomCommitFurniture(ctx,item.furniture,item.parent,{...rect,pinned:true},fullRender,persist);
 }
 
-function roomMoveCandidate(item,start,dx,dy,g){
+function roomBoundarySegments(p){
+  const r=p.carpet,clear=p.outline||[{x:r.x,y:r.y},{x:r.x+r.w,y:r.y},
+    {x:r.x+r.w,y:r.y+r.h},{x:r.x,y:r.y+r.h}];
+  const shape=RoomRegions.offsetOutline(clear,INT_WALL/2);
+  return shape.outline.map((a,i)=>{
+    const b=shape.outline[(i+1)%shape.outline.length],horizontal=a.y===b.y;
+    const edge=horizontal?((b.x>a.x)===shape.clockwise?'N':'S'):((b.y>a.y)===shape.clockwise?'E':'W');
+    return {edge,axis:horizontal?'y':'x',fixed:horizontal?a.y:a.x,
+      lo:horizontal?Math.min(a.x,b.x):Math.min(a.y,b.y),
+      hi:horizontal?Math.max(a.x,b.x):Math.max(a.y,b.y)};
+  });
+}
+
+function roomShapeSnapCandidate(ctx,item,rect,tolerance){
+  const moving=roomBoundarySegments({...item.room,carpet:rect,outline:roomTransformOutline(item.room,rect)});
+  const choices={x:[null],y:[null]},opposite={N:'S',S:'N',E:'W',W:'E'};
+  for(const p of ctx.plan.placed.filter(p=>p.req.id!==item.room.req.id&&!p.req.reserveFootprint&&
+    !['lift','staircase','corridor'].includes(p.req.type))){
+    for(const target of roomBoundarySegments(p))for(const [index,segment] of moving.entries()){
+      if(opposite[segment.edge]!==target.edge)continue;
+      const delta=target.fixed-segment.fixed,cross=segment.axis==='x'?'y':'x';
+      if(Math.abs(delta)>tolerance)continue;
+      const base={index,target,room:p,axis:segment.axis,delta};
+      choices[segment.axis].push(base);
+      for(const a of [segment.lo,segment.hi])for(const b of [target.lo,target.hi])
+        if(Math.abs(b-a)<=tolerance)choices[cross].push({...base,axis:cross,delta:b-a,corner:true});
+    }
+  }
+  const candidates=[];
+  for(const x of choices.x)for(const y of choices.y){
+    if(!x&&!y)continue;
+    const shift={x:x?.delta||0,y:y?.delta||0},next={...rect,x:rect.x+shift.x,y:rect.y+shift.y};
+    const contact=choice=>{
+      if(!choice)return true;
+      const segment=moving[choice.index],target=choice.target,cross=segment.axis==='x'?'y':'x';
+      if(Math.abs(segment.fixed+shift[segment.axis]-target.fixed)>ROOM_EPS)return false;
+      return Math.min(segment.hi+shift[cross],target.hi)-Math.max(segment.lo+shift[cross],target.lo)>ROOM_EPS;
+    };
+    if(!contact(x)||!contact(y)||roomEditableError(ctx,item,next))continue;
+    candidates.push({rect:next,count:Number(!!x)+Number(!!y),distance:Math.abs(shift.x)+Math.abs(shift.y),
+      key:[x?.room.req.id||'',x?.index||'',y?.room.req.id||'',y?.index||''].join(':')});
+  }
+  candidates.sort((a,b)=>b.count-a.count||a.distance-b.distance||a.key.localeCompare(b.key));
+  return candidates[0]?.rect||rect;
+}
+
+function roomSnapCandidate(item,rect,g,tolerance,edge=null){
+  const ctx=window.__roomPlanner;
+  const hasWalls=p=>!p.req.reserveFootprint&&!['lift','staircase','corridor'].includes(p.req.type);
+  if(item.kind!=='room'||!hasWalls(item.room)||!ctx||ctx.g!==g||
+    !Number.isFinite(tolerance)||tolerance<=0)return rect;
+  if(!edge&&(item.room.outline||ctx.plan.placed.some(p=>p.outline)))
+    return roomShapeSnapCandidate(ctx,item,rect,tolerance);
+  if(item.room.outline)return rect;
+  const half=INT_WALL/2,choices={x:[null],y:[null]};
+  const sides=edge?[edge]:['W','E','N','S'];
+  for(const p of ctx.plan.placed.filter(p=>p.req.id!==item.room.req.id&&!p.outline&&hasWalls(p))){
+    const m=p.module;
+    for(const side of sides){
+      const axis=side==='W'||side==='E'?'x':'y',size=axis==='x'?'w':'h';
+      const low=side==='W'||side==='N',start=m[axis],end=start+m[size];
+      const current=rect[axis]+(low?0:rect[size]);
+      for(const [value,opposing] of [[low?end+half:start-half,true],[low?start+half:end-half,false]]){
+        if(Math.abs(value-current)<=tolerance)
+          choices[axis].push({value,side,opposing,room:p});
+      }
+    }
+  }
+  const contact=(next,choice)=>{
+    if(!choice)return true;
+    const m=roomCarpetModule(next),other=choice.room.module;
+    const axis=choice.side==='W'||choice.side==='E'?'x':'y',cross=axis==='x'?'y':'x';
+    const size=axis==='x'?'w':'h',crossSize=cross==='x'?'w':'h';
+    if(choice.opposing)return Math.min(m[cross]+m[crossSize],other[cross]+other[crossSize])-
+      Math.max(m[cross],other[cross])>ROOM_EPS;
+    return Math.abs(m[cross]+m[crossSize]-other[cross])<=ROOM_EPS||
+      Math.abs(other[cross]+other[crossSize]-m[cross])<=ROOM_EPS;
+  };
+  const candidates=[];
+  for(const x of choices.x)for(const y of choices.y){
+    if(!x&&!y)continue;
+    const next={...rect};
+    for(const [axis,choice] of [['x',x],['y',y]]){
+      if(!choice)continue;
+      const size=axis==='x'?'w':'h',low=choice.side==='W'||choice.side==='N';
+      if(!edge)next[axis]=choice.value-(low?0:rect[size]);
+      else if(low){next[size]=rect[axis]+rect[size]-choice.value;next[axis]=choice.value;}
+      else next[size]=choice.value-rect[axis];
+    }
+    if(edge&&(next.w<2*FT||next.h<2*FT))continue;
+    if(!contact(next,x)||!contact(next,y)||roomEditableError(ctx,item,next))continue;
+    const distance=Math.abs(next.x-rect.x)+Math.abs(next.y-rect.y)+
+      Math.abs(next.w-rect.w)+Math.abs(next.h-rect.h);
+    candidates.push({rect:next,count:Number(!!x)+Number(!!y),distance,
+      key:[x?.room.req.id||'',x?.side||'',y?.room.req.id||'',y?.side||''].join(':')});
+  }
+  candidates.sort((a,b)=>b.count-a.count||a.distance-b.distance||a.key.localeCompare(b.key));
+  return candidates[0]?.rect||rect;
+}
+
+function roomMoveCandidate(item,start,dx,dy,g,snapToleranceM=0){
   if(item.kind==='balcony'){
     const zone=g.balconyPolicy.zone;
     const horizontal=g.balconyPolicy.edge==='N'||g.balconyPolicy.edge==='S';
@@ -4947,10 +5342,38 @@ function roomMoveCandidate(item,start,dx,dy,g){
   const outerX=start.x-pad/2,outerY=start.y-pad/2;
   const nx=roomClamp(outerX+dx,bounds.x,bounds.x+bounds.w-start.w-pad);
   const ny=roomClamp(outerY+dy,bounds.y,bounds.y+bounds.h-start.h-pad);
-  return {x:nx+pad/2,y:ny+pad/2,w:start.w,h:start.h};
+  const rect={x:nx+pad/2,y:ny+pad/2,w:start.w,h:start.h};
+  if(item.kind==='room'&&item.room.req.type==='staircase'&&(item.room.req.corridorRequired||item.room.req.corridorId)){
+    const ctx=window.__roomPlanner;
+    if(ctx){
+      const candidate=RoomCorridors.candidates({...item.room,carpet:rect,module:roomCarpetModule(rect)},ctx.plan.placed,INT_WALL)
+        .find(next=>next.corridorId===item.room.req.corridorId||!item.room.req.corridorId||
+          !ctx.plan.placed.some(p=>p.req.id===item.room.req.corridorId));
+      if(candidate)return {...candidate.rect,stairEntryEdge:candidate.edge,corridorId:candidate.corridorId};
+    }
+  }
+  return roomSnapCandidate(item,rect,g,snapToleranceM);
 }
 
-function roomResizeCandidate(item,start,dx,dy,g,edge){
+function roomCorridorMoveGroup(ctx,corridor,rect){
+  const dx=rect.x-corridor.carpet.x,dy=rect.y-corridor.carpet.y;
+  const attached=ctx.plan.placed.filter(p=>p.req.type==='staircase'&&
+    RoomCorridors.connection(p,ctx.plan.placed,INT_WALL)?.corridorId===corridor.req.id);
+  const placed=ctx.plan.placed.map(p=>{
+    if(p!==corridor&&!attached.includes(p))return p;
+    const carpet=p===corridor?rect:{...p.carpet,x:p.carpet.x+dx,y:p.carpet.y+dy};
+    return {...p,carpet,module:roomCarpetModule(carpet)};
+  });
+  const plan={...ctx.plan,placed};
+  for(const stair of attached){
+    const next=placed.find(p=>p.req.id===stair.req.id);
+    if(!RoomCorridors.connection(next,placed,INT_WALL)||!roomModuleClear(next.module,next.req.id,next.req,plan,ctx.g))
+      return {error:'The corridor and its attached staircase cannot fit here with the supplied entry approach. Both positions were kept.'};
+  }
+  return {placed};
+}
+
+function roomResizeCandidate(item,start,dx,dy,g,edge,snapToleranceM=0){
   if(item.kind==='furniture'&&!roomFurnitureResizable(item.furniture))return {...start};
   if(item.kind==='balcony'){
     const zone=g.balconyPolicy.zone,maxDepth=g.balconyPolicy.maxDepth;
@@ -5002,7 +5425,7 @@ function roomResizeCandidate(item,start,dx,dy,g,edge){
     const top=roomClamp(start.y+dy,topBound,start.y+start.h-minH);
     next.y=top;next.h=start.y+start.h-top;
   }
-  return next;
+  return roomSnapCandidate(item,next,g,snapToleranceM,edge);
 }
 
 function roomPointerLocal(svg,ev){
@@ -5267,7 +5690,7 @@ function renderRoomPlanner(r){
     `${f1(plate.width)} × ${f1(plate.depth)} m · ${f0(plate.area*M2SF)} sq ft · `+
     `floor ${plate.floorIndex} at approx. ${f1(plate.floorElevation)} m`;
   $('roomLegend').innerHTML=[
-    ['Living / dining','living'],['Bedroom','bedroom'],['Kitchen','kitchen'],['Pooja room','pooja'],['Bathroom','bathroom'],
+    ['Living','living'],['Dining','dining'],['Bedroom','bedroom'],['Kitchen','kitchen'],['Pooja room','pooja'],['Bathroom','bathroom'],
     ['Lift','lift'],['Staircase','staircase'],['Balcony','balcony'],['Corridor','corridor'],
     ['Bed','bed'],['Cupboard','cupboard'],['Kitchen counter','kitchen-counter'],['Added furniture','sofa'],
     ['Window','window'],['Sliding / internal door','door'],['Flex / internal circulation','flex']
@@ -5323,7 +5746,7 @@ function renderRoomPlanner(r){
   const fullyReserved=reservedRooms.filter(p=>roomUsableArea(p)<=ROOM_EPS);
   const directionExceptions=plan.placed.filter(p=>!roomDirectionsSatisfied(p,g));
   const allFit=requestedTotal>0&&plan.unmet.length===0&&balconyUnmet===0&&balconyIssues.length===0&&inaccessible.length===0&&!fullyReserved.length;
-  const circulation=g.corridorArea+plan.balconyArea+plan.serviceArea+plan.unassigned-plan.serviceCorridorOverlap;
+  const circulation=g.corridorArea+plan.internalCorridorArea+plan.balconyArea+plan.serviceArea+plan.unassigned-plan.serviceCorridorOverlap;
   const walls=plan.wallFootprint;
   const internalWall=Math.max(0,walls-g.externalWallArea);
   const efficiency=plate.area?plan.habitableCarpetArea/plate.area*100:0;
@@ -5338,21 +5761,22 @@ function renderRoomPlanner(r){
   if(fullyReserved.length)alerts.push(`<div class="verdict v-warn"><b>No usable area remains in ${fullyReserved.map(p=>roomEscapeMarkup(p.req.label)).join(', ')}.</b> Move or resize the service block, or remove the displaced room. Its original outline remains editable.</div>`);
   if(plan.stairPassages?.length)alerts.push('<div class="verdict v-info"><b>Stair access guides:</b> select a staircase to see its entry clearance and advisory side guide. The side guide is not a separate room or a locked corridor.</div>');
   if(plan.stairPassageIssues?.length)alerts.push(`<div class="verdict v-warn">${plan.stairPassageIssues.map(roomEscapeMarkup).join('; ')}. Move the staircase or adjust the passage width; other rooms were not moved.</div>`);
+  if(plan.stairCorridorIssues?.length)alerts.push(`<div class="verdict v-warn">${plan.stairCorridorIssues.map(roomEscapeMarkup).join('; ')}</div>`);
   if(cfg.counts.balcony)alerts.push(`<div class="verdict v-info"><b>Balcony rule for floor ${plate.floorIndex}:</b> ${g.balconyPolicy.allowed
     ? `high-rise projection is active from ${f1(plate.floorElevation)} m; depth is capped at ${f1(g.balconyPolicy.maxDepth/FT)} ft on the ${DIRNAME[g.balconyPolicy.globalEdge].toLowerCase()} side.`
     : 'setback projection is not allowed; balconies remain between the rectangular dwelling facade and the statutory envelope.'}</div>`);
   if(requestedTotal&&plan.unassigned*M2SF>=10)
     alerts.push(`<div class="verdict v-info"><b>${f0(plan.unassigned*M2SF)} sq ft is retained as internal flex / circulation.</b> Rooms were expanded only up to their configured maxima; the remaining aligned zones can become passage, foyer, storage or utility space during architectural detailing.</div>`);
   if(inaccessible.length)
-    alerts.push(`<div class="verdict v-bad"><b>${inaccessible.length} space${inaccessible.length===1?' has':'s have'} no valid internal circulation door.</b> ${inaccessible.map(p=>p.req.label).join(', ')}. Rooms must open to living/dining or its shortest reachable internal passage; reduce the program or adjust room and passage sizes.</div>`);
+    alerts.push(`<div class="verdict v-bad"><b>${inaccessible.length} space${inaccessible.length===1?' has':'s have'} no valid internal circulation door.</b> ${inaccessible.map(p=>p.req.label).join(', ')}. Rooms must open to Living, Dining or a reachable internal passage; reduce the program or adjust room and passage sizes.</div>`);
   if(plan.manualWarning)
     alerts.push(`<div class="verdict v-warn">${plan.manualWarning}</div>`);
   if (plan.unmet.length)
     alerts.push(`<div class="verdict v-bad"><b>${plan.unmet.length} requested space${plan.unmet.length===1?'':'s'} could not fit.</b> ${plan.unmet.map(x=>x.label).join(', ')}. Reduce counts, corridors or minimum room sizes.</div>`);
   if (balconyUnmet)
-    alerts.push(`<div class="verdict v-warn"><b>${balconyUnmet} balcony request${balconyUnmet===1?'':'s'} could not be attached safely.</b> A balcony is retained only when it shares a usable wall with a living/dining room, bedroom or kitchen and does not share a wall with a bathroom, pooja room, lift or stair.</div>`);
+    alerts.push(`<div class="verdict v-warn"><b>${balconyUnmet} balcony request${balconyUnmet===1?'':'s'} could not be attached safely.</b> A balcony is retained only when it shares a usable wall with Living, Dining, a bedroom or kitchen and does not share a wall with a bathroom, pooja room, lift or stair.</div>`);
   if(balconyIssues.length)
-    alerts.push(`<div class="verdict v-warn"><b>${balconyIssues.length} balcony${balconyIssues.length===1?' is':'ies are'} temporarily detached.</b> Room movement is preserved instead of locking the layout; move the balcony along its facade until it aligns with living/dining, a bedroom or the kitchen.</div>`);
+    alerts.push(`<div class="verdict v-warn"><b>${balconyIssues.length} balcony${balconyIssues.length===1?' is':'ies are'} temporarily detached.</b> Room movement is preserved instead of locking the layout; move the balcony along its facade until it aligns with Living, Dining, a bedroom or the kitchen.</div>`);
   if(plan.serviceCorridorOverlap>ROOM_EPS)
     alerts.push(`<div class="verdict v-warn"><b>Lift / stair blocks overlay ${f0(plan.serviceCorridorOverlap*M2SF)} sq ft of corridor area.</b> The overlap is counted once in the metrics; an architect must still preserve the required unobstructed escape and circulation width.</div>`);
   if(plan.furnitureUnmet.length)
@@ -5365,8 +5789,8 @@ function renderRoomPlanner(r){
 
   $('roomStats').innerHTML=`
     <div class="stat"><div class="k">${plate.customSetbacks?'Custom setback':'Statutory floor'} envelope</div><div class="v">${f0(plate.area*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">rectangular dwelling ${f1(g.outerW)} × ${f1(g.outerD)} m${plate.nonCompliant?' · NON-COMPLIANT':''}</div></div>
-    <div class="stat"><div class="k">Room carpet</div><div class="v" style="color:var(--ok)">${f0(plan.habitableCarpetArea*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">occupied rooms, excluding lift / stair</div></div>
-    <div class="stat"><div class="k">Circulation + service</div><div class="v">${f0(circulation*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">${f0(g.corridorArea*M2SF)} external corridor · ${f0(plan.unassigned*M2SF)} internal flex · ${f0(plan.balconyArea*M2SF)} balcony · ${f0(plan.serviceArea*M2SF)} lift / stair</div></div>
+    <div class="stat"><div class="k">Room carpet</div><div class="v" style="color:var(--ok)">${f0(plan.habitableCarpetArea*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">occupied rooms, excluding corridors / lift / stair</div></div>
+    <div class="stat"><div class="k">Circulation + service</div><div class="v">${f0(circulation*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">${f0(g.corridorArea*M2SF)} external corridor · ${f0(plan.internalCorridorArea*M2SF)} corridor addons · ${f0(plan.unassigned*M2SF)} internal flex · ${f0(plan.balconyArea*M2SF)} balcony · ${f0(plan.serviceArea*M2SF)} lift / stair</div></div>
     <div class="stat"><div class="k">Wall footprint</div><div class="v">${f0(walls*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">${f0(g.externalWallArea*M2SF)} external · ${f0(internalWall*M2SF)} internal</div></div>
     <div class="stat"><div class="k">Carpet efficiency</div><div class="v" style="color:${efficiency>=55?'var(--ok)':'var(--warn)'}">${f1(efficiency)}%</div><div class="s">room carpet ÷ gross floor plate</div></div>
     <div class="stat"><div class="k">Across selected floors</div><div class="v">${f0(repeatable*M2SF)} <span style="font-size:13px;color:var(--dim)">sq ft</span></div><div class="s">${plate.floors} floor${plate.floors===1?'':'s'} if this plate repeats</div></div>`;
@@ -5409,7 +5833,7 @@ function renderRoomPlanner(r){
   const scheduleRows=rows.length?rows.join(''):'<tr><td colspan="6" class="mini">No rooms or services requested yet. Add them from the right sidebar.</td></tr>';
   $('roomTable').innerHTML=`<tr><th>Space</th><th class="n">Size / bounding dimensions</th><th class="n">Usable carpet area</th><th>Requested range</th><th>Openings</th><th>Status</th></tr>${scheduleRows}`;
   $('roomNote').innerHTML=`Front / side / rear external corridor bands are <b>${f1(g.F/FT)} / ${f1(g.S/FT)} / ${f1(g.B/FT)} ft</b> and remain inside the statutory envelope. Lifts and staircases can be positioned over rooms inside the dwelling; their complete footprints are reserved from host usable area. `+
-    `Internal flex / circulation after room expansion: <b>${f0(plan.unassigned*M2SF)} sq ft</b>. ${cfg.counts.living?'Living/dining receives the dwelling entry. ':'When no living room is requested, rooms connect to an internal passage reached from the dwelling entry. '}The first bathroom uses reachable internal flex / passage access; each additional bathroom is assigned to one bedroom, with no bedroom receiving more than one ensuite. Lift/stair access may use a corridor or a valid internal connection; missing access is flagged without forcing the service back to a fixed location. Pooja rooms and bathrooms are prevented from sharing a wall. External walls use <b>${f1(cfg.walls.external/IN)} in</b>; internal wall modules reserve <b>${f1(cfg.walls.internal/IN)} in</b>. `+
+    `Internal flex / circulation after room expansion: <b>${f0(plan.unassigned*M2SF)} sq ft</b>. ${cfg.counts.living?'Living/dining receives the dwelling entry. ':'When no living room is requested, rooms connect to an internal passage reached from the dwelling entry. '}The first bathroom uses reachable internal flex / passage access; each additional bathroom is assigned to one bedroom, with no bedroom receiving more than one ensuite. New stairs require an optional corridor addon; moving it carries attached stairs in one Undo step. Missing corridor access is flagged without deleting existing stairs. Lifts and legacy stairs retain free placement. Pooja rooms and bathrooms are prevented from sharing a wall. External walls use <b>${f1(cfg.walls.external/IN)} in</b>; internal wall modules reserve <b>${f1(cfg.walls.internal/IN)} in</b>. `+
     `The enclosed dwelling shell is rectangular; balconies remain outside it and may cross the statutory envelope only when the selected high-rise floor is at least 6 m above ground, capped at 2 m and the available setback. `+
     `Wall figures are plan-footprint estimates, not vertical wall surface area.<br><br>`+
     `<b>Planning limit.</b> This is a deterministic packing heuristic, not an architectural, structural, fire-safety, accessibility, cultural-guidance or sanction drawing. Structural columns, stair rise/run and landing calculations, lift machinery/pits, ducts, plumbing stacks, detailed door swings, parking and escape-path widths still need an architect and engineer.`;
@@ -6132,7 +6556,7 @@ $('floorCount').addEventListener('change',()=>{delete $('floorCount').dataset.ad
 ['dunit','pEW','pNS','cat','use','ht','stilt','ffh','tdr','dev','splitPos','setbackFront','setbackRear','setbackLeft','setbackRight',
  'plotRate','plotRateUnit','govRate','govRateUnit','flatRate','buildRate','stiltRate','stampPct','gstPct','lrsMode','lrsRebate','brsMode','brsArea']
   .forEach(id=>{const e=$(id); if(!e)return; e.addEventListener('input',render); e.addEventListener('change',render);});
-['roomTarget','roomFloor','showPlanDims','passiveMode','windowType','windowHeadHeight','ceilingHeight','windDir','vastuMode','greenMode','livingCount','bedCount','bathCount','kitchenCount','poojaCount','balconyCount','liftCount','stairCount',
+['roomTarget','roomFloor','showPlanDims','passiveMode','windowType','windowHeadHeight','ceilingHeight','windDir','vastuMode','greenMode','livingCount','diningCount','diningW','diningD','bedCount','bathCount','kitchenCount','poojaCount','balconyCount','liftCount','stairCount','corridorCount','corridorW','corridorD',
  'bedMinW','bedMinD','bedMaxW','bedMaxD','kitMinW','kitMinD','kitMaxW','kitMaxD',
  'poojaMinW','poojaMinD','poojaMaxW','poojaMaxD',
  'bathW','bathD','livingW','livingD','liftW','liftD','stairFlightW','stairD','stairPassageW',

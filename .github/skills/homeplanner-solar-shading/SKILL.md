@@ -29,14 +29,14 @@ description: "Use when implementing, debugging, reviewing, or explaining HomePla
   `HomePlannerProjection.projectScene`, `siteToWorld`.
 - `python_analysis.py`, `planner-python-analysis.js`: an optional explicit pvlib
   position/day-path card, not a replacement for the live SunCalc diagrams.
-  Read [Python calculation inputs and provenance](../../../docs/python-analysis.md);
+  Read [Python calculation inputs and provenance](../../../docs/analysis/python-analysis.md);
   keep geometric/apparent elevation, atmospheric references and UTC elapsed
   path time distinct. No shade, PV yield or energy follows from this utility.
-- Read [sun path](../../../docs/sun-path.md),
-  [physics](../../../docs/building-physics.md),
-  [environment](../../../docs/environment-analysis.md),
-  [plot geometry](../../../docs/plot-geometry.md), and
-  [project model](../../../docs/project-model.md).
+- Read [sun path](../../../docs/analysis/solar/sun-path.md),
+  [physics](../../../docs/analysis/building-physics.md),
+  [environment](../../../docs/analysis/environment-analysis.md),
+  [plot geometry](../../../docs/site/plot-geometry.md), and
+  [project model](../../../docs/model/project-model.md).
 
 ## Required inputs
 

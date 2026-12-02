@@ -90,7 +90,7 @@ provisioned or integrated resources.
 2. Implemented HTTP-backed React account/project workspace and first native Site stage.
 3. Native Site/Costs commands, Undo/Redo and bounded rectangular feasibility are
    implemented locally. Room geometry, remaining analysis adapters, full fees
-   and utilization comparisons remain staged; see docs/python-react-platform.md.
+   and utilization comparisons remain staged; see docs/platform/python-react-platform.md.
 4. Durable background jobs and explicit alternative-plan optimization.
 5. Azure infrastructure, deployment validation and deployment approval.
 

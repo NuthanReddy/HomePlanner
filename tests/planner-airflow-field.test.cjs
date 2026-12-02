@@ -40,6 +40,27 @@ test('reversal flips every vector without fabricating a different speed field', 
     near(cell.velocityMps.y, -forward.cells[i].velocityMps.y);
   });
 });
+test('physical corner jambs are clipped only within the supplied half-wall allowance without losing solved flux',()=>{
+    const network=channel();
+    network.flowResults[0].geometry.start.y=-.1;
+    network.flowResults[1].geometry.end.y=2.1;
+    const before=JSON.stringify(network),field=run(network);
+    assert.equal(field.status,'complete',JSON.stringify(field.findings));
+    for(const cell of field.cells){near(cell.velocityMps.x,.25);near(cell.conservationResidualM3s,0);}
+    near(field.rooms[0].ports[0].startJambTrimM,.1);
+    near(field.rooms[0].ports[1].endJambTrimM,.1);
+    near(field.rooms[0].ports[0].physicalWidthM,2.1);
+    near(field.rooms[0].ports[0].coveredWidthM,2);
+    assert.equal(JSON.stringify(network),before);
+    network.flowResults[0].geometry.start.y=-.11;
+    assert.equal(run(network).status,'unavailable','An arbitrary undersized/misaligned boundary is not repaired');
+});
+test('jamb handling never hides internal missing boundary intervals or duplicate opposite faces',()=>{
+    const gap=channel();
+    gap.zones[0].geometry.usableRegions=[{x:0,y:0,w:4,h:.8},{x:0,y:1.2,w:4,h:.8}];
+    assert.equal(run(gap).status,'unavailable');
+    assert.match(run(gap).findings[0].message,/does not map uniquely/);
+});
 test('small nonzero flows are solved rather than painted as a thresholded zero', () => {
   const field = run(channel(1e-12));
   assert.equal(field.status, 'complete', JSON.stringify(field.findings));

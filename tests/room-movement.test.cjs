@@ -26,8 +26,8 @@ function load(){
     $:()=>({innerHTML:''})
   });
   for(const name of ['deriveRoomGeometry','roomRectInside','roomIntersects','roomCarpetModule',
-    'roomIntersectionRect','roomIntersectionArea','roomMoveCandidate','roomResizeCandidate',
-    'roomOccupiedBounds','roomPlacementConflict','roomModuleInside','roomModuleClear',
+    'roomIntersectionRect','roomIntersectionArea','roomSnapCandidate','roomMoveCandidate','roomResizeCandidate',
+    'roomOccupiedBounds','roomPlacementRegions','roomTransformOutline','roomPlacementConflict','roomModuleInside','roomModuleClear',
     'roomServiceKeepClear','roomServicePlacementRank','roomStairEntryEdge','roomStairApproach','roomSharedOpening',
     'roomPruneFree','roomSubtractFree','roomScoreLess','roomPackAttempt',
     'roomUsableArea','roomReservationCuts','roomReservationHostOpenings','roomStairPassage','roomFlexSpaces','roomRecalculatePlan',
@@ -62,6 +62,65 @@ function room(api,id,type,carpet,reserveFootprint=false){
 }
 const item=p=>({kind:'room',room:p,rect:p.carpet});
 function plan(placed){return {placed,openings:{doors:[],windows:[]},wallOpenings:[],furniture:[]};}
+
+test('room movement snaps opposing wall centrelines and adjacent corners, not carpet edges',()=>{
+  const api=load(),g=geometry(api);
+  const fixed=room(api,'fixed','bedroom',{x:6,y:6,w:3,h:3});
+  const moving=room(api,'moving','living',{x:2,y:2,w:3,h:3});
+  const context={g,plan:plan([fixed,moving])};api.window.__roomPlanner=context;
+  const before=plain(context.plan);
+  for(const target of [
+    {x:2.88,y:6},{x:9.12,y:6},{x:6,y:2.88},{x:6,y:9.12}
+  ]){
+    const next=api.roomMoveCandidate(item(moving),moving.carpet,
+      target.x-moving.carpet.x+.03,target.y-moving.carpet.y+.02,g,.06);
+    close(next.x,target.x);close(next.y,target.y);
+    close(next.w,3);close(next.h,3);
+    assert.equal(api.roomEditableError(context,item(moving),next),null);
+  }
+  assert.deepEqual(plain(context.plan),before,'Snapping a preview mutated the layout.');
+  const exact=api.roomMoveCandidate(item(moving),moving.carpet,7.15,4.02,g,0);
+  close(exact.x,9.15);close(exact.y,6.02);
+  const distant=api.roomMoveCandidate(item(moving),moving.carpet,7.3,4,g,.06);
+  close(distant.x,9.3);
+});
+
+test('each resize edge snaps only the moving edge and retains the opposite wall',()=>{
+  const api=load(),g=geometry(api);
+  const moving=room(api,'moving','living',{x:6,y:6,w:3,h:3});
+  for(const [edge,target,dx,dy] of [
+    ['E',{x:10,y:6,w:3,h:3},.86,0],
+    ['W',{x:2,y:6,w:3,h:3},-.86,0],
+    ['S',{x:6,y:10,w:3,h:3},0,.86],
+    ['N',{x:6,y:2,w:3,h:3},0,-.86]
+  ]){
+    const fixed=room(api,'fixed','bedroom',target);
+    api.window.__roomPlanner={g,plan:plan([moving,fixed])};
+    const next=api.roomResizeCandidate(item(moving),moving.carpet,dx,dy,g,edge,.06);
+    const axis=['W','E'].includes(edge)?'x':'y',size=axis==='x'?'w':'h';
+    close(next[axis],['W','N'].includes(edge)?5.12:6);
+    close(next[size],3.88);
+    close(next[axis==='x'?'y':'x'],6);
+    close(next[size==='w'?'h':'w'],3);
+  }
+});
+
+test('wall snapping rejects colliding alignments and does not attract distant or service footprints',()=>{
+  const api=load(),g=geometry(api);
+  const moving=room(api,'moving','living',{x:2,y:2,w:3,h:3});
+  const fixed=room(api,'fixed','bedroom',{x:6,y:6,w:3,h:3});
+  const blocker=room(api,'blocker','kitchen',{x:10,y:6,w:2,h:3});
+  api.window.__roomPlanner={g,plan:plan([moving,fixed,blocker])};
+  const raw={x:9.15,y:6.02,w:3,h:3};
+  assert.deepEqual(plain(api.roomSnapCandidate(item(moving),raw,g,.06)),raw);
+  api.window.__roomPlanner={g,plan:plan([moving,{...fixed,req:{...fixed.req,reserveFootprint:true}}])};
+  assert.deepEqual(plain(api.roomSnapCandidate(item(moving),raw,g,.06)),raw);
+  api.window.__roomPlanner={g,plan:plan([moving,fixed])};
+  const far={...raw,y:12};
+  assert.deepEqual(plain(api.roomSnapCandidate(item(moving),far,g,.06)),far);
+  const service=room(api,'lift','lift',moving.carpet,true);
+  assert.deepEqual(plain(api.roomSnapCandidate(item(service),raw,g,.06)),raw);
+});
 
 test('staircases and lifts do not expand or occupy the outside corridor strip',()=>{
   const api=load(),g=geometry(api);

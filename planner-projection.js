@@ -50,6 +50,7 @@
     const opening=value=>({...value,...(value.segment?{segment:segment(value.segment)}:{})});
     scene.floor=shift(scene.floor);scene.plot=shift(scene.plot);scene.building=shift(scene.building);
     scene.rooms=scene.rooms.map(room=>({...room,rect:shift(room.rect),module:shift(room.module),
+      ...(room.outline?{outline:room.outline.map(shift)}:{}),
       ...(room.usableRegions?{usableRegions:room.usableRegions.map(shift)}:{}),
       ...(room.reservationFootprint?{reservationFootprint:shift(room.reservationFootprint)}:{})}));
     scene.openings=scene.openings.map(opening);

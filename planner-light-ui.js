@@ -14,6 +14,13 @@
   const SIDES = ['front', 'right', 'rear', 'left'];
   const LIMITS = Object.freeze({ importCharacters: 1000000, exportBytes: 20 * 1024 * 1024,
     scenarios: 24, history: 12, intervals: 2048 });
+  const WHOLE_HOUSE_SPACING = Object.freeze([.5, .75, 1, 1.5, 2, 3, 4]);
+  const GRID_BUDGET_ERRORS = new Set([
+    'Sensor budget exceeded for the numerical grid; increase spacing. No truncation.',
+    'Clipped sensor budget exceeded; increase numerical spacing. No truncation.',
+    'Study ray/comparison/mask budget exceeded before execution; no truncation.',
+    'Study snapshot JSON budget exceeded before rays; reduce sampling or interval count. No truncation.'
+  ]);
   const copy = value => JSON.parse(JSON.stringify(value));
   const freeze = value => {
     if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -120,7 +127,7 @@
         'unsupplied-roof': 'Roof dimensions are not supplied. Review Roof context; a missing roof is not an open sky.',
         'unmodeled-interstorey-gap': 'The space between floors is not fully described. Light passing through that gap is only an estimate from the supplied geometry.',
         'missing-physical-floors': 'No floor geometry is ready. Create or repair the floor plan in Design, then prepare inventory again.',
-        'unresolved-physical-floor': 'A floor could not be read. Review its layout and dimensions in Design before running a whole-building study.',
+        'unresolved-physical-floor': item.message || 'A floor could not be read. Review its layout and dimensions in Design before running a whole-building study.',
         'missing-room-reference': 'A selected room no longer matches the layout. Remove that workplane and select the current room again.',
         'workplane-outside-supported-height': 'The study surface is above the room walls. Check its height above the floor.',
         'unknown-workplane-height-extent': 'The room height is missing, so the study surface cannot be checked. Supply the wall height in Design.',
@@ -134,7 +141,7 @@
         'reused-project-obstacle': 'A neighboring box matches an existing obstruction. Its shading is counted only once.',
         'missing-sun-vector': 'A prepared sun direction is missing. Prepare sun intervals again.',
         'stale-physical-input': 'The layout changed after this study was prepared. Prepare inventory and run again.',
-        'unresolved-openings': 'Some doors or windows are not attached to valid walls. Repair them in Design before running.',
+        'unresolved-openings': item.message || 'Some doors or windows are not attached to valid walls. Repair them in Design before running.',
         'missing-opening-host': 'A door or window has lost its wall. Repair its placement in Design.'
       };
       let message = messages[item.code];
@@ -177,7 +184,7 @@
       }))
     };
   }
-  function describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, visualization, draft }) {
+  function describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, visualization, draft, floors }) {
     const status = (code, message) => ({ code, message });
     if (busy) return status('running', 'Calculating the workplane grid. Previous light cells are cleared until this run is verified.');
     if (previewError) return status('unavailable', previewError);
@@ -189,10 +196,16 @@
       return status(result ? 'blocked' : 'setup-required',
         `Complete ${requirements.length} study ${requirements.length === 1 ? 'setting' : 'settings'} before running. Review study inputs shows what is needed and why.`);
     if (!result) return status('not-run', draft.workplanes?.length
-      ? 'No current light result. Supply workplane heights, optics and the horizon cutoff; prepare sun intervals and review roof/neighbor context, then Run study.'
-      : 'Inventory only — select a room under Study inputs → Select rooms & workplanes. Room outlines are not a light calculation.');
-    if (result.status === 'blocked') return status('blocked',
-      'The model needs attention before light can be calculated. Open Read the map & review missing information for the next steps.');
+      ? 'No current light result. Analyze whole house to calculate every room, or run a configured custom study.'
+      : 'Inventory only — Analyze whole house includes every room on every floor. Room outlines are not a light calculation.');
+    if (result.status === 'blocked') {
+      const blockers = [...(inventory.findings || []), ...(result.findings || [])]
+        .filter(item => item.severity === 'blocking');
+      const notes = readingNotes({ inventory: { ...inventory, findings: blockers }, result: null,
+        floors, setupRequirements: [] });
+      return status('blocked', `Whole-house light calculation is blocked: ${notes.slice(0, 3).join(' ')}${
+        notes.length > 3 ? ' More findings are listed below.' : ''} Repair the listed physical inputs in Design or Site, then analyze again.`);
+    }
     const rows = (preview?.sensorRows || []).filter(row => row.inScope);
     if (!rows.length) return status('other-floor', 'No sampled workplanes on this display floor. Choose a studied floor under View & session study; neither the project floor nor analytical room selection is changed.');
     const mask = result.direct.masks.find(item => item.sampleIndex === visualization.intervalIndex);
@@ -335,7 +348,8 @@
         draft: copy(draft()), selection: copy(current().selection), intervalSource: current().intervalSource,
         siteSource: current().siteSource, visualization: { ...visualization }, inventory, result, preview,
         busy, error, previewError, message, progress, setupRequirements: setupRequirements(draft()),
-        displayStatus: describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, visualization, draft: draft() }),
+        displayStatus: describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, visualization,
+          draft: draft(), floors: project.floors || [] }),
         history: data.history.map(item => ({ id: item.id, label: item.result.config.label || item.id, status: item.result.status })),
         baselineId: data.baseline?.id || null,
         comparison: data.baseline && result ? foundation().compare(data.baseline.result, result) : null };
@@ -365,13 +379,13 @@
         return true;
       });
     }
-    async function run() {
+    async function run(fitWholeHouse = false) {
       let token;
       try {
         if (disposed) throw new Error('Light workbench is disposed.');
         invalidate('Running a light study in a worker…');
-        const captured = capture(), config = foundation().normalizeConfig(draft());
-        const configKey = canonical(config), projectId = project.id;
+        const captured = capture(), projectId = project.id;
+        let config = foundation().normalizeConfig(draft()), configKey = canonical(config);
         if (!runtime.HomePlannerLightRunner?.createRunner)
           throw new Error('Light worker unavailable. Load planner-light-runner.js and enable Workers. No main-thread fallback.');
         runner ||= runtime.HomePlannerLightRunner.createRunner(runtime);
@@ -383,15 +397,29 @@
             reject(new Error('Light worker timed out. Reduce the study size and run again.'));
           }, 120000);
         });
-        const work = new Promise((resolve, reject) => {
-          try {
-            resolve(runner.run({ scene: captured.scene, config,
-              expectedPhysicalFingerprint: captured.inventory.physicalFingerprint }, update => {
-              if (disposed || token !== generation) return;
-              progress = freeze(copy(update)); notify();
-            }));
-          } catch (cause) { reject(cause); }
-        });
+        const work = (async () => {
+          for (let gridIndex = 0; ; gridIndex++) {
+            try {
+              return await runner.run({ scene: captured.scene, config,
+                expectedPhysicalFingerprint: captured.inventory.physicalFingerprint }, update => {
+                if (disposed || token !== generation) return;
+                progress = freeze(copy(update)); notify();
+              });
+            } catch (cause) {
+              if (!fitWholeHouse || cause.name !== 'RangeError' || !GRID_BUDGET_ERRORS.has(cause.message))
+                throw cause;
+              if (disposed || token !== generation || canonical(draft()) !== configKey) throw cause;
+              const spacingM = WHOLE_HOUSE_SPACING[gridIndex + 1];
+              if (!spacingM)
+                throw new RangeError('All rooms could not fit the light study budget even at a 4 m numerical grid. No rooms or physical geometry were omitted; review model complexity before retrying.');
+              config = foundation().normalizeConfig({ ...config,
+                workplanes: config.workplanes.map(plane => ({ ...plane, spacingM })) });
+              current().config = config; configKey = canonical(config); progress = null;
+              message = `Whole-house numerical grid: ${spacingM} m maximum cell spacing to fit computation budgets; limited spatial resolution. All rooms and exact usable regions are retained.`;
+              notify();
+            }
+          }
+        })();
         const output = await Promise.race([work, cancelled, timedOut]);
         if (disposed || token !== generation) return null;
         if (timeout !== null) (runtime.clearTimeout || root.clearTimeout)(timeout);
@@ -415,6 +443,8 @@
         if (config.direct?.enabled === false && result.computationalComplete) {
           const floors = new Set(config.workplanes.map(plane => plane.room.floorId)).size;
           message = `Sky access calculated for ${config.workplanes.length} rooms across ${floors} ${floors === 1 ? 'floor' : 'floors'}. Showing supplied geometry only; unrecorded surroundings are not included.`;
+          if (fitWholeHouse)
+            message += ` ${config.workplanes[0].spacingM} m maximum numerical grid spacing; limited spatial resolution, not validated convergence.`;
         }
         boundedVisualization(); buildPreview(); publish(false); notify(); return result;
       } catch (cause) {
@@ -446,7 +476,7 @@
       });
     }
     const api = {
-      getState, sync, run, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      getState, sync, run() { return run(); }, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       runWholeHouse() {
         const ready = attempt(() => {
           capture();
@@ -473,7 +503,7 @@
           visualization = { ...visualization, metric: 'sky', intervalIndex: 0, modeled: true };
           buildPreview(); return true;
         });
-        return ready ? run() : Promise.resolve(null);
+        return ready ? run(true) : Promise.resolve(null);
       },
       prepare() { return attempt(() => {
         capture(); message = inventory.rooms.length
@@ -699,7 +729,7 @@
     const warning = el('p', 'Geometric light access · Not lux, daylight factor or adequacy.', 'light-warning');
     const actions = el('div', '', 'light-actions');
     const wholeHouse = button('Analyze whole house', 'light-whole-house', () => controller.runWholeHouse());
-    const presetHelp = el('p', 'Whole-house view: all rooms at floor level, ideal-clear windows, supplied buildings only. Unrecorded surroundings are not included.', 'light-warning');
+    const presetHelp = el('p', 'Whole-house view: all rooms at floor level, ideal-clear windows, supplied buildings only. The numerical grid starts at 0.5 m and can increase to 4 m to fit computation budgets; the chosen spacing is reported. Limited spatial resolution, not validated convergence. Unrecorded surroundings are not included.', 'light-warning');
     const prepare = button('Prepare inventory', 'light-prepare', () => {
       if (controller.prepare()) {
         inputs.open = true;
@@ -745,7 +775,16 @@
     provenance.id = 'light-technical-details';
     provenance.append(el('p', 'For detailed review and troubleshooting. Full precision, source identifiers and original diagnostics are also retained in result JSON exports.'), provenanceBody);
     const exports = disclosure('Export evidence / expert config import'), exportBody = el('div'); exports.append(exportBody);
-    host.append(heading, warning, presetHelp, actions, status, choices, displayStatus, viewport, error, scale, viewControls, legend, inputs, scenarios, evidence, provenance, exports);
+    const layout = el('div', '', 'light-study-layout');
+    const setup = el('aside', '', 'light-study-setup');
+    setup.setAttribute('aria-label', 'Light study setup');
+    const map = el('section', '', 'light-study-map');
+    map.setAttribute('aria-label', 'Light map and display controls');
+    map.append(actions, status, choices, displayStatus, viewport, error, scale, viewControls, legend);
+    if (!options.wholeHouseOnly) setup.append(inputs);
+    layout.append(setup, map);
+    host.append(heading, warning, presetHelp, layout);
+    host.append(scenarios, evidence, provenance, exports);
     let fieldSerial = 0, imageURL = null, previousPreview, structuralKey = '', previousSetupKey = '', refreshPending = false, destroyed = false;
     let imageError = '', lastResult = null;
     const urlAPI = runtime.URL || root.URL, BlobClass = runtime.Blob || root.Blob;
@@ -826,6 +865,7 @@
     }
     function renderForms(state) {
       forms.replaceChildren();
+      if (options.wholeHouseOnly) return;
       const rooms = disclosure('Select rooms & workplanes'), roomFields = el('div', '', 'light-fields'); rooms.append(roomFields);
       rooms.id = 'light-input-section-rooms';
       const roomOptions = [['', 'Choose a room from prepared inventory'], ...(state.inventory?.rooms || [])
@@ -1025,7 +1065,10 @@
       scale.textContent = state.preview?.legend?.[0]
         ? `${state.preview.legend[0]} Blue = known zero · cyan → green → yellow → red = increasing computed values · hatch / ? = unavailable.`
         : 'No light values yet. This 2D plan and its evidence tables do not require WebGL.';
-      if (state.result && state.result !== lastResult && state.result.status === 'blocked') inputs.open = true;
+      if (state.result && state.result !== lastResult && state.result.status === 'blocked') {
+        legend.open = true;
+        if (!options.wholeHouseOnly) inputs.open = true;
+      }
       if (state.displayStatus.code === 'other-floor' && state.result !== lastResult) choices.open = true;
       lastResult = state.result;
       const setupKey = canonical(state.setupRequirements);
@@ -1074,7 +1117,7 @@
       };
       legendBody.append(el('p', metricMeaning[state.visualization.metric]),
         el('p', 'These are estimates of light access, not lux or proof that a room is bright enough. Electrical symbols mark planned devices; they do not emit simulated light.'));
-      if (state.setupRequirements.length)
+      if (state.setupRequirements.length && !options.wholeHouseOnly)
         legendBody.append(el('p', 'The study is not ready to run. Use the missing-settings checklist in Study inputs.'),
           button('Review missing settings', 'light-reading-setup', () => openInputs()));
       if (neighborCounts.unknown)

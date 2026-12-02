@@ -4,6 +4,7 @@ import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
+from threading import Lock
 from typing import Annotated
 from uuid import UUID
 
@@ -21,15 +22,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import Settings
-from .models import AuthLimit, Challenge, LoginSession, Project, ProjectRevision, User, new_id
+from .models import AuthLimit, Challenge, DesignSnapshot, LoginSession, Project, ProjectRevision, User, new_id
 from .sms import AzureSmsSender, LocalOtpInbox, SmsSender, SmsUnavailable
 import python_analysis
 from .workspace import WorkspaceCommand, Site, Costs, execute_workspace, read_workspace, time_zones, time_zone_labels
 from .site import feasibility, cost_estimate, utilization, plot_options, SOURCES
 from .solar import SolarInput, calculate_site_solar
-from .wind import WindInput, WeatherError, calculate_wind
+from .wind import WindInput, WindFetchInput, WeatherError, calculate_wind, fetch_wind_weather
 from .materials import Materials, MaterialsRequest, PRESETS as MATERIAL_PRESETS, calculate_materials
 from .design import DesignSave, read_design, save_design
+from . import cfd
+from .ai_plans import SolveInput, solve_plans
+from cfd_runtime import CfdError, CfdService, LocalRuntime, RuntimeConfig
 
 logger = logging.getLogger("homeplanner.platform")
 
@@ -88,6 +92,7 @@ def create_app(
     settings: Settings | None = None,
     sms_sender: SmsSender | None = None,
     clock=time.time,
+    cfd_service: CfdService | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     engine = create_engine(
@@ -107,15 +112,30 @@ def create_app(
         LocalOtpInbox(settings.otp_ttl_seconds, clock)
         if settings.local_otp_inbox else AzureSmsSender(settings)
     )
+    cfd_lock = Lock()
+    ai_solve_lock = Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
-        yield
-        sender.close()
-        engine.dispose()
+        try:
+            yield
+        finally:
+            try:
+                if _app.state.cfd_service is not None:
+                    _app.state.cfd_service.shutdown()
+            finally:
+                sender.close()
+                engine.dispose()
 
     app = FastAPI(title="HomePlanner Platform", version="0.1.0", lifespan=lifespan)
     app.state.engine = engine
+    app.state.cfd_service = cfd_service
+
+    def case_service() -> CfdService:
+        with cfd_lock:
+            if app.state.cfd_service is None:
+                app.state.cfd_service = CfdService(runtime=LocalRuntime(RuntimeConfig(enabled=False)))
+            return app.state.cfd_service
 
     def digest(value: str) -> str:
         return hmac.new(
@@ -135,6 +155,10 @@ def create_app(
             or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
         ):
             return JSONResponse({"detail": "Local development access requires loopback."}, status_code=403)
+        native_cfd = cfd.ROUTE.fullmatch(request.url.path)
+        if native_cfd and (request.headers.get("sec-fetch-site") == "cross-site" or
+                request.headers.get("origin") is not None and request.headers["origin"] not in settings.allowed_origins):
+            return JSONResponse({"detail": "Untrusted request origin."}, status_code=403)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             if request.headers.get("origin") not in settings.allowed_origins:
                 return JSONResponse({"detail": "Untrusted request origin."}, status_code=403)
@@ -144,7 +168,8 @@ def create_app(
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
-            body_limit = (8 * 1024 * 1024 if request.url.path.endswith(("/workspace/wind", "/design"))
+            body_limit = (cfd.MAX_REQUEST_BYTES if native_cfd and native_cfd[1] in {"prepare", "package"} else
+                          8 * 1024 * 1024 if request.url.path.endswith(("/workspace/wind", "/design"))
                           else 131072 if request.url.path.endswith("/workspace/commands") else 16384)
             if len(body) > body_limit:
                 return JSONResponse({"detail": "Request is too large."}, status_code=413)
@@ -169,6 +194,14 @@ def create_app(
     async def database_error(_request, error):
         logger.error("Platform database operation failed (%s).", type(error).__name__)
         return JSONResponse({"detail": "Storage is unavailable. Please retry."}, status_code=503)
+
+    @app.exception_handler(CfdError)
+    async def cfd_error(_request, error):
+        if error.status >= 500:
+            logger.error("Native CFD preparation failed (%s).", error.code, exc_info=error)
+        return JSONResponse({"detail": str(error) if error.status < 500 else
+                             "CFD preparation failed. The current Design was retained; review the API log.",
+                             "code": error.code}, status_code=error.status)
 
     def authenticated(request: Request, session: DB) -> LoginSession:
         token = request.cookies.get(settings.cookie_name, "")
@@ -358,6 +391,78 @@ def create_app(
             raise HTTPException(404, "Project not found.")
         return project
 
+    def design_version(identifier: UUID, login: LoginSession, session: Session, expected=None) -> int:
+        owned_project(identifier, login, session)
+        version = session.scalar(select(DesignSnapshot.version).where(DesignSnapshot.project_id == str(identifier)))
+        version = 0 if version is None else version
+        if expected is not None and version != expected:
+            raise HTTPException(409, "Saved Design changed. Review the saved account version before preparing again; your working copy is retained.")
+        return version
+
+    async def read_cfd_case(request: Request) -> cfd.CaseRequest:
+        return cfd.parse_request(await request.body())
+
+    CFD_CASE = Annotated[cfd.CaseRequest, Depends(read_cfd_case)]
+
+    @app.get("/api/v1/projects/{identifier}/cfd/capabilities")
+    def cfd_capabilities(identifier: UUID, login: AUTH, session: DB):
+        version = design_version(identifier, login, session)
+        return {**case_service().capabilities(), "execution": dict(cfd.EXECUTION),
+                "native_context": cfd.context(str(identifier), version)}
+
+    def after_preparation(identifier, request, session, expected, owner_id):
+        # A new read transaction also sees concurrent commits under snapshot isolation.
+        session.rollback()
+        login = authenticated(request, session)
+        if login.user_id != owner_id:
+            raise HTTPException(401, "The signed-in account changed during preparation.")
+        return design_version(identifier, login, session, expected)
+
+    @app.post("/api/v1/projects/{identifier}/cfd/prepare")
+    def cfd_prepare(identifier: UUID, login: AUTH, session: DB, value: CFD_CASE, request: Request):
+        version = design_version(identifier, login, session, value.expected_design_version)
+        owner_id = login.user_id
+        try:
+            prepared = case_service().prepare(value.case)
+        except CfdError:
+            raise
+        except Exception as error:
+            logger.exception("Native CFD compiler failed")
+            raise CfdError("The CFD compiler failed.", "preparation_failed", 500) from error
+        after_preparation(identifier, request, session, version, owner_id)
+        return {**prepared, "native_context": cfd.context(str(identifier), version)}
+
+    @app.post("/api/v1/projects/{identifier}/cfd/package")
+    def cfd_package(identifier: UUID, login: AUTH, session: DB, value: CFD_CASE, request: Request):
+        version = design_version(identifier, login, session, value.expected_design_version)
+        owner_id = login.user_id
+        binding = cfd.context(str(identifier), version)
+        try:
+            package, case_hash = cfd.bind_package(case_service().package(value.case), binding)
+        except CfdError:
+            raise
+        except Exception as error:
+            logger.exception("Native CFD package generation failed")
+            raise CfdError("The CFD package could not be generated.", "preparation_failed", 500) from error
+        after_preparation(identifier, request, session, version, owner_id)
+        return Response(package, media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="homeplanner-cfd-single-room-cht-v1.zip"',
+            "X-HomePlanner-Project-Id": str(identifier),
+            "X-HomePlanner-Design-Version": str(version),
+            "X-HomePlanner-CFD-Scope": cfd.SCOPE,
+            "X-HomePlanner-CFD-Case-Hash": case_hash,
+        })
+
+    @app.post("/api/v1/projects/{identifier}/ai-plans/solve")
+    def ai_plan_solve(identifier: UUID, value: SolveInput, login: AUTH, session: DB):
+        owned_project(identifier, login, session)
+        if not ai_solve_lock.acquire(blocking=False):
+            raise HTTPException(429, "A local CP-SAT campaign is already running. Retry after it completes.")
+        try:
+            return solve_plans(value)
+        finally:
+            ai_solve_lock.release()
+
     @app.post("/api/v1/projects/{identifier}/analysis/{kind}")
     def python_calculation(identifier: UUID, kind: str, value: AnalysisInput, login: AUTH, session: DB):
         project = owned_project(identifier, login, session)
@@ -465,6 +570,32 @@ def create_app(
         return {"project_id": str(identifier), "version": record["version"],
                 "scope": "site-solar-position-not-shading", "result": result}
 
+    @app.post("/api/v1/projects/{identifier}/workspace/airflow/weather")
+    def airflow_weather(identifier: UUID, value: AnalysisInput, login: AUTH, session: DB):
+        owned_project(identifier, login, session)
+        record = read_workspace(session, str(identifier))
+        if (set(value.inputs) != {"expected_version", "acknowledgeOpenMeteo"}
+                or type(value.inputs["expected_version"]) is not int
+                or value.inputs["acknowledgeOpenMeteo"] is not True):
+            raise HTTPException(422, "Supply an integer expected_version and explicitly acknowledge Open-Meteo.")
+        if value.inputs["expected_version"] != record["version"]:
+            raise HTTPException(409, "The saved Site changed. Reload before requesting airflow weather.")
+        site = record["document"]["site"]
+        if site["weather_source"] != "location":
+            raise HTTPException(422, "Select and apply location-based weather in Site first.")
+        try:
+            result = python_analysis.calculate_current_weather_density({
+                "latitude": site["latitude"], "longitude": site["longitude"],
+                "acknowledgeOpenMeteo": True}, include_wind=True)
+        except python_analysis.AnalysisError as error:
+            raise HTTPException(error.status, str(error)) from None
+        session.expire_all()
+        owned_project(identifier, login, session)
+        if read_workspace(session, str(identifier))["version"] != record["version"]:
+            raise HTTPException(409, "Site changed during weather retrieval. Previous airflow inputs were kept.")
+        return {"project_id": str(identifier), "version": record["version"],
+                "scope": "weather-inputs-not-indoor-airflow", "result": result}
+
     @app.post("/api/v1/projects/{identifier}/workspace/materials")
     def materials_study(identifier: UUID, value: MaterialsRequest, login: AUTH, session: DB):
         owned_project(identifier, login, session)
@@ -483,6 +614,23 @@ def create_app(
     def materials_options(identifier: UUID, login: AUTH, session: DB):
         owned_project(identifier, login, session)
         return {"presets": MATERIAL_PRESETS}
+
+    @app.post("/api/v1/projects/{identifier}/workspace/wind/weather")
+    def wind_weather(identifier: UUID, value: WindFetchInput, login: AUTH, session: DB):
+        owned_project(identifier, login, session)
+        record = read_workspace(session, str(identifier))
+        if value.expected_version != record["version"]:
+            raise HTTPException(409, "The saved Site changed. Reload before fetching wind weather.")
+        try:
+            result = fetch_wind_weather(Site.model_validate(record["document"]["site"]), value)
+        except WeatherError as error:
+            raise HTTPException(422, str(error)) from None
+        except python_analysis.AnalysisError as error:
+            raise HTTPException(error.status, str(error)) from None
+        session.expire_all()
+        if read_workspace(session, str(identifier))["version"] != record["version"]:
+            raise HTTPException(409, "The Site changed during retrieval. Previous weather was kept; reload and fetch again.")
+        return {"project_id": str(identifier), "version": record["version"], **result}
 
     @app.post("/api/v1/projects/{identifier}/workspace/wind")
     def site_wind(identifier: UUID, value: WindInput, login: AUTH, session: DB):

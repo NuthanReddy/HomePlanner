@@ -121,14 +121,14 @@
       <div data-conflict hidden role="alert">Saved inputs changed; your draft is retained.
       <button type="button" data-action="keep">Keep draft for review</button>
       <button type="button" data-action="discard">Reload saved inputs</button></div>
-      <div class="native-reduced-grid"><section aria-label="Current result"><div data-result></div></section>
-      <form><label for="${id}-input">Scenario JSON · null means required, not zero</label>
+      <div class="native-reduced-grid"><form><label for="${id}-input">Scenario JSON · null means required, not zero</label>
       <textarea id="${id}-input" data-input rows="12" spellcheck="false"></textarea>
       <label for="${id}-notes">Input sources, operation and omissions</label>
       <textarea id="${id}-notes" data-notes rows="3"></textarea>
       <label class="env-check"><input type="checkbox" data-ack> I supplied complete conditions and understand this is an uncalibrated reduced model, not CFD, measured temperature, comfort or certification.</label>
       <div class="env-actions"><button type="button" data-action="save">Save unevaluated draft</button>
-      <button type="submit">${definition.action}</button><button type="button" data-action="discard">Discard draft / reload</button></div></form></div>
+      <button type="submit">${definition.action}</button><button type="button" data-action="discard">Discard draft / reload</button></div></form>
+      <section aria-label="Current result"><div data-result></div></section></div>
       <details><summary>Shared Site, weather and materials · read-only source context</summary><p>No second location entry, automatic weather-to-boundary conversion or automatic material-to-zone assignment. Change source inputs in Site / Materials.</p><pre data-context></pre></details>
       <details><summary>Method and persistence</summary><p>${definition.scope}. Local JavaScript BuildingPhysics reuse adapter; no Python or external engine is substituted. Save/Evaluate is one shared-project Undo entry. Export the Design JSON to retain committed inputs. Unapplied drafts remain session-only.</p></details>`;
     const by=selector=>host.querySelector(selector),form=by('form');

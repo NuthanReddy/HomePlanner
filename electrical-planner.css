@@ -3,9 +3,27 @@
   padding: 16px 0;
 }
 
+.native-design-disciplines .elec-workspace {
+  --acc: #0969da;
+  --bad: #cf222e;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --panel: #fff;
+  --panel2: #f6f8fa;
+  --bg: #f6f8fa;
+  --txt: #24292f;
+  --dim: #57606a;
+  --line: #d0d7de;
+}
+
 .elec-workspace [hidden] {
   display: none !important;
 }
+
+.elec-workspace .elec-route-power { stroke: var(--warn); }
+.elec-workspace .elec-route-data { stroke: var(--acc); }
+.elec-workspace .elec-route-control { stroke: var(--txt); }
+.elec-workspace [data-elec-plan-form] { margin-top: 12px; }
 
 .elec-workspace .elec-heading {
   padding: 0;

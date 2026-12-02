@@ -11,7 +11,7 @@ function load(){
     S:{N:'S',E:'W',S:'N',W:'E'},W:{N:'W',E:'N',S:'E',W:'S'}
   };
   const context=vm.createContext({
-    ROOM_EPS:1e-7,ROOM_EDGE_MAP:map,
+    ROOM_EPS:1e-7,ROOM_EDGE_MAP:map,RoomRegions:require('../planner-regions.js'),
     roomClamp:(value,min,max)=>Math.max(min,Math.min(max,value)),
     roomFurnitureClearances:()=>[],
     roomCommitFurniture:(ctx,f,parent,rect)=>{Object.assign(f,rect);return true;},
@@ -19,7 +19,7 @@ function load(){
     roomEditBlocked:(ctx,message)=>{ctx.editError=message;return false;},
     $:()=>({innerHTML:''})
   });
-  for(const name of ['roomRectInside','roomIntersects','roomLocalEdgeGlobal','roomFurnitureWallCandidates',
+  for(const name of ['roomPlacementRegions','roomRectInside','roomIntersects','roomLocalEdgeGlobal','roomFurnitureWallCandidates',
     'roomFurnitureDefaults','roomFurnitureCandidateValid','roomFindFurniturePosition','roomRotateFurniture','roomRotateFromPlan','roomEscapeMarkup']){
     const match=html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
     assert.ok(match,`${name} must remain available`);
@@ -78,7 +78,8 @@ test('imported labels and attribute IDs are escaped as text, not executable mark
   const api=load();
   assert.equal(api.roomEscapeMarkup('<image onerror="x" /> & \'label\''),
     '&lt;image onerror=&quot;x&quot; /&gt; &amp; &#39;label&#39;');
-  assert.match(html,/\$\{roomEscapeMarkup\(error\)\}/);
+  const runtime=fs.readFileSync(path.resolve(__dirname,'..','planner-layout-runtime.js'),'utf8');
+  assert.match(runtime,/\$\{roomEscapeMarkup\(error\)\}/);
 });
 
 test('rendering cannot silently quantize a saved split fraction',()=>{

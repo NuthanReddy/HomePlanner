@@ -51,6 +51,11 @@
     const items = state.inventory?.[kind] || [], item = items.find(item => refKey(item.ref) === refKey(ref));
     const floor = state.floors?.find(floor => floor.id === ref?.floorId);
     let name = item?.label && item.label !== ref?.entityId ? item.label : '';
+    if(name&&kind==='rooms'&&items.filter(other=>other.ref.floorId===ref.floorId&&other.label===item.label).length>1){
+      const key=state.preview?.roomRows?.find(row=>refKey(row.roomRef)===refKey(ref))?.shortKey||
+        `R${items.indexOf(item)+1}`;
+      name+=` · ${key}`;
+    }
     if (!name && item && kind === 'openings') {
       const rooms = (item.candidateAdjacency || []).filter(side => side.kind === 'room')
         .map(side => state.inventory.rooms.find(room => refKey(room.ref) === refKey(side)))
@@ -61,6 +66,22 @@
     }
     return `${floor?.name || (floor ? `Floor ${state.floors.indexOf(floor) + 1}` : 'Floor unavailable')} / ${name ||
       (item ? `Room ${items.indexOf(item) + 1}` : kind === 'openings' ? 'Opening unavailable' : 'Room unavailable')}`;
+  }
+  function dilutionTime(dilution,percentage){
+    if(!dilution)return 'Unavailable';
+    if(dilution.limitation==='no-inflow')return 'No dilution — zero solved inflow';
+    if(dilution.limitation==='no-outdoor-path')return 'No dilution — no outdoor-air path';
+    return dilution[`t${percentage}Minutes`]??'Not reached within seven days';
+  }
+  function dilutionReason(dilution){
+    if(!dilution)return 'Unavailable — see metric finding';
+    if(dilution.limitation==='no-inflow')
+      return 'Zero solved inflow: the current steady scenario supplies no replacement air. More elapsed time alone cannot flush this zone.';
+    if(dilution.limitation==='no-outdoor-path')
+      return 'No directed outdoor-air supply path: transfer circulation alone does not remove the initial excess.';
+    return [90,95,99].some(percent=>dilution[`t${percent}Minutes`]===null)
+      ?'Positive outdoor-air supply path, but a requested removal threshold was not reached in the seven-day calculation horizon.'
+      :'Reached with current flows under the ideal mixing assumptions.';
   }
   function readableMessage(value, state) {
     let text = typeof value === 'string' ? value : value?.message || 'Review this input in Technical details.';
@@ -169,21 +190,39 @@
       rows.push([], ['Zone', 'Usable area (m²)', 'Uniform model depth = declared volume / usable area (m)', 'Field status']);
       for (const room of result.planField.rooms) rows.push([room.zoneId, room.usableAreaM2, room.modelDepthM, room.status]);
     }
+    if(result.metrics){
+      rows.push([],['Ventilation and ideal dilution assumptions',result.metrics.assumptions],
+        ['Whole-house outdoor metrics',JSON.stringify(result.metrics.wholeHouse)],
+        ['Zone','Outdoor (L/s)','Transfer (L/s)','Outdoor ACH (1/h)','Field evaluated (%)',
+          'Area-weighted mean speed (m/s)','P10 (m/s)','P50 (m/s)','P90 (m/s)',
+          'Ideal 90% removal (min)','Ideal 95% removal (min)','Ideal 99% removal (min)','Dilution limitation',
+          'Normalized excess remaining at 7 days (%)']);
+      for(const room of result.metrics.rooms)rows.push([room.zoneId,room.directOutsideLps,
+        room.transferInflowLps,room.directOutsideACH,room.evaluatedAreaPct,room.meanSpeedMps,
+        room.p10SpeedMps,room.p50SpeedMps,room.p90SpeedMps,room.dilution?.t90Minutes,
+        room.dilution?.t95Minutes,room.dilution?.t99Minutes,room.dilution?.limitation,room.dilution?.remainingPctAtHorizon]);
+      rows.push(['Metric findings',JSON.stringify(result.metrics.findings)]);
+    }
     rows.push([], ['finding code', 'qualified path', 'severity', 'message']);
     for (const row of result.findings || []) rows.push([row.code, row.path, row.severity, row.message]);
     rows.push([], ['Original solver state (see JSON for full inventory and inputs)', JSON.stringify(result.solver)]);
     return rows.map(row => row.map(csvCell).join(',')).join('\r\n');
   }
-  function describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, draft }) {
+  function describeDisplay({ inventory, result, preview, previewError, error, busy, floorId, draft, wholeHouseOnly }) {
     const status = (code, message) => ({ code, message });
-    if (busy) return status('running', 'Calculating the selected network. Previous arrows are cleared until this run is verified.');
+    if (busy) return status('running', result
+      ? 'Comparing detached window options; the baseline map and saved Design remain unchanged.'
+      : `Calculating the ${wholeHouseOnly ? 'whole-house' : 'selected'} network. Previous arrows are cleared until this run is verified.`);
     if (previewError) return status('unavailable', previewError);
     if (!inventory && error) return status('unavailable', error);
-    if (!inventory) return status('not-prepared', 'Use whole house to select existing rooms and estimate volumes, or Prepare inventory for manual selection. No airflow has been calculated.');
+    if (!inventory) return status('not-prepared', wholeHouseOnly
+      ? 'Run whole-house airflow uses every room across all registered floors of the current Design. Review flow inputs; no airflow has been calculated.'
+      : 'Use whole house to select existing rooms and estimate volumes, or Prepare inventory for manual selection. No airflow has been calculated.');
     if (!inventory.rooms.length) return status('empty', 'No rooms are available to study. Add and place rooms in Design → Layout, then prepare inventory again.');
     if (!result) return status('not-run', draft.zones.length
       ? 'No current airflow result. Review room volumes, air density and enabled opening inputs, then Run scenario. Blank values are unknown, not zero.'
-      : 'Inventory only — select Room to add in Scenario, rooms & opening inputs. Supply its clear volume and air density, then add and explicitly enable compatible openings.');
+      : wholeHouseOnly ? 'Whole-house inventory only. Review inputs, then Run whole-house airflow; rooms are included automatically.'
+        : 'Inventory only — select Room to add in Scenario, rooms & opening inputs. Supply its clear volume and air density, then add and explicitly enable compatible openings.');
     if (result.status === 'blocked') return status('blocked',
       'No flow calculated: inputs are needed. Each issue is listed once in Findings below. Review Scenario, rooms & opening inputs, then run again.');
     if (result.status !== 'converged' || !result.balanced || result.solver?.converged !== true)
@@ -208,7 +247,8 @@
       ? `${arrows} signed opening-flow arrows shown. Exact m³/s, aperture-mean speed and room balances are in the result tables; these are not room airspeeds or CFD.`
       : 'Signed connection results are available in the tables. Dashed manual connections show supplied anchors, not a measured airflow path or an invented physical opening.');
   }
-  function createController(bridge, runtime = root) {
+  function createController(bridge, runtime = root, options = {}) {
+    const wholeHouseOnly = options.wholeHouseOnly === true;
     if (!bridge?.getProject || !bridge?.getDrawingScene)
       throw new Error('Airflow needs the HomePlanner project bridge with getDrawingScene(). Reload the workbench.');
     const foundation = () => {
@@ -217,9 +257,19 @@
         throw new Error('Load building-physics.js and planner-airflow.js before preparing or editing airflow.');
       return value;
     };
-    let project = bridge.getProject(), inventory = null, result = null, preview = null;
-    let busy = false, error = '', previewError = '', message = 'Prepare geometry, then add the rooms and openings you want to study.';
+    let project = bridge.getProject(), inventory = null, result = null, preview = null, windowStudy = null, coverageBand = null;
+    let displayFloorId = null;
+    let busy = false, error = '', previewError = '', message = wholeHouseOnly
+      ? options.getWeatherEstimate ? 'Every room on every registered floor is included. Run prepares weather-assisted inputs with labelled assumptions; no room selection is needed.'
+        : 'Every room on every registered floor is included automatically. Review explicit flow inputs, then run.'
+      : 'Prepare geometry, then add the rooms and openings you want to study.';
     let generation = 0, serial = 0, runner = null, disposed = false, timer = null, rejectCancelled = null;
+    let weatherFetching = false;
+    function weatherSourceKey(value) {
+      return canonical({ site: value.site, weather: value.environment?.weather ?? null,
+        account: options.getWeatherContextKey?.() ?? null });
+    }
+    let observedWeatherKey = weatherSourceKey(project);
     const projects = new Map(), listeners = new Set();
     const nextId = prefix => `${prefix}-${++serial}`;
     const newScenario = label => ({ version: 1, id: nextId('scenario'), label, densityKgM3: null,
@@ -228,7 +278,7 @@
       if (!projects.has(project.id)) {
         const draft = newScenario('Scenario 1');
         projects.set(project.id, { selected: draft.id, drafts: new Map([[draft.id, draft]]), history: [], baseline: null,
-          preparedInputs: new Map() });
+          preparedInputs: new Map(), weatherEstimates: new Map() });
       }
       return projects.get(project.id);
     }
@@ -241,10 +291,10 @@
       if (rejectCancelled) rejectCancelled(new Error('Cancelled.'));
       rejectCancelled = null;
       if (busy) { try { runner?.cancel(); } catch (_) { /* Token still prevents publication. */ } }
-      busy = false;
+      busy = false; weatherFetching = false;
     }
     function invalidate(text) {
-      cancelWork(); result = null; preview = null; error = ''; previewError = ''; if (text) message = text;
+      cancelWork(); result = null; preview = null; windowStudy = null; error = ''; previewError = ''; if (text) message = text;
     }
     function buildPreview() {
       preview = null; previewError = '';
@@ -255,7 +305,7 @@
         return;
       }
       try {
-        const floorId = inventory.floors.length ? project.activeFloorId : null;
+        const floorId = inventory.floors.length ? displayFloorId || project.activeFloorId : null;
         preview = result ? display.createView(result, { floorId })
           : display.createInventoryView(inventory, { floorId });
       } catch (cause) { previewError = `Plan preview unavailable: ${cause.message} Review the tables or choose another preview floor; no geometry was clipped or guessed.`; }
@@ -265,10 +315,16 @@
       const changed = !switched && inventory && nextInventory &&
         inventory.physicalFingerprint !== nextInventory.physicalFingerprint;
       const navigated = nextProject.activeFloorId !== project.activeFloorId;
-      if (switched || changed) invalidate(switched
+      const nextWeatherKey = weatherSourceKey(nextProject);
+      const weatherChanged = nextWeatherKey !== observedWeatherKey &&
+        (weatherFetching || session().weatherEstimates.has(session().selected));
+      observedWeatherKey = nextWeatherKey;
+      if (switched || changed || weatherChanged) invalidate(switched
         ? 'Project changed. Session scenarios restored; prepare this project explicitly.'
-        : 'Physical inputs changed (including usable area or modeled operation). Previous output is stale; review clear volumes/free areas and run again.');
+        : weatherChanged ? 'Site, saved weather or applied version changed. Refresh the weather-assisted estimate; previous inputs were retained but output is stale.'
+          : 'Physical inputs changed (including usable area or modeled operation). Previous output is stale; review clear volumes/free areas and run again.');
       project = nextProject; session();
+      if (switched || !project.floors.some(floor => floor.id === displayFloorId)) displayFloorId = null;
       if (switched) inventory = null;
       else if (nextInventory) inventory = nextInventory;
       if (changed || navigated) buildPreview();
@@ -305,15 +361,16 @@
     function getState() {
       const data = session();
       return {
-        projectId: project.id, revision: project.revision, floorId: project.activeFloorId,
+        projectId: project.id, revision: project.revision, floorId: displayFloorId || project.activeFloorId,
+        activeFloorId: project.activeFloorId, wholeHouseOnly,
         floors: (project.floors || []).map(floor => ({ id: floor.id, name: floor.name })),
         selectedScenarioId: data.selected,
         scenarios: [...data.drafts].map(([id, value]) => ({ id, label: value.label || id })),
-        draft: copy(draft()), inventory, result, preview, busy, error, previewError, message,
+        draft: copy(draft()), inventory, result, preview, windowStudy, busy, error, previewError, message,
         preparedInputs: data.preparedInputs.get(data.selected) || null,
         projectWeather: runtime.HomePlannerAirflowInputs?.weather(project) || null,
         displayStatus: describeDisplay({ inventory, result, preview, previewError, error, busy,
-          floorId: project.activeFloorId, draft: draft() }),
+          floorId: displayFloorId || project.activeFloorId, draft: draft(), wholeHouseOnly }),
         history: data.history.map(item => ({ id: item.id, label: item.result.scenario.label || item.result.scenario.id,
           status: item.result.status, revision: item.result.provenance.revision })),
         baselineId: data.baseline?.id || null,
@@ -356,6 +413,7 @@
       });
     }
     function prepare() {
+      if (wholeHouseOnly) return useWholeHouse();
       return attempt(() => {
         capture(); message = inventory.rooms.length
           ? `${inventory.rooms.length} rooms and ${inventory.openings.length} openings found. Geometry inventory only — no airflow analysis. Review the scenario inputs below.`
@@ -369,6 +427,13 @@
       let prepared = inputs.build(captured.inventory, captured.scene, project, draft(),
         session().preparedInputs.get(session().selected));
       if (useAreas) prepared = inputs.useOpeningAreas(prepared);
+      const estimate = session().weatherEstimates.get(session().selected);
+      if (estimate) {
+        if (estimate.sourceKey !== weatherSourceKey(project))
+          throw new Error('Site, saved weather or applied version changed. Refresh the weather-assisted estimate before running; stale forcing was not used.');
+        prepared = inputs.estimateWeather(prepared, captured.inventory, captured.scene, estimate,
+          session().preparedInputs.get(session().selected)?.weatherEstimate);
+      }
       replaceDraft(prepared.scenario);
       session().preparedInputs.set(session().selected, frozen(prepared));
       return prepared;
@@ -378,9 +443,91 @@
         const prepared = prepareHouse(capture(), useAreas);
         message = `Whole house selected: ${prepared.scenario.zones.length} rooms, ${prepared.scenario.links.length} links. ` +
           `${prepared.volumes.filter(row => row.volumeM3 !== null).length} plan-volume estimates; manual overrides retained. ` +
-          'Review remaining flow inputs, then Run scenario.';
+          (options.getWeatherEstimate ? 'Run prepares missing weather-assisted flow inputs together. Manual overrides are optional.'
+            : 'Review remaining flow inputs, then Run scenario.');
         buildPreview(); return prepared;
       });
+    }
+    async function estimateWeather(mode, terrain, acknowledged = false, envelopeMode = 'constant') {
+      let token;
+      try {
+        if (disposed) throw new Error('Airflow workbench is disposed.');
+        if (acknowledged !== true) throw new Error('Review and accept the weather, terrain and opening-loss assumptions first.');
+        const inputs = runtime.HomePlannerAirflowInputs;
+        if (!inputs?.estimateWeather || !inputs.terrains[terrain] || !options.getWeatherEstimate)
+          throw new Error('Weather-assisted transport or reviewed terrain is unavailable. Supply explicit scenario inputs instead.');
+        invalidate('Preparing a weather-assisted whole-house estimate. Previous scenario inputs are kept until a current response is verified.');
+        const captured = capture(), sourceKey = weatherSourceKey(project), scenarioKey = canonical(draft());
+        const projectId = project.id, selected = session().selected;
+        const saved = mode === 'saved' ? copy(project.environment?.weather ?? null) : null;
+        if (mode === 'saved' && !saved) throw new Error('No saved weather dataset. Import weather or explicitly fetch current Site weather.');
+        const sample = saved ? inputs.weatherRecord(saved) : undefined;
+        busy = true; weatherFetching = true; token = ++generation; notify();
+        const cancelled = new Promise((_, reject) => { rejectCancelled = reject; });
+        const timeout = new Promise((_, reject) => {
+          timer = (runtime.setTimeout || root.setTimeout)(() =>
+            reject(new Error('Weather input calculation timed out. Previous scenario inputs were kept.')), 30000);
+        });
+        const output = await Promise.race([options.getWeatherEstimate(mode, sample), cancelled, timeout]);
+        if (disposed || token !== generation) return null;
+        const latest = capture();
+        if (token !== generation || project.id !== projectId || selected !== session().selected ||
+            sourceKey !== weatherSourceKey(project) || scenarioKey !== canonical(draft()) ||
+            latest.inventory.physicalFingerprint !== captured.inventory.physicalFingerprint) return null;
+        if (mode === 'current' && !output?.weather)
+          throw new Error('Current weather calculation returned no wind/atmosphere record. Previous inputs were kept.');
+        const estimate = { ...copy(output), weather: mode === 'saved' ? saved : copy(output.weather),
+          terrain, envelopeMode, sourceMode: mode, acknowledged: true, sourceKey };
+        const previous = session().preparedInputs.get(selected);
+        const prepared = inputs.estimateWeather(inputs.build(captured.inventory, captured.scene, project, draft(), previous),
+          captured.inventory, captured.scene, estimate, previous?.weatherEstimate);
+        foundation().normalizeScenario(prepared.scenario);
+        clearTimer(); rejectCancelled = null; busy = false; weatherFetching = false;
+        replaceDraft(prepared.scenario);
+        session().weatherEstimates.set(selected, frozen(estimate));
+        session().preparedInputs.set(selected, frozen(prepared));
+        message = 'Weather inputs prepared with reviewed assumptions. Running all rooms on all floors; remaining unknowns stay visible.';
+        notify();
+        return await run();
+      } catch (cause) {
+        if (token !== undefined && (disposed || token !== generation)) return null;
+        clearTimer(); rejectCancelled = null; busy = false; weatherFetching = false;
+        error = cause.message || String(cause);
+        message = 'Weather-assisted estimate not applied. Previous scenario inputs were kept; no atmospheric or pressure fallback was generated.';
+        buildPreview(); notify(); return null;
+      }
+    }
+    async function runWithWeather(terrain = 'open', source = 'auto', refresh = false,
+      envelopeMode = wholeHouseOnly ? 'per-floor' : 'constant') {
+      try {
+        const captured = capture(), inputs = runtime.HomePlannerAirflowInputs;
+        if (!captured.inventory.rooms.length)
+          throw new Error('No current room geometry. Place rooms in Design; no weather request or airflow calculation was made.');
+        const value = inputs.build(captured.inventory, captured.scene, project, draft(),
+          session().preparedInputs.get(session().selected)).scenario;
+        const estimate = session().weatherEstimates.get(session().selected);
+        const missing = value.densityKgM3 == null || value.links.some(link => link.enabled !== false &&
+          [link.cd, link.freeAreaM2, link.pressurePa].some(number => number == null));
+        if (!refresh && (estimate && estimate.sourceKey === weatherSourceKey(project) && estimate.terrain === terrain &&
+            estimate.envelopeMode === envelopeMode &&
+            (source === 'auto' || estimate.sourceMode === source) ||
+            !estimate && !missing)) return run();
+        let mode = source, savedIssue = null;
+        if (source === 'auto') {
+          try {
+            inputs.weatherRecord(project.environment?.weather);
+            mode = 'saved';
+          } catch (cause) { mode = 'current'; savedIssue = cause.message; }
+        }
+        const output = await estimateWeather(mode, terrain, true, envelopeMode);
+        if (savedIssue && output) {
+          const prepared = session().preparedInputs.get(session().selected);
+          if (prepared) session().preparedInputs.set(session().selected, frozen({ ...copy(prepared),
+            issues: [...prepared.issues, { message: `Current Site weather used because saved weather was not applicable: ${savedIssue}` }] }));
+          notify();
+        }
+        return output;
+      } catch (cause) { error = cause.message || String(cause); buildPreview(); notify(); return null; }
     }
     async function run() {
       let token;
@@ -388,20 +535,20 @@
         if (disposed) throw new Error('Airflow workbench is disposed.');
         cancelWork();
         const captured = capture();
-        if (session().preparedInputs.has(session().selected)) prepareHouse(captured);
+        if (wholeHouseOnly || session().preparedInputs.has(session().selected)) prepareHouse(captured);
         const scenario = foundation().normalizeScenario(draft());
         const scenarioKey = canonical(scenario), projectId = project.id;
         if (!runtime.HomePlannerAirflowRunner?.createRunner)
           throw new Error('Airflow worker runner unavailable. Load planner-airflow-runner.js and enable Workers; there is no main-thread fallback.');
         if (!runner) runner = runtime.HomePlannerAirflowRunner.createRunner(runtime);
-        result = null; preview = null; error = ''; busy = true; token = ++generation;
-        message = 'Running an explicit selected-network pressure calculation in a worker…';
+        result = null; preview = null; windowStudy = null; error = ''; busy = true; token = ++generation;
+        message = `Running an explicit ${wholeHouseOnly ? 'whole-house' : 'selected-network'} pressure calculation in a worker…`;
         buildPreview(); notify();
         const timeoutMs = 120000;
         const timeout = new Promise((_, reject) => {
           timer = (runtime.setTimeout || root.setTimeout)(() => {
             if (token === generation) {
-              reject(new Error('Airflow worker timed out. Reduce the selected network or retry; no fallback result was generated.'));
+              reject(new Error('Airflow worker timed out. Review numerical field spacing or retry; no fallback result was generated.'));
               try { runner.cancel(); } catch (_) { /* Timeout already rejects. */ }
             }
           }, timeoutMs);
@@ -423,7 +570,7 @@
         const history = session().history;
         history.push({ id: nextId('snapshot'), result });
         if (history.length > HISTORY_LIMIT) history.shift();
-        message = result.status === 'converged' && result.balanced ? 'Converged selected-network result. Not CFD.'
+        message = result.status === 'converged' && result.balanced ? `Converged ${wholeHouseOnly ? 'whole-house' : 'selected-network'} result. Not CFD.`
           : result.status === 'blocked' ? 'Inputs needed before airflow can be calculated. Review Findings below.'
             : `${readableValue(result.status)}: diagnostic only — not a balanced ventilation assessment. Review Findings below.`;
         buildPreview(); notify(); return result;
@@ -432,6 +579,115 @@
         clearTimer(); rejectCancelled = null; busy = false; result = null; preview = null;
         error = cause.message || String(cause); message = 'No current result. Correct inputs or worker availability and run again.';
         buildPreview(); notify(); return null;
+      }
+    }
+    async function compareWindows(minimum=null,maximum=null) {
+      let token;
+      try{
+        sync();
+        if(!result?.balanced||result.status!=='converged')throw new Error('Run a balanced current whole-house scenario before comparing windows.');
+        if(disposed||busy)throw new Error('Finish or cancel the active study first.');
+        if(!runtime.HomePlannerBridge?.createController||!runtime.HomePlannerModel)
+          throw new Error('Shared command validation is unavailable; no window geometry was guessed.');
+        if(minimum!==null||maximum!==null)foundation().metrics.coverage(result,minimum,maximum);
+        const captured=capture(),source=copy(project),scenario=copy(draft()),scenarioKey=canonical(scenario),baseline=result;
+        const inputs=runtime.HomePlannerAirflowInputs,previous=session().preparedInputs.get(session().selected);
+        const estimate=session().weatherEstimates.get(session().selected);
+        const proposals=inputs.windowCandidates(captured.scene,runtime.HomePlannerModel);
+        if(!proposals.candidates.length)throw new Error('No open, physically hosted windows can be compared. Open intended windows explicitly and run again.');
+        if(!runner)runner=runtime.HomePlannerAirflowRunner.createRunner(runtime);
+        cancelWork();token=++generation;busy=true;error='';windowStudy=null;
+        const study={status:'running',minimumMps:minimum,maximumMps:maximum,
+          baselineFingerprint:baseline.provenance.inputFingerprint,rows:[],findings:proposals.findings,
+          assumptions:['Detached sampled same-host moves and 25%/50% width increases, validated through the existing Design command. No saved geometry is changed.',
+            'Same boundary inputs and weather sample as the baseline; manual aerodynamic-area and forcing overrides are retained.',
+            'Compare conditional potential-field coverage and network flow, not a guaranteed optimum, turbulent mixing or year-round comfort.',
+            'Offsets are measured from the oriented host wall start. Structural, regulatory, manufacturer and professional review remain necessary.']};
+        const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
+        const timeout=new Promise((_,reject)=>{
+          timer=(runtime.setTimeout||root.setTimeout)(()=>{
+            if(token===generation){reject(new Error('Window comparison exceeded its ten-minute budget; no completed recommendation study was published.'));runner.cancel();}
+          },600000);
+        });
+        let live=copy(source.legacy);
+        const detached=runtime.HomePlannerBridge.createController({
+          capture:()=>copy(live),restore:value=>{live=copy(value);},render:()=>{}
+        },runtime.HomePlannerModel);
+        const baselineCoverage=minimum!==null?foundation().metrics.coverage(baseline,minimum,maximum):[];
+        function summary(output,coverage){
+          const rooms=output.metrics.rooms,area=rooms.reduce((sum,room)=>sum+room.evaluatedAreaM2,0);
+          return {outsideLps:output.metrics.wholeHouse.directOutsideLps,
+            outdoorACH:output.metrics.wholeHouse.directOutsideACH,
+            t95Minutes:output.metrics.wholeHouse.t95AllRoomsMinutes,
+            dilutionStatus:output.metrics.status==='partial'?'unavailable':
+              rooms.some(room=>room.dilution?.limitation)?'no-replacement-path':'available',
+            evaluatedAreaM2:area,
+            coveragePct:coverage.length&&area>0?rooms.reduce((sum,room)=>sum+
+              (coverage.find(row=>row.zoneId===room.zoneId)?.withinPct||0)*room.evaluatedAreaM2,0)/area:null};
+        }
+        study.baseline=summary(baseline,baselineCoverage);
+        for(const [index,proposal] of proposals.candidates.entries()){
+          if(disposed||token!==generation)return null;
+          message=`Comparing window option ${index+1} of ${proposals.candidates.length} in a worker; Design remains unchanged.`;
+          notify();
+          let scene,candidateProject;
+          try{
+            detached.replaceProject(source);
+            detached.execute({type:'select-floor',id:proposal.openingRef.floorId});
+            detached.execute({type:'update-window',id:proposal.openingRef.entityId,
+              offsetM:proposal.offsetM,widthM:proposal.widthM});
+            candidateProject=detached.getProject();scene=detached.getDrawingScene();
+          }catch(cause){
+            study.rows.push({...proposal,status:'invalid-geometry',message:cause.message});
+            continue;
+          }
+          const candidateInventory=foundation().discover(scene);
+          let prepared=inputs.build(candidateInventory,scene,candidateProject,scenario,previous);
+          if(estimate)prepared=inputs.estimateWeather(prepared,candidateInventory,scene,estimate,previous?.weatherEstimate);
+          const output=await Promise.race([runner.run({scene,scenario:prepared.scenario,
+            expectedPhysicalFingerprint:candidateInventory.physicalFingerprint}),cancelled,timeout]);
+          if(disposed||token!==generation)return null;
+          const latest=capture();
+          if(token!==generation||project.id!==source.id||canonical(draft())!==scenarioKey||
+            latest.inventory.physicalFingerprint!==captured.inventory.physicalFingerprint)return null;
+          const row={...proposal,status:output.status,
+            operatingFreeAreaM2:output.links.find(link=>refKey(link.openingRef)===refKey(proposal.openingRef))?.effectiveAreaM2??null};
+          if(!output.balanced||output.status!=='converged'){
+            row.message='Candidate did not produce a balanced flow result; no improvement is asserted.';
+          }else{
+            const coverage=minimum!==null?foundation().metrics.coverage(output,minimum,maximum):[];
+            row.result=summary(output,coverage);
+            const sameArea=Math.abs(row.result.evaluatedAreaM2-study.baseline.evaluatedAreaM2)<1e-7&&
+              output.metrics.rooms.every(room=>Math.abs(room.evaluatedAreaM2-
+                (baseline.metrics.rooms.find(base=>base.zoneId===room.zoneId)?.evaluatedAreaM2??-1))<1e-7);
+            row.coverageDeltaPct=sameArea&&row.result.coveragePct!==null&&study.baseline.coveragePct!==null
+              ?row.result.coveragePct-study.baseline.coveragePct:null;
+            row.outdoorDeltaLps=row.result.outsideLps-study.baseline.outsideLps;
+            row.roomChanges=output.metrics.rooms.map(room=>{
+              const base=baseline.metrics.rooms.find(base=>base.zoneId===room.zoneId);
+              const candidateBand=coverage.find(item=>item.zoneId===room.zoneId)?.withinPct;
+              const baseBand=baselineCoverage.find(item=>item.zoneId===room.zoneId)?.withinPct;
+              return {roomRef:room.roomRef,outdoorDeltaLps:room.directOutsideLps-base.directOutsideLps,
+                coverageDeltaPct:Math.abs(room.evaluatedAreaM2-base.evaluatedAreaM2)<1e-7&&
+                  candidateBand!=null&&baseBand!=null?candidateBand-baseBand:null,
+                fieldStatus:room.fieldStatus,fieldMessage:room.fieldMessage,
+                t95Minutes:room.dilution?.t95Minutes??null,dilution:room.dilution};
+            });
+            row.message=!sameArea?'Field availability changed; coverage delta is not comparable. Inspect unavailable rooms.'
+              :row.coverageDeltaPct>0?'Increased sampled speed-band coverage under this scenario; review room-level trade-offs.'
+                :row.outdoorDeltaLps>1e-6?'Increased modelled outdoor inflow under this scenario; no coverage improvement is established.'
+                  :'No improvement established for this sample; a larger aperture or same-facade move is not guaranteed to improve flow.';
+          }
+          study.rows.push(row);
+        }
+        clearTimer();rejectCancelled=null;busy=false;study.status='complete';windowStudy=frozen(study);
+        message=`Compared ${study.rows.length} sampled window options. Current Design and baseline result are unchanged.`;
+        notify();return windowStudy;
+      }catch(cause){
+        if(token!==undefined&&(disposed||token!==generation))return null;
+        clearTimer();rejectCancelled=null;busy=false;windowStudy=null;error=cause.message||String(cause);
+        message='Window comparisons unavailable. Baseline evidence was not replaced by guessed improvements.';
+        notify();return null;
       }
     }
     function exportData(kind) {
@@ -443,7 +699,12 @@
         if (kind === 'scenario') { text = JSON.stringify(draft(), null, 2); mime = 'application/json'; }
         else {
           if (!result || busy) throw new Error('Run the current scenario before exporting current evidence.');
-          if (kind === 'json') { text = JSON.stringify(result, null, 2); mime = 'application/json'; }
+          if (kind === 'json') {
+            const evidence={...result,...(windowStudy?{windowStudy}:{})};
+            if(coverageBand)evidence.speedBandCoverage={...coverageBand,source:'User-selected exploratory speed target; not thermal-comfort compliance.',
+              rooms:foundation().metrics.coverage(result,coverageBand.minimumMps,coverageBand.maximumMps)};
+            text = JSON.stringify(evidence, null, 2); mime = 'application/json';
+          }
           else if (kind === 'csv') { text = csv(result); mime = 'text/csv;charset=utf-8'; }
           else if (kind === 'svg' && preview?.svg) { text = preview.svg; mime = 'image/svg+xml'; }
           else throw new Error('Choose JSON, CSV, or an available SVG preview.');
@@ -454,7 +715,41 @@
     }
     return {
       getState, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      sync, prepare, run, exportData, useWholeHouse,
+      sync, prepare, run, exportData, useWholeHouse, estimateWeather, runWithWeather, compareWindows,
+      setCoverageBand(minimumMps,maximumMps){
+        return attempt(()=>{
+          coverageBand=null;
+          if(minimumMps!==null&&maximumMps!==null){
+            if(!result)throw new Error('Run current airflow before recording coverage evidence.');
+            foundation().metrics.coverage(result,minimumMps,maximumMps);
+            coverageBand={minimumMps,maximumMps};
+          }
+          return true;
+        });
+      },
+      setDisplayFloor(id) {
+        return attempt(() => {
+          if (!project.floors.some(floor => floor.id === id)) throw new Error('Choose a registered display floor.');
+          displayFloorId = id; buildPreview(); return true;
+        });
+      },
+      openAll(kind) {
+        return attempt(() => {
+          const captured = capture();
+          if (!['door', 'window'].includes(kind)) throw new Error('Choose doors or windows.');
+          const candidates = inventory.openings.filter(opening => operationCommand(opening.kind) === `update-${kind}`);
+          const openings = candidates.filter(opening => captured.scene.scenes.find(floor => floor.floorId === opening.ref.floorId)
+            ?.walls.some(wall => wall.id === opening.wallRef?.entityId && !wall.removed &&
+              wall.openings.some(item => item.id === opening.ref.entityId)));
+          if (!openings.length) throw new Error(`No modeled ${kind}s are available in the current house.`);
+          if (!bridge.execute) throw new Error('Physical opening editing is unavailable.');
+          bridge.execute({ type: 'set-opening-operations', openings: openings.map(opening => copy(opening.ref)), openFraction: 1 });
+          sync(); message = `${openings.length} ${kind}s opened across all floors in one Undoable project edit. ` +
+            (openings.length !== candidates.length ? `${candidates.length - openings.length} unresolved ${kind}s could not be edited; repair their hosts in Design. ` : '') +
+            'Run whole-house airflow again; windows/doors alone do not guarantee through-flow.';
+          notify(); return true;
+        });
+      },
       useOpeningAreaEstimates() { return useWholeHouse(true); },
       useProjectWeather() {
         return attempt(() => {
@@ -468,7 +763,24 @@
         invalidate('Result cleared. Scenario inputs and inventory are retained; Run scenario to recalculate.');
         buildPreview(); notify();
       },
-      setDraft(patch) { return edit(value => Object.assign(value, patch)); },
+      setDraft(patch) {
+        const prepared = session().preparedInputs.get(session().selected);
+        const changed = edit(value => {
+          Object.assign(value, patch);
+          if (Object.hasOwn(patch, 'densityKgM3') && patch.densityKgM3 !== null && prepared?.weatherEstimate &&
+              !Object.hasOwn(patch, 'sources'))
+            value.sources = { ...(value.sources || {}), densityKgM3: 'User-supplied constant density override; document its applicable state.' };
+        });
+        if (changed && prepared?.weatherEstimate && Object.hasOwn(patch, 'densityKgM3')) {
+          const next = copy(prepared); next.weatherEstimate.densityManaged = false;
+          session().preparedInputs.set(session().selected, frozen(next)); notify();
+        }
+        return changed;
+      },
+      invalidateWeatherSelection() {
+        invalidate('Weather source or estimate assumptions changed. Run explicitly to update the whole-house estimate.');
+        buildPreview(); notify();
+      },
       replaceDraft(value) { return attempt(() => replaceDraft(value)); },
       selectScenario,
       addScenario(label = 'New scenario', clone = false) {
@@ -477,7 +789,9 @@
           const value = clone ? { ...copy(draft()), id: nextId('scenario'), label } : newScenario(label);
           const normalized = foundation().normalizeScenario(value), id = value.id;
           const prepared = clone && session().preparedInputs.get(session().selected);
+          const estimate = clone && session().weatherEstimates.get(session().selected);
           if (prepared) session().preparedInputs.set(id, frozen({ ...copy(prepared), scenario: normalized }));
+          if (estimate) session().weatherEstimates.set(id, estimate);
           session().drafts.set(id, normalized); selectScenario(id); return id;
         });
       },
@@ -488,7 +802,7 @@
           if (!session().drafts.has(id)) throw new Error('Scenario no longer exists.');
           if (session().drafts.size === 1) throw new Error('Keep at least one scenario.');
           if (session().selected === id) selectScenario([...session().drafts.keys()].find(key => key !== id));
-          session().drafts.delete(id); session().preparedInputs.delete(id); return true;
+          session().drafts.delete(id); session().preparedInputs.delete(id); session().weatherEstimates.delete(id); return true;
         });
       },
       importScenario(text, append = false) {
@@ -498,6 +812,7 @@
           if (!append) {
             const replaced = replaceDraft(value);
             session().preparedInputs.delete(session().selected);
+            session().weatherEstimates.delete(session().selected);
             return replaced;
           }
           if (session().drafts.size >= SCENARIO_LIMIT) throw new Error('Scenario limit reached; delete a session scenario first.');
@@ -541,7 +856,7 @@
           enabled: false, freeAreaM2: null, cd: null, pressurePa: null, openFraction: null, notes: null }));
       },
       updateLink(id, patch) {
-        return edit(value => {
+        const value = edit(value => {
           const link = value.links.find(item => item.id === id);
           if (!link) throw new Error('Link no longer exists.');
           if (Object.hasOwn(patch, 'freeAreaM2') && !Object.hasOwn(patch, 'notes') &&
@@ -549,6 +864,18 @@
             link.notes = 'User-supplied operating free-area override';
           Object.assign(link, patch);
         });
+        const prepared = session().preparedInputs.get(session().selected);
+        if (value && prepared && Object.hasOwn(patch, 'enabled')) {
+          const next = copy(prepared);
+          next.openingStates = (next.openingStates || []).filter(row => row.linkId !== id);
+          session().preparedInputs.set(session().selected, frozen(next)); notify();
+        }
+        if (value && prepared?.weatherEstimate && ['cd', 'pressurePa'].some(name => Object.hasOwn(patch, name))) {
+          const next = copy(prepared), row = next.weatherEstimate.links.find(row => row.id === id);
+          if (row) for (const name of ['cd', 'pressurePa']) if (Object.hasOwn(patch, name)) delete row[name];
+          session().preparedInputs.set(session().selected, frozen(next)); notify();
+        }
+        return value;
       },
       removeLink(id) {
         const value = edit(value => { value.links = value.links.filter(item => item.id !== id); });
@@ -572,12 +899,9 @@
           capture();
           const opening = lookup('openings', ref), value = numeric(fraction);
           if (value === null || value < 0 || value > 1) throw new Error('Modeled open fraction must be explicitly between 0 and 1.');
-          if (opening.ref.floorId !== project.activeFloorId)
-            throw new Error('Switch to this opening’s floor in Design before applying modeled operation. No hidden floor navigation is performed.');
           if (!bridge.execute || !operationCommand(opening.kind))
             throw new Error('This opening cannot be edited here. Use Design → Layout to edit its modeled operation.');
-          bridge.execute({ type: operationCommand(opening.kind),
-            id: opening.ref.entityId, openFraction: value });
+          bridge.execute({ type: 'set-opening-operations', openings: [copy(opening.ref)], openFraction: value });
           sync(); message = 'Modeled operation changed explicitly. Undo is available in Design. Review free area and run again.';
           return true;
         });
@@ -597,11 +921,12 @@
     };
   }
 
-  function mount(doc = root.document, runtime = doc?.defaultView || root, planner = runtime.HomePlanner) {
+  function mount(doc = root.document, runtime = doc?.defaultView || root, planner = runtime.HomePlanner, options = {}) {
+    const wholeHouseOnly = options.wholeHouseOnly === true;
     const host = doc?.getElementById('workspaceAirflow');
     if (!host || host.homePlannerAirflow) return host?.homePlannerAirflow || null;
     let controller;
-    try { controller = createController(planner, runtime); }
+    try { controller = createController(planner, runtime, options); }
     catch (cause) { host.textContent = cause.message; return null; }
     const el = (tag, text = '', className = '') => {
       const node = doc.createElement(tag); node.textContent = text; if (className) node.className = className; return node;
@@ -613,7 +938,7 @@
     const section = title => {
       const node = el('details'); node.append(el('summary', title)); return node;
     };
-    let fieldSerial = 0;
+    let fieldSerial = 0, speedMinimum = null, speedMaximum = null;
     function field(parent, label, value, callback, options = null, type = 'text', id = '', help = '') {
       const wrapper = el('label', label), input = el(options ? 'select' : 'input');
       input.id = id || `hp-airflow-field-${++fieldSerial}`; wrapper.htmlFor = input.id;
@@ -650,18 +975,47 @@
     const prepare = action('Prepare inventory', 'hp-airflow-prepare', () => {
       if (controller.prepare()) settings.open = true;
     });
-    const run = action('Run scenario', 'hp-airflow-run', () => controller.run());
+    let estimateTerrain = 'open', estimateSource = 'auto', estimateEnvelope = 'per-floor';
+    const weatherAssisted = wholeHouseOnly && typeof options.getWeatherEstimate === 'function';
+    const run = action(wholeHouseOnly ? 'Run whole-house airflow' : 'Run scenario', 'hp-airflow-run', () =>
+      weatherAssisted ? controller.runWithWeather(estimateTerrain, estimateSource, false, estimateEnvelope) : controller.run());
     const cancel = action('Cancel', 'hp-airflow-cancel', () => controller.cancel());
     const clear = action('Clear result', 'hp-airflow-clear', () => controller.clearResult());
-    const reviewInputs = action('Review scenario inputs', 'hp-airflow-inputs', () => {
+    const reviewInputs = action(weatherAssisted ? 'Review optional overrides' : 'Review scenario inputs', 'hp-airflow-inputs', () => {
       settings.open = true; settings.children[0].focus();
     });
     const status = el('p', '', 'hp-airflow-status'); status.id = 'hp-airflow-status'; status.setAttribute('role', 'status');
     const error = el('p', '', 'hp-airflow-error'); error.id = 'hp-airflow-error'; error.setAttribute('role', 'alert'); error.hidden = true;
-    toolbar.append(wholeHouse, prepare, run, cancel, clear, reviewInputs);
+    if (!wholeHouseOnly) toolbar.append(wholeHouse, prepare);
+    toolbar.append(run, cancel, clear, reviewInputs);
+    const openDoors = action('Open all doors', 'hp-airflow-open-doors', () => controller.openAll('door'));
+    const openWindows = action('Open all windows', 'hp-airflow-open-windows', () => controller.openAll('window'));
+    toolbar.append(openDoors, openWindows);
     const topFields = el('div', '', 'hp-airflow-top-fields');
+    const weatherSetup = el('div', '', 'hp-airflow-weather-setup');
+    if (weatherAssisted) {
+      weatherSetup.append(el('p', 'Run fills missing flow inputs using the latest complete saved weather, or explicitly fetches current weather at the applied Site. Fetch sends coordinates to Open-Meteo. Manual values and physical opening operation are retained.'),
+        el('p', 'Estimate presets: per-floor rectangular low-rise wind approximation, with step shelter, inter-floor interference and turbulence omitted; unscreened-orifice Cd 0.65; geometric opening areas; selected terrain and an assumed open-country weather reference. Wind only, not validated for stepped houses or calibrated CFD. By running, you accept the selected labelled assumptions.'));
+      const advanced = section('Weather source & estimate assumptions');
+      field(advanced, 'Weather source', estimateSource, value => { estimateSource = value; controller.invalidateWeatherSelection(); }, [
+        ['auto', 'Reuse saved weather; otherwise fetch current Site weather'],
+        ['saved', 'Latest complete saved record (not current weather)'],
+        ['current', 'Explicitly fetch current Site weather']
+      ], 'text', 'hp-airflow-weather-source');
+      field(advanced, 'Assumed site terrain (not inferred from location)', estimateTerrain, value => { estimateTerrain = value; controller.invalidateWeatherSelection(); },
+        Object.entries(runtime.HomePlannerAirflowInputs.terrains).map(([key, value]) => [key, value.label]),
+        'text', 'hp-airflow-weather-terrain');
+      field(advanced, 'Exterior wind-pressure method', estimateEnvelope, value => { estimateEnvelope = value; controller.invalidateWeatherSelection(); }, [
+        ['per-floor', 'Per-floor rectangular approximation (step effects omitted)'],
+        ['constant', 'Strict constant rectangular whole-building envelope']
+      ], 'text', 'hp-airflow-weather-envelope');
+      advanced.append(action('Refresh weather inputs & run', 'hp-airflow-weather-refresh', () =>
+        controller.runWithWeather(estimateTerrain, estimateSource, true, estimateEnvelope)));
+      weatherSetup.append(advanced);
+    }
     const scenarioSelect = field(topFields, 'Scenario', '', id => controller.selectScenario(id), [], 'text', 'hp-airflow-scenario');
-    const floorSelect = field(topFields, 'Preview floor', '', id => {
+    const floorSelect = field(topFields, wholeHouseOnly ? 'Display floor (analysis always includes all floors)' : 'Preview floor', '', id => {
+      if (wholeHouseOnly) return controller.setDisplayFloor(id);
       if (!planner?.execute) throw new Error('Floor navigation requires the project bridge.');
       planner.execute({ type: 'select-floor', id });
     }, [], 'text', 'hp-airflow-floor');
@@ -669,12 +1023,16 @@
     preview.setAttribute('role', 'region'); preview.setAttribute('aria-label', 'Airflow plan preview, with accessible result tables below');
     const displayStatus = el('p', '', 'hp-airflow-view-status'); displayStatus.id = 'hp-airflow-view-status';
     displayStatus.setAttribute('role', 'status');
+    const requiredInputs = el('div', '', 'hp-airflow-required-inputs');
+    requiredInputs.id = 'hp-airflow-required-inputs'; requiredInputs.hidden = true;
+    requiredInputs.setAttribute('role', 'status');
     const legend = el('p', '', 'hp-airflow-legend');
-    const settings = section('Scenario, rooms & opening inputs');
+    const settings = section(weatherAssisted ? 'Optional overrides: scenario, rooms & openings' : 'Scenario, rooms & opening inputs');
     const forms = el('div', '', 'hp-airflow-forms'); settings.append(forms);
     const findingsSection = section('Findings & limitations'), findings = el('ul');
     findingsSection.append(findings);
     const tablesSection = section('Room & opening result tables'), tables = el('div'); tablesSection.append(tables);
+    const metricsHost=el('div','','hp-airflow-metrics');
     const evidence = section('Compare scenarios & download evidence'), evidenceBody = el('div'); evidence.append(evidenceBody);
     const expert = section('Technical details — scenario JSON import / export');
     const jsonLabel = el('label', 'Scenario JSON (maximum 1,000,000 characters; replacement is atomic)');
@@ -689,9 +1047,18 @@
       const link = el('a', label); link.href = `?workspace=${workspace}&section=${sectionName}`;
       link.dataset.workspace = workspace; link.dataset.section = sectionName; links.append(link);
     }
-    host.replaceChildren(header, toolbar, topFields, status, error, displayStatus, preview, legend, settings,
-      findingsSection, tablesSection, evidence, expert, links);
-    let imageURL = null, downloadURLs = new Set(), lastSVG = null, formsKey = '', imageError = '', lastResult = null;
+    const layout = el('div', '', 'hp-airflow-study-layout');
+    const setup = el('aside', '', 'hp-airflow-study-setup');
+    setup.setAttribute('aria-label', 'Airflow scenario setup');
+    setup.append(settings);
+    const map = el('section', '', 'hp-airflow-study-map');
+    map.setAttribute('aria-label', 'Airflow preview and scenario controls');
+    map.append(toolbar, el('p', 'Canvas D / W buttons toggle modeled doors / windows. Green means open. These and Open all edit the physical project; Undo is available. Run again to recalculate airflow.', 'hp-airflow-input-help'),
+      weatherSetup, topFields, status, error, displayStatus, requiredInputs, preview, legend);
+    layout.append(setup, map);
+    host.replaceChildren(header, layout,
+      metricsHost, findingsSection, tablesSection, evidence, expert, links);
+    let imageURL = null, downloadURLs = new Set(), lastSVG = null, lastOpeningControls = '', formsKey = '', imageError = '', lastResult = null;
     function revokeDownloads() {
       for (const url of downloadURLs) runtime.URL.revokeObjectURL(url);
       downloadURLs.clear();
@@ -708,7 +1075,7 @@
         }, 1000);
       } catch (cause) { showError(`Download unavailable: ${cause.message}`); }
     }
-    function options(select, values, selected) {
+    function selectOptions(select, values, selected) {
       select.replaceChildren(...values.map(([value, label]) => {
         const option = el('option', label); option.value = value; return option;
       })); select.value = selected;
@@ -735,7 +1102,10 @@
             controller.deleteScenario(state.selectedScenarioId, true);
         }));
       field(controls, 'Air density (kg/m³) · blank = unknown', state.draft.densityKgM3,
-        value => controller.setDraft({ densityKgM3: numeric(value) }), null, 'number', '', inputHelp.densityKgM3);
+        value => controller.setDraft({ densityKgM3: numeric(value) }), null, 'number', '', wholeHouseOnly
+          ? weatherAssisted ? 'Run calculates a sourced PsychroLib density from complete weather. This optional constant override is not measured indoor density.'
+            : 'Enter a documented positive constant air density in kg/m³. Saved wind or location alone does not supply this value.'
+          : inputHelp.densityKgM3);
       field(controls, 'Scenario notes / assumptions', state.draft.notes,
         value => controller.setDraft({ notes: value.trim() || null }));
       field(controls, 'Calculate a 2D potential-flow velocity estimate', state.draft.planField?.enabled === true,
@@ -749,22 +1119,24 @@
       for (const name of ['densityKgM3', 'freeAreaM2', 'cd', 'pressurePa', 'openFraction'])
         field(sources, `${inputNames[name]} source`, state.draft.sources?.[name], value =>
           controller.setDraft({ sources: { ...(state.draft.sources || {}), [name]: value.trim() || null } }));
-      forms.append(controls, sources, el('h3', 'Selected rooms'));
+      forms.append(controls, sources, el('h3', wholeHouseOnly ? 'Whole-house rooms' : 'Selected rooms'));
       if (state.projectWeather) {
         const weather = section('Project wind reference');
         weather.append(el('p', state.projectWeather.message),
           action('Use project weather reference', 'hp-airflow-project-weather', () => controller.useProjectWeather()));
         forms.append(weather);
       }
-      const roomChoices = [['', 'Choose an exact room on any floor'], ...(state.inventory?.rooms || [])
-        .filter(room => !state.draft.zones.some(zone => refKey(zone.room) === refKey(room.ref)))
-        .map(room => [refKey(room.ref), labelRef(room.ref, state)])];
-      let roomChoice = '';
-      field(forms, 'Room to add', '', value => { roomChoice = value; }, roomChoices);
-      forms.append(action('Add room', 'hp-airflow-add-room', () => {
-        if (!roomChoice) return showError('Choose a room first; prepare inventory if the list is empty.');
-        const [floorId, entityId] = JSON.parse(roomChoice); controller.addRoom({ floorId, entityId });
-      }));
+      if (!wholeHouseOnly) {
+        const roomChoices = [['', 'Choose an exact room on any floor'], ...(state.inventory?.rooms || [])
+          .filter(room => !state.draft.zones.some(zone => refKey(zone.room) === refKey(room.ref)))
+          .map(room => [refKey(room.ref), labelRef(room.ref, state)])];
+        let roomChoice = '';
+        field(forms, 'Room to add', '', value => { roomChoice = value; }, roomChoices);
+        forms.append(action('Add room', 'hp-airflow-add-room', () => {
+          if (!roomChoice) return showError('Choose a room first; prepare inventory if the list is empty.');
+          const [floorId, entityId] = JSON.parse(roomChoice); controller.addRoom({ floorId, entityId });
+        }));
+      }
       for (const zone of state.draft.zones) {
         const row = el('fieldset', '', 'hp-airflow-fields');
         row.append(el('legend', labelRef(zone.room, state)));
@@ -772,13 +1144,15 @@
           value => controller.updateZone(zone.id, { volumeM3: numeric(value) }), null, 'number', '', inputHelp.volumeM3);
         field(row, 'Volume source / note', zone.volumeSource,
           value => controller.updateZone(zone.id, { volumeSource: value.trim() || null }));
-        const refs = [['', 'Unknown / missing room'], ...(state.inventory?.rooms || [])
-          .map(room => [refKey(room.ref), labelRef(room.ref, state)])];
-        field(row, 'Exact room reference', refKey(zone.room), value => {
-          const ref = value ? JSON.parse(value) : null;
-          controller.updateZone(zone.id, { room: ref ? { floorId: ref[0], entityId: ref[1] } : null });
-        }, refs);
-        row.append(action('Remove room (retain links for repair)', '', () => controller.removeZone(zone.id)));
+        if (!wholeHouseOnly) {
+          const refs = [['', 'Unknown / missing room'], ...(state.inventory?.rooms || [])
+            .map(room => [refKey(room.ref), labelRef(room.ref, state)])];
+          field(row, 'Exact room reference', refKey(zone.room), value => {
+            const ref = value ? JSON.parse(value) : null;
+            controller.updateZone(zone.id, { room: ref ? { floorId: ref[0], entityId: ref[1] } : null });
+          }, refs);
+          row.append(action('Remove room (retain links for repair)', '', () => controller.removeZone(zone.id)));
+        }
         forms.append(row);
       }
       forms.append(el('h3', 'Selected opening links'), el('p',
@@ -787,17 +1161,20 @@
       if (state.preparedInputs) forms.append(
         action('Use geometric opening areas (estimate)', 'hp-airflow-plan-areas', () => controller.useOpeningAreaEstimates()),
         el('p', 'Optional upper-bound areas from the current opening size and fraction; not verified aerodynamic free areas. Supplied values are preserved.'));
-      let openingChoice = '';
-      field(forms, 'Known opening to add', '', value => { openingChoice = value; }, [
-        ['', 'Choose a known physical opening'], ...(state.inventory?.openings || [])
-          .filter(opening => opening.adjacencyStatus === 'known' &&
-            !state.draft.links.some(link => refKey(link.opening) === refKey(opening.ref)))
-          .map(opening => [refKey(opening.ref), `${labelRef(opening.ref, state, 'openings')} (${opening.kind})`])
-      ]);
-      forms.append(action('Add opening link', 'hp-airflow-add-opening', () => {
-        if (!openingChoice) return showError('Choose a known opening first. Unknown adjacency cannot be assumed exterior.');
-        const [floorId, entityId] = JSON.parse(openingChoice); controller.addOpening({ floorId, entityId });
-      }), action('Add explicit manual connection', 'hp-airflow-add-manual', () => controller.addManual()));
+      if (!wholeHouseOnly) {
+        let openingChoice = '';
+        field(forms, 'Known opening to add', '', value => { openingChoice = value; }, [
+          ['', 'Choose a known physical opening'], ...(state.inventory?.openings || [])
+            .filter(opening => opening.adjacencyStatus === 'known' &&
+              !state.draft.links.some(link => refKey(link.opening) === refKey(opening.ref)))
+            .map(opening => [refKey(opening.ref), `${labelRef(opening.ref, state, 'openings')} (${opening.kind})`])
+        ]);
+        forms.append(action('Add opening link', 'hp-airflow-add-opening', () => {
+          if (!openingChoice) return showError('Choose a known opening first. Unknown adjacency cannot be assumed exterior.');
+          const [floorId, entityId] = JSON.parse(openingChoice); controller.addOpening({ floorId, entityId });
+        }));
+      }
+      forms.append(action('Add explicit manual connection', 'hp-airflow-add-manual', () => controller.addManual()));
       const allEndpoints = [['', 'Choose endpoint explicitly'], ['outside', 'Outside'],
         ...state.draft.zones.map(zone => [zone.id, labelRef(zone.room, state)])];
       for (const link of state.draft.links) {
@@ -840,8 +1217,8 @@
             if (runtime.confirm?.(`Change physical modeled operation from ${plain(current)} to ${nextFraction || 'unknown'}? This edits the project for every scenario. It does not derive free area.`))
               controller.applyOperation(link.opening, nextFraction, true);
           });
-          apply.disabled = !opening || opening.ref.floorId !== state.floorId || !operationCommand(opening.kind) || !planner?.execute;
-          operation.append(apply, el('p', 'Different floor or unsupported opening? Use Design / Layout on its exact floor; then prepare and review again.'));
+          apply.disabled = !opening || !operationCommand(opening.kind) || !planner?.execute;
+          operation.append(apply, el('p', 'This edits the exact opening on its own floor without changing the active Design floor. Undo is available. Unsupported or unresolved openings need repair in Design.'));
           row.append(operation);
         } else {
           row.append(el('p', 'Manual intent only: no shaft, penetration, containment or buoyancy is inferred. All anchor coordinates are absolute site-local metres.'));
@@ -898,14 +1275,19 @@
       showError([...new Set([state.error, state.previewError, imageError].filter(Boolean))].map(text => readableMessage(text, state)).join(' '));
       run.disabled = state.busy; cancel.disabled = !state.busy; prepare.disabled = state.busy;
       wholeHouse.disabled = state.busy;
+      openDoors.disabled = state.busy || !planner?.execute;
+      openWindows.disabled = state.busy || !planner?.execute;
       clear.disabled = !state.result && !state.busy;
       host.setAttribute('aria-busy', String(state.busy));
-      options(scenarioSelect, state.scenarios.map(item => [item.id, item.label]), state.selectedScenarioId);
-      options(floorSelect, state.floors.map(item => [item.id, item.name]), state.floorId);
+      selectOptions(scenarioSelect, state.scenarios.map(item => [item.id, item.label]), state.selectedScenarioId);
+      selectOptions(floorSelect, state.floors.map(item => [item.id, item.name]), state.floorId);
       const svg = state.preview?.svg || null;
-      if (svg !== lastSVG) {
+      const openingControls = canonical([state.busy, (state.inventory?.openings || [])
+        .map(opening => [opening.ref, opening.operation.openFraction])]);
+      const focusedOpening = doc.activeElement?.dataset?.openingKey;
+      if (svg !== lastSVG || openingControls !== lastOpeningControls) {
         if (imageURL) runtime.URL.revokeObjectURL(imageURL);
-        imageURL = null; imageError = ''; lastSVG = svg; preview.replaceChildren();
+        imageURL = null; imageError = ''; lastSVG = svg; lastOpeningControls = openingControls; preview.replaceChildren();
         if (svg) {
           const failed = message => {
             imageError = `Plan image unavailable: ${message}. Use the result tables below, then Prepare inventory to retry.`;
@@ -920,7 +1302,29 @@
               : state.result ? 'Symbolic airflow opening directions on this floor. Read exact signed results in the tables below.'
               : 'Prepared room and opening inventory. No flow has been calculated and no flow arrows are shown.';
             image.addEventListener('error', () => { if (preview.contains(image)) failed('the SVG could not load'); });
-            preview.append(image);
+            const canvas = el('div', '', 'hp-airflow-opening-canvas');
+            canvas.setAttribute('style', `--airflow-plan-ratio:${state.preview.planAspectRatio || 1040/820}`);
+            canvas.append(image);
+            for (const row of state.preview?.operationTargets || []) {
+              const opening = state.inventory?.openings.find(opening => refKey(opening.ref) === refKey(row.openingRef));
+              if (!row.planPoint || !opening || !operationCommand(opening.kind)) continue;
+              const isOpen = opening.operation.openFraction > 0;
+              const label = `${isOpen ? 'Close' : 'Open'} ${labelRef(opening.ref, state, 'openings')} (edits project; Undo available)`;
+              const button = action(opening.kind === 'window' ? 'W' : 'D', '', () =>
+                controller.applyOperation(opening.ref, isOpen ? 0 : 1, true));
+              button.className = 'hp-airflow-opening-control';
+              button.dataset.openingKey = refKey(opening.ref);
+              button.setAttribute('style', `left:${row.planPoint.x * 100}%;top:${row.planPoint.y * 100}%`);
+              button.title = label; button.setAttribute('aria-label', label);
+              button.setAttribute('aria-pressed', String(isOpen)); button.disabled = state.busy;
+              canvas.append(button);
+            }
+            preview.append(canvas);
+            if (focusedOpening) {
+              const replacement = Array.from(canvas.querySelectorAll('button'))
+                .find(button => button.dataset.openingKey === focusedOpening);
+              replacement?.focus();
+            }
           } catch (cause) { failed(cause.message); }
         }
       }
@@ -932,12 +1336,138 @@
       if (!state.result) revokeDownloads();
       renderForms(state);
       findings.replaceChildren();
-      for (const finding of visibleFindings(state)) findings.append(el('li', finding));
+      const currentFindings = visibleFindings(state);
+      for (const finding of currentFindings) findings.append(el('li', finding));
+      requiredInputs.replaceChildren();
+      requiredInputs.hidden = state.result?.status !== 'blocked';
+      if (!requiredInputs.hidden) {
+        const needed = currentFindings.filter(message => message.startsWith('Needed to run'));
+        const list = el('ul');
+        for (const message of needed.slice(0, 5)) list.append(el('li', message.replace(/^Needed to run — /, '')));
+        requiredInputs.append(el('strong', 'No velocity heatmap: required physical inputs are missing or invalid.'), list,
+          el('p', needed.length > 5 ? `${needed.length} inputs need review across the house. All are listed in Findings & limitations below.`
+            : 'The plan shows geometry only, not zero airflow. Supply these inputs and run again.'),
+          action('Review required flow inputs', 'hp-airflow-review-required', () => {
+            settings.open = true; settings.children[0].focus(); findingsSection.open = true;
+          }));
+      }
       if (state.result && state.result !== lastResult && (!state.result.balanced || state.result.planField?.status === 'unavailable')) {
         findingsSection.open = true; settings.open = true;
       }
       lastResult = state.result;
-      tables.replaceChildren();
+      const expandedRooms = new Set([...metricsHost.querySelectorAll('details')]
+        .filter(node => node.dataset.roomKey && node.open).map(node => node.dataset.roomKey));
+      tables.replaceChildren();metricsHost.replaceChildren();
+      if(state.result?.metrics?.rooms.length){
+        const metrics=state.result.metrics,summary=metrics.wholeHouse;
+        const metricsSection=section('Coverage, ventilation & ideal dilution');
+        metricsSection.open=true;
+        metricsSection.append(el('p',`Whole-house outdoor inflow: ${plain(summary.directOutsideLps)} L/s · ${plain(summary.directOutsideACH)} outdoor ACH. Internal transfer is not counted as outdoor air.`),
+          el('p','Choose your exploratory speed band to calculate area coverage. There is no universal optimal-home speed threshold; temperature, humidity, activity and occupant control also matter. The field is depth-averaged, not occupant-height comfort evidence.'));
+        const targets=el('div','','hp-airflow-fields');
+        field(targets,'Exploratory minimum speed (m/s)',speedMinimum,value=>{
+          speedMinimum=numeric(value);controller.setCoverageBand(speedMinimum,speedMaximum);
+        },null,'number','hp-airflow-coverage-min');
+        field(targets,'Exploratory maximum speed (m/s)',speedMaximum,value=>{
+          speedMaximum=numeric(value);controller.setCoverageBand(speedMinimum,speedMaximum);
+        },null,'number','hp-airflow-coverage-max');
+        metricsSection.append(targets);
+        let coverage=[];
+        if(speedMinimum!==null&&speedMaximum!==null){
+          try{
+            if(!runtime.HomePlannerAirflow?.metrics?.coverage)throw new Error('Local coverage calculator is unavailable; reload the analysis assets.');
+            coverage=runtime.HomePlannerAirflow.metrics.coverage(state.result,speedMinimum,speedMaximum);
+          }catch(cause){metricsSection.append(el('p',cause.message,'hp-airflow-error'));}
+        }
+        const selected=metrics.rooms.map(room=>({...room,coverage:coverage.find(row=>row.zoneId===room.zoneId)}));
+        const area=selected.reduce((sum,room)=>sum+room.evaluatedAreaM2,0);
+        const total=selected.reduce((sum,room)=>sum+(room.usableAreaM2||0),0);
+        metricsSection.append(el('p',`Field-evaluated usable area: ${plain(total?100*area/total:null)}%. Unavailable areas are unknown, never zero speed or passing coverage.`));
+        if(coverage.length)metricsSection.append(el('p',`Whole-house selected-band coverage over evaluated area: ${plain(area?selected.reduce((sum,room)=>sum+(room.coverage.withinPct||0)*room.evaluatedAreaM2,0)/area:null)}%. Band: ${speedMinimum}–${speedMaximum} m/s; user-selected exploratory target, not a standard.`));
+        metricsSection.append(el('h3','Ideal multizone dilution reference — not actual full flushing'),
+          ...metrics.assumptions.map(text=>el('p',text)),
+          el('p','Seven days is a calculation horizon, not a recommended airing duration. No solved inflow means no replacement in this steady reference, even if it is run for longer. Repeated names with different R keys identify separate modelled spaces, not duplicate rows.'),
+          el('p',`All rooms reach 95% removal in this reference: ${metrics.status==='partial'?'Unavailable — see metric finding':
+            metrics.rooms.some(room=>room.dilution?.limitation)?'Not achievable with current flows — some zones have no replacement inflow or outdoor-air supply path':
+              summary.t95AllRoomsMinutes===null?'Not reached within seven days':`${plain(summary.t95AllRoomsMinutes)} minutes`}.`),
+          ...metrics.findings.map(finding=>el('p',finding.message,'hp-airflow-error')));
+        metricsSection.append(el('h3','Room details'),
+          el('p','Expand a room for its ventilation, coverage, dilution and numerical evidence. Each section contains only that room; whole-house summaries remain above.'));
+        for (const room of selected) {
+          const label = labelRef(room.roomRef, state);
+          const detail = section(`${label} — airflow details`);
+          detail.dataset.roomKey = refKey(room.roomRef);
+          detail.open = expandedRooms.has(detail.dataset.roomKey);
+          const zone = state.result.zoneResults.find(row => row.id === room.zoneId);
+          const model = state.result.planField?.rooms.find(row => row.zoneId === room.zoneId);
+          const values = [
+            ['Outdoor air (L/s)', room.directOutsideLps],
+            ['Transfer air (L/s)', room.transferInflowLps],
+            ['Outdoor ACH (1/h)', room.directOutsideACH],
+            ['Field-evaluated area (%)', room.evaluatedAreaPct],
+            ['Within chosen band (%)', room.coverage?.withinPct ?? (coverage.length ? 'Unavailable field' : 'Choose speed band')],
+            ['Below band (%)', room.coverage?.belowPct], ['Above band (%)', room.coverage?.abovePct],
+            ['Area-weighted mean (m/s)', room.meanSpeedMps], ['P10 (m/s)', room.p10SpeedMps],
+            ['P50 (m/s)', room.p50SpeedMps], ['P90 (m/s)', room.p90SpeedMps],
+            ['Field limitation', room.fieldMessage ? readableMessage(room.fieldMessage, state) : room.fieldStatus],
+            ['90% removal (minutes)', dilutionTime(room.dilution, 90)],
+            ['95% removal (minutes)', dilutionTime(room.dilution, 95)],
+            ['99% removal (minutes)', dilutionTime(room.dilution, 99)],
+            ['Dilution explanation', dilutionReason(room.dilution)],
+            ['Excess remaining at seven days (%)', room.dilution?.remainingPctAtHorizon]
+          ];
+          if (zone) values.push(
+            ['Clear volume (m³)', zone.volumeM3], ['Pressure (Pa)', zone.pressurePa],
+            ['Pressure gauge', zone.gauge || state.result.components.find(component => component.zoneIds.includes(zone.id))?.gauge],
+            ['Inflow (m³/s)', zone.inflowM3s], ['Outflow (m³/s)', zone.outflowM3s],
+            ['Residual (m³/s)', zone.netOutflowM3s], ['Mass residual (kg/s)', zone.massResidualKgS],
+            ['No active connections', zone.sealed], ['Only one connection', zone.deadEnd],
+            ['Connected to outside', zone.connectedToOutside]);
+          if (model) values.push(['Usable area (m²)', model.usableAreaM2],
+            ['Uniform model depth (m)', model.modelDepthM]);
+          detail.append(table(`${label} — ventilation, coverage & ideal dilution`,
+            [['Metric', row => row[0]], ['Value', row => row[1]]], values));
+          metricsSection.append(detail);
+        }
+        const improve=section('Test window position & size improvements');
+        improve.append(el('p','Explicitly compare detached same-wall position and width options with the current solved forcing. This does not edit Design, fetch new weather, open windows, or guarantee an optimal home. Choose a speed band above for coverage comparisons; without it, only ventilation and ideal dilution metrics are compared.'));
+        const compare=action('Compare window improvements','hp-airflow-compare-windows',()=>controller.compareWindows(speedMinimum,speedMaximum));
+        compare.disabled=state.busy||!state.result.balanced;
+        improve.append(compare);
+        if(state.windowStudy){
+          improve.open=true;
+          const study=state.windowStudy;
+          improve.append(el('p',study.minimumMps===null?'No speed target supplied for this study; no coverage gain is asserted.'
+            :`This completed comparison used the exploratory ${study.minimumMps}–${study.maximumMps} m/s band.`),
+            ...study.assumptions.map(text=>el('p',text)));
+          const rows=study.rows.slice().sort((a,b)=>(b.coverageDeltaPct??-Infinity)-(a.coverageDeltaPct??-Infinity)||
+            (b.outdoorDeltaLps??-Infinity)-(a.outdoorDeltaLps??-Infinity));
+          improve.append(table('Sampled window options — compared to the unchanged baseline, not automatically applied',[
+            ['Window',row=>labelRef(row.openingRef,state,'openings')],['Change',row=>row.kind],
+            ['Offset from host start (m)',row=>row.offsetM],['Width (m)',row=>row.widthM],['Height (m)',row=>row.heightM],
+            ['Geometric area (sq ft)',row=>row.grossAreaSqFt],['Operating free area used (m²)',row=>row.operatingFreeAreaM2],
+            ['Outdoor inflow gain (L/s)',row=>row.outdoorDeltaLps],['Coverage gain (percentage points)',row=>row.coverageDeltaPct??'Not comparable / target absent'],
+            ['All rooms 95% dilution (minutes)',row=>!row.result||row.result.dilutionStatus==='unavailable'?'Unavailable':
+              row.result.dilutionStatus==='no-replacement-path'?'Not achievable — no replacement-air path':
+                row.result.t95Minutes??'Not reached within seven days'],
+            ['Status / trade-off',row=>row.message||row.status]
+          ],rows));
+          const skipped=el('ul');
+          for(const finding of study.findings)skipped.append(el('li',`${labelRef(finding.openingRef,state,'openings')}: ${finding.message}`));
+          improve.append(skipped);
+          for(const row of rows.filter(row=>row.roomChanges)){
+            const rooms=section(`${labelRef(row.openingRef,state,'openings')} · ${row.kind} · ${plain(row.widthM)} m wide at ${plain(row.offsetM)} m — all-room trade-offs`);
+            rooms.append(table('Room-level conditional changes',[
+              ['Room',room=>labelRef(room.roomRef,state)],['Outdoor inflow change (L/s)',room=>room.outdoorDeltaLps],
+              ['Coverage change (percentage points)',room=>room.coverageDeltaPct??'Unavailable / target absent'],
+              ['95% reference dilution (minutes)',room=>dilutionTime(room.dilution,95)],
+              ['Field limitation',room=>room.fieldMessage?readableMessage(room.fieldMessage,state):room.fieldStatus]
+            ],row.roomChanges));improve.append(rooms);
+          }
+        }
+        metricsSection.append(improve);
+        metricsHost.append(metricsSection);
+      }
       if (state.inventory) {
         const roomRows = (state.preview?.roomRows || state.result?.zoneResults ||
           state.inventory.rooms.map(room => ({ ...room, roomRef: room.ref }))).map(row => {
@@ -957,8 +1487,9 @@
             : 'Unavailable — see Findings');
         tables.append(el('p', state.result
           ? `${plain(state.result.status)} · ${state.result.balanced ? 'Balanced selected network' : state.result.status === 'blocked' ? 'No flow calculated' : 'DIAGNOSTIC ONLY — not balanced'}`
-          : 'Not run — inventory only. Select rooms and supply inputs before calculating.'),
-          table('Rooms — Direct outside inflow ACH; not complete fresh-air delivery or a mixing estimate.', [
+          : wholeHouseOnly ? 'Not run — whole-house inventory. Review explicit flow inputs before calculating.'
+            : 'Not run — inventory only. Select rooms and supply inputs before calculating.'),
+          ...(!state.result?.metrics?.rooms.length ? [table('Rooms — Direct outside inflow ACH; not complete fresh-air delivery or a mixing estimate.', [
             ['Plan key', row => row.shortKey], ['Room', row => labelRef(row.roomRef, state)],
             ['Selected', row => row.selected ?? !!row.solverId],
             ['Clear volume (m³)', row => row.volumeM3 ?? (row.selected ? 'Needed to run' : 'Not supplied')], ['Pressure (Pa)', row => metric(row, 'pressurePa')],
@@ -970,7 +1501,7 @@
             ['Residual (m³/s)', row => metric(row, 'netOutflowM3s')], ['Mass residual (kg/s)', row => metric(row, 'massResidualKgS')],
             ['No active connections', row => row.sealed], ['Only one connection', row => row.deadEnd],
             ['Connected to outside', row => row.connectedToOutside]
-          ], roomRows),
+          ], roomRows)] : []),
           table('Links — signed flow relative to authored from → to orientation', [
             ['Plan key', row => row.shortKey], ['Opening / connection', row => row.openingRef ? labelRef(row.openingRef, state, 'openings') : 'Manual connection'],
             ['From', row => endpointLabel(row.from, state)], ['To', row => endpointLabel(row.to, state)], ['State', row => row.state],
@@ -984,10 +1515,10 @@
             ['x velocity estimate (m/s)', row => row.velocityMps.x], ['y velocity estimate (m/s)', row => row.velocityMps.y],
             ['Speed estimate (m/s)', row => row.speedMps], ['Conservation residual (m³/s)', row => row.conservationResidualM3s]
           ], state.preview?.fieldRows || state.result.planField.cells),
-          table('2D room model depths — declared volume divided by actual usable area', [
+          ...(!state.result.metrics?.rooms.length ? [table('2D room model depths — declared volume divided by actual usable area', [
             ['Room', row => labelRef(row.roomRef, state)], ['Usable area (m²)', row => row.usableAreaM2],
             ['Uniform model depth (m)', row => row.modelDepthM], ['Field status', row => row.status], ['Reason', row => row.message ? readableMessage(row.message, state) : 'No reported limitation']
-          ], state.result.planField.rooms));
+          ], state.result.planField.rooms)] : []));
         }
       } else tables.append(el('p', 'No current numerical result. Prepare inventory and run an explicit scenario.'));
       evidenceBody.replaceChildren();
@@ -1037,7 +1568,9 @@
       if (imageURL) runtime.URL.revokeObjectURL(imageURL);
       imageURL = null; revokeDownloads(); delete host.homePlannerAirflow; host.replaceChildren();
     };
-    host.homePlannerAirflow = controller; render(controller.getState()); return controller;
+    host.homePlannerAirflow = controller;
+    if (wholeHouseOnly) controller.prepare();
+    render(controller.getState()); return controller;
   }
   return { createController, mount, numeric, csvCell, csv, IMPORT_LIMIT };
 });

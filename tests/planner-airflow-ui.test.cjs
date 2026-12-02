@@ -23,12 +23,13 @@ function projectFixture() {
   project.legacy = copy(project.floors[0].legacy); project.doorEdits = {}; project.windowEdits = {};
   return project;
 }
-function setup({ pending = false, subscribed = true, timers = false } = {}) {
+function setup({ pending = false, subscribed = true, timers = false, wholeHouseOnly = false, ...options } = {}) {
   const planner = controllerFor(projectFixture()), requests = [], captures = [], calls = { cancel: 0, dispose: 0 };
   const bridge = { ...planner, subscribe: subscribed ? planner.subscribe : undefined,
     getDrawingScene() { const value = planner.getDrawingScene(); captures.push(value); return value; } };
   const jobs = new Map(); let timerId = 0;
   const runtime = { Blob, HomePlannerAirflow: A, HomePlannerAirflowDisplay: Display, HomePlannerAirflowInputs: Inputs,
+    HomePlannerBridge:require('../planner-bridge.js'),HomePlannerModel:require('../planner-model.js'),
     HomePlannerAirflowRunner: { createRunner() {
       return {
         run(input) {
@@ -43,7 +44,7 @@ function setup({ pending = false, subscribed = true, timers = false } = {}) {
   if (timers) Object.assign(runtime, {
     setTimeout(fn) { jobs.set(++timerId, fn); return timerId; }, clearTimeout(id) { jobs.delete(id); }
   });
-  const ui = UI.createController(bridge, runtime);
+  const ui = UI.createController(bridge, runtime, { wholeHouseOnly, ...options });
   return { ui, planner, bridge, runtime, requests, captures, calls, jobs };
 }
 function author(ui) {
@@ -63,6 +64,60 @@ function resolve(request) {
   request.resolve(A.run(request.input.scene, request.input.scenario,
     { expectedPhysicalFingerprint: request.input.expectedPhysicalFingerprint }));
 }
+test('explicit window comparisons use detached shared commands and retain all floors, baseline, overrides and project',async()=>{
+  const {ui,planner,requests}=setup({wholeHouseOnly:true});
+  ui.useWholeHouse(true);
+  ui.setDraft({densityKgM3:1.2,links:ui.getState().draft.links.map((link,index)=>({
+    ...link,cd:.6,pressurePa:index===0?12:0}))});
+  const baseline=await ui.run(),before=planner.exportProject(),draftBefore=ui.getState().draft;
+  assert.equal(baseline.status,'converged',ui.getState().error);
+  const study=await ui.compareWindows(.1,.3);
+  assert.ok(study,ui.getState().error);
+  assert.equal(study.status,'complete');
+  ui.setCoverageBand(.1,.3);
+  assert.ok(study.rows.some(row=>row.result),'At least one geometrically valid sampled rerun');
+  assert.ok(study.rows.some(row=>row.kind==='resize'&&row.outdoorDeltaLps>0),'An enlarged tracked aperture changes the actual network flow, not just the label');
+  assert.ok(study.rows.filter(row=>row.kind==='move'&&row.result).every(row=>Math.abs(row.outdoorDeltaLps)<1e-8),
+    'Same-host movement with identical surface forcing does not invent a network-flow gain');
+  assert.ok(study.rows.some(row=>row.status==='invalid-geometry'),'Invalid sampled geometry is visible, not silently clamped');
+  assert.equal(planner.exportProject(),before);
+  assert.deepEqual(ui.getState().result,baseline);
+  assert.deepEqual(ui.getState().draft,draftBefore);
+  for(const request of requests.slice(1)){
+    assert.equal(request.input.scenario.zones.length,baseline.scenario.zones.length);
+    assert.equal(request.input.scenario.densityKgM3,1.2);
+    assert.ok(request.input.scenario.links.every(link=>link.cd===.6));
+  }
+  const evidence=JSON.parse(await ui.exportData('json').blob.text());
+  assert.deepEqual(evidence.windowStudy,study);
+  assert.equal(evidence.speedBandCoverage.minimumMps,.1);
+  assert.equal(evidence.speedBandCoverage.rooms.length,baseline.zoneResults.length);
+  ui.setDisplayFloor('upper');assert.deepEqual(ui.getState().windowStudy,study);
+  ui.setDraft({densityKgM3:1.21});assert.equal(ui.getState().windowStudy,null);
+  ui.dispose();
+});
+test('window worker cancellation, scenario edits and inactive-floor replacement reject late comparison publication',async()=>{
+  for(const change of ['cancel','draft','inactive-floor']){
+    const {ui,planner,requests}=setup({wholeHouseOnly:true,pending:true,timers:true});
+    ui.useWholeHouse(true);
+    ui.setDraft({densityKgM3:1.2,links:ui.getState().draft.links.map((link,index)=>({...link,cd:.6,pressurePa:index===0?12:0}))});
+    const running=ui.run();resolve(requests[0]);await running;
+    const comparing=ui.compareWindows(.1,.3);
+    assert.ok(requests.length>1,'The first valid candidate reaches the worker');
+    if(change==='cancel')ui.cancel();
+    if(change==='draft')ui.setDraft({densityKgM3:1.21});
+    if(change==='inactive-floor'){
+      const next=copy(planner.getProject()),floor=next.floors.find(floor=>floor.id==='upper');
+      floor.wallHeightM+=.1;floor.legacy.context.cfg.ceilingHeight=floor.wallHeightM;
+      planner.importProject(JSON.stringify(next));
+    }
+    assert.equal(await comparing,null,change);
+    resolve(requests.at(-1));await Promise.resolve();
+    assert.equal(ui.getState().windowStudy,null,change);
+    assert.equal(ui.getState().busy,false,change);
+    ui.dispose();
+  }
+});
 test('mount/controller construction and navigation do no discovery or analysis; explicit prepare captures once', () => {
   const { ui, planner, captures, requests } = setup();
   assert.deepEqual(ui.getState().draft.zones, []); assert.deepEqual(ui.getState().draft.links, []);
@@ -106,7 +161,8 @@ test('closed modeled operation blocks, cannot scenario override; explicit confir
   assert.equal(ui.applyOperation(entry, 1, true), true);
   assert.equal((await ui.run()).status, 'converged');
   planner.execute({ type: 'select-floor', id: 'upper' });
-  assert.equal(ui.applyOperation(entry, .5, true), null); assert.match(ui.getState().error, /Switch/);
+  assert.equal(ui.applyOperation(entry, .5, true), true);
+  assert.equal(planner.getProject().activeFloorId, 'upper');
   assert.equal(ui.getState().floorId, 'upper'); ui.dispose();
 });
 test('exact physical adjacency, disabled missing links and room removal retain repairable references', async () => {
@@ -354,7 +410,11 @@ test('native mounted form controls, idempotency, preview priority, labels, draft
   assert.equal(ui, host.homePlannerAirflow); assert.equal(UI.mount(document), ui);
   assert.equal(captures.length, 0);
   const byId = id => document.getElementById(`hp-airflow-${id}`);
-  assert.ok(host.children.indexOf(byId('preview')) < host.children.indexOf(find(host, node => node.tagName === 'DETAILS')));
+  const layout = find(host, node => node.className === 'hp-airflow-study-layout');
+  assert.equal(layout.children[0].className, 'hp-airflow-study-setup');
+  assert.equal(layout.children[1].className, 'hp-airflow-study-map');
+  assert.ok(find(layout.children[0], node => node.tagName === 'DETAILS'));
+  assert.ok(find(layout.children[1], node => node === byId('preview')));
   assert.equal(byId('status').attributes.role, 'status');
   byId('prepare').click(); assert.equal(captures.length, 1);
   const changeLabel = (label, value, checked = false) => {
@@ -533,6 +593,51 @@ function ordinaryText(node) {
   if (node.tagName === 'DETAILS' && node.children[0]?.textContent.startsWith('Technical details')) return '';
   return [node.textContent, ...node.children.map(ordinaryText)].join('\n');
 }
+test('same-named spaces have distinct plan keys and zero dilution shows its cause, not just seven days',async()=>{
+  const state=setup();state.ui.dispose();
+  const original=state.bridge.getDrawingScene;
+  state.bridge.getDrawingScene=()=>{
+    const scene=copy(original());
+    scene.scenes[0].rooms.slice(0,2).forEach(room=>{room.label='Passage';});
+    return scene;
+  };
+  const {document,host,find}=documentFor(state.bridge,state.runtime);
+  const ui=UI.mount(document,document.defaultView,state.bridge,{wholeHouseOnly:true});
+  ui.useWholeHouse(true);
+  ui.setDraft({densityKgM3:1.2,links:ui.getState().draft.links.map(link=>({...link,cd:.6,pressurePa:0}))});
+  const result=await ui.run();assert.equal(result.status,'converged',ui.getState().error);
+  const details=host.querySelectorAll('details').filter(node=>node.dataset.roomKey);
+  const labels=details.map(node=>node.children[0].textContent);
+  assert.equal(details.length,result.metrics.rooms.length,'One detail section per analysed room');
+  assert.equal(new Set(labels).size,labels.length,'No indistinguishable row labels');
+  const passages=labels.filter(label=>label.includes('Passage'));
+  assert.equal(passages.length,2);
+  assert.ok(passages.every(label=>/R\d+/.test(label)));
+  for(const detail of details){
+    assert.equal(detail.open,false,'Room details are initially collapsed');
+    const tables=detail.querySelectorAll('table');
+    assert.equal(tables.length,1,'One room-specific table, not repeated whole-house tables');
+    assert.equal(tables[0].children[1].children[0].children.length,2,'Metric/value columns');
+    const rows=tables[0].children[2].children;
+    assert.equal(rows.filter(row=>row.children[0].textContent==='Outdoor ACH (1/h)').length,1);
+    assert.equal(rows.find(row=>row.children[0].textContent==='95% removal (minutes)').children[1].textContent,
+      'No dilution — zero solved inflow');
+    assert.match(ordinaryText(detail),/Zero solved inflow/);
+    for(const other of labels.filter(label=>label!==detail.children[0].textContent))
+      assert.ok(!ordinaryText(detail).includes(other),'Other rooms are not repeated in this section');
+  }
+  for(const title of ['Rooms —','Room ventilation and','Source-free, perfectly mixed','2D room model depths'])
+    assert.ok(!find(host,node=>node.tagName==='TABLE'&&node.children[0]?.textContent.startsWith(title)),
+      `No duplicate ${title} table`);
+  details[0].open=true;
+  ui.setCoverageBand(0,.5);
+  const refreshed=host.querySelectorAll('details').filter(node=>node.dataset.roomKey);
+  assert.equal(refreshed[0].open,true,'Expanded room survives presentation updates');
+  assert.equal(refreshed[1].open,false);
+  assert.equal(state.requests.length,1,'Presentation updates do not rerun airflow');
+  assert.equal(result.zoneResults.length,result.inventory.rooms.length);
+  ui.dispose();
+});
 
 test('blocked mounted findings are actionable once per input, name rooms and retain original evidence privately', async () => {
   const state = setup(); state.ui.dispose();
@@ -679,5 +784,245 @@ test('explicit run refreshes whole-house plan estimates, but never overwrites ma
   assert.ok(!result.findings.some(item => item.code === 'missing-volume'));
   assert.equal(requests.length, 1);
   assert.equal(planner.exportProject(), before);
+  ui.dispose();
+});
+
+test('native whole-house run includes every floor even after partial import or new scenario, with explicit missing inputs', async () => {
+  const { ui, planner, requests } = setup({ wholeHouseOnly: true }), before = planner.exportProject();
+  const result = await ui.run();
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.scenario.zones.length, result.inventory.rooms.length);
+  assert.deepEqual(new Set(result.scenario.zones.map(zone => zone.room.floorId)), new Set(['ground', 'upper']));
+  assert.ok(result.findings.some(finding => finding.code === 'missing-density'));
+  assert.ok(result.findings.some(finding => finding.code === 'missing-pressurePa'));
+  assert.ok(result.scenario.links.every(link => link.cd === null && link.pressurePa === null && link.freeAreaM2 === null));
+  const partial = { ...result.scenario, zones: result.scenario.zones.slice(0, 1), links: [] };
+  ui.importScenario(JSON.stringify(partial));
+  assert.equal((await ui.run()).scenario.zones.length, result.inventory.rooms.length);
+  ui.addScenario();
+  assert.equal((await ui.run()).scenario.zones.length, result.inventory.rooms.length);
+  assert.equal(requests.length, 3);
+  assert.equal(planner.exportProject(), before);
+  ui.dispose();
+});
+
+test('native whole-house display-floor selection retains running and published snapshots without physical navigation', async () => {
+  const { ui, planner, requests, calls } = setup({ pending: true, wholeHouseOnly: true });
+  ui.prepare(); ui.useOpeningAreaEstimates();
+  ui.setDraft({ densityKgM3: 1.2, links: ui.getState().draft.links.map(link => ({ ...link, cd: .6, pressurePa: 0 })) });
+  const before = planner.exportProject(), draft = ui.getState().draft;
+  const pending = ui.run();
+  ui.setDisplayFloor('upper');
+  assert.equal(ui.getState().busy, true);
+  assert.equal(calls.cancel, 0);
+  resolve(requests[0]);
+  const result = await pending;
+  assert.equal(result.status, 'converged');
+  assert.equal(result.zoneResults.length, result.inventory.rooms.length);
+  assert.equal(ui.getState().preview.floorId, 'upper');
+  ui.setDisplayFloor('ground');
+  assert.equal(ui.getState().result, result);
+  assert.deepEqual(ui.getState().draft, draft);
+  assert.equal(requests.length, 1);
+  assert.equal(planner.exportProject(), before);
+  assert.equal(ui.setDisplayFloor('unknown'), null);
+  ui.dispose();
+});
+
+test('native mounting exposes input review but no room-selection or inventory setup requirement', () => {
+  const state = setup(); state.ui.dispose();
+  const { document, host } = documentFor(state.bridge, state.runtime);
+  const before = state.planner.exportProject();
+  const ui = UI.mount(document, document.defaultView, state.bridge, { wholeHouseOnly: true });
+  for (const id of ['whole-house', 'prepare', 'add-room', 'add-opening'])
+    assert.equal(document.getElementById(`hp-airflow-${id}`), undefined);
+  assert.doesNotMatch(ordinaryText(host), /Room to add|Exact room reference|Remove room|Choose a room first/);
+  assert.equal(document.getElementById('hp-airflow-run').textContent, 'Run whole-house airflow');
+  assert.equal(ui.getState().draft.zones.length, ui.getState().inventory.rooms.length);
+  assert.equal(state.requests.length, 0);
+  assert.equal(state.planner.exportProject(), before);
+  ui.dispose();
+});
+
+test('native whole-house pending runs reject active and inactive geometry edits and explicit cancellation', async () => {
+  const { ui, bridge, requests } = setup({ pending: true, wholeHouseOnly: true });
+  const original = bridge.getDrawingScene;
+  const pending = ui.run();
+  bridge.getDrawingScene = () => {
+    const scene = copy(original()); scene.scenes[1].wallHeightM *= 1.5; return scene;
+  };
+  ui.sync(); resolve(requests[0]);
+  assert.equal(await pending, null);
+  const rerun = ui.run(); resolve(requests[1]);
+  const result = await rerun;
+  const room = result.inventory.rooms.find(room => room.ref.floorId === 'upper');
+  assert.ok(Math.abs(result.scenario.zones.find(zone => refKeyForTest(zone.room) === refKeyForTest(room.ref)).volumeM3
+    - room.usableAreaM2 * original().scenes[1].wallHeightM * 1.5) < 1e-9);
+  const cancelled = ui.run(); ui.cancel(); resolve(requests[2]);
+  assert.equal(await cancelled, null);
+  assert.equal(ui.getState().result, null);
+  ui.dispose();
+});
+
+function refKeyForTest(ref) { return JSON.stringify([ref.floorId, ref.entityId]); }
+
+test('blocked native map names missing physical inputs beside the preview, not only below it', async () => {
+  const state = setup(); state.ui.dispose();
+  const { document, host, find } = documentFor(state.bridge, state.runtime);
+  const ui = UI.mount(document, document.defaultView, state.bridge, { wholeHouseOnly: true });
+  await ui.run();
+  const needed = document.getElementById('hp-airflow-required-inputs');
+  assert.ok(needed, 'Blocked preview needs inline missing-input guidance.');
+  assert.equal(needed.hidden, false);
+  const text = ordinaryText(needed);
+  assert.match(text, /No velocity heatmap.*inputs are missing/i);
+  assert.match(text, /air density/i);
+  assert.match(text, /operating free area/i);
+  assert.match(text, /discharge coefficient/i);
+  assert.match(text, /pressure forcing/i);
+  const map = find(host, node => node.className === 'hp-airflow-study-map');
+  assert.ok(map.children.indexOf(needed) < map.children.indexOf(document.getElementById('hp-airflow-preview')));
+  ui.clearResult();
+  assert.equal(needed.hidden, true);
+  ui.dispose();
+});
+
+const currentWeather = () => ({
+  densityKgM3: 1.18, densitySource: 'PsychroLib fixture, known supplied state',
+  weather: { id: 'fixture-model', kind: 'current-model',
+    units: { temperatureC: 'C', rhPct: '%', pressurePa: 'Pa', windSpeedMps: 'm/s', windFromDeg: 'deg' },
+    source: { label: 'Mocked regional model', windReferenceHeightM: 10 },
+    records: [{ timestamp: '2026-09-17T12:00:00Z', temperatureC: 25, rhPct: 60, pressurePa: 100000,
+      windSpeedMps: 4, windFromDeg: 0, missing: [] }] }
+});
+test('whole-house opening actions change exact floor records in one Undo step without navigation or analysis', async () => {
+  const { ui, planner, requests } = setup({ wholeHouseOnly: true });
+  ui.prepare();
+  const before = planner.exportProject(), active = planner.getProject().activeFloorId;
+  const revision = planner.getProject().revision;
+  assert.equal(ui.openAll('door'), true, ui.getState().error);
+  assert.equal(planner.getProject().revision, revision + 1);
+  assert.equal(planner.getProject().activeFloorId, active);
+  assert.equal(requests.length, 0);
+  assert.ok(ui.getState().inventory.openings.filter(opening => ['hinged', 'sliding'].includes(opening.kind))
+    .every(opening => opening.operation.openFraction === 1));
+  planner.undo();
+  const original = JSON.parse(before), restored = JSON.parse(planner.exportProject());
+  for (const name of ['doorEdits', 'windowEdits', 'floors', 'legacy']) assert.deepEqual(restored[name], original[name]);
+  assert.equal(ui.openAll('window'), true, ui.getState().error);
+  assert.ok(ui.getState().inventory.openings.filter(opening => opening.kind === 'window')
+    .every(opening => opening.operation.openFraction === 1));
+  const unchanged = planner.exportProject();
+  assert.throws(() => planner.execute({ type: 'set-opening-operations', openFraction: 0,
+    openings: [entry, { floorId: 'missing', entityId: 'missing' }] }), /host.*missing/);
+  assert.equal(planner.exportProject(), unchanged, 'mixed valid and invalid batch is atomic');
+  ui.dispose();
+});
+test('native one Run action retrieves weather, fills estimates and computes all floors without asking for rooms or manual flow inputs', async () => {
+  const lookups = [];
+  const { ui, planner, requests } = setup({ wholeHouseOnly: true,
+    getWeatherEstimate: async mode => { lookups.push(mode); return currentWeather(); } });
+  const before = planner.exportProject();
+  ui.prepare();
+  assert.equal(lookups.length, 0);
+  const output = await ui.runWithWeather();
+  assert.equal(output?.status, 'converged', ui.getState().error);
+  assert.deepEqual(lookups, ['current']);
+  assert.equal(output.scenario.zones.length, 6);
+  assert.ok(output.flowResults.some(row => Math.abs(row.m3s) > 1e-5));
+  assert.equal(planner.exportProject(), before);
+  const source = output.scenario.sources.pressurePa;
+  assert.match(source, /Per-floor rectangular approximation/);
+  ui.setDisplayFloor('upper');
+  assert.equal(requests.length, 1); assert.equal(lookups.length, 1);
+  const second = await ui.runWithWeather();
+  assert.equal(second.status, 'converged'); assert.equal(lookups.length, 1);
+  assert.equal(second.scenario.sources.pressurePa, source);
+  const strict = await ui.runWithWeather('open', 'auto', false, 'constant');
+  assert.equal(strict.status, 'converged');
+  assert.equal(lookups.length, 2, 'changing the pressure method must not reuse the old managed estimate');
+  assert.match(strict.scenario.sources.pressurePa, /Strict constant rectangular/);
+  ui.dispose();
+});
+test('current weather failure and timeout preserve draft inputs; Clear, cancellation, edits and applied-source changes reject late responses', async () => {
+  const failures = [
+    async () => { throw new Error('Provider unavailable'); },
+    async () => ({ ...currentWeather(), densityKgM3: null }),
+  ];
+  for (const getWeatherEstimate of failures) {
+    const { ui, requests } = setup({ wholeHouseOnly: true, getWeatherEstimate });
+    ui.prepare(); const before = ui.getState().draft;
+    assert.equal(await ui.runWithWeather(), null);
+    assert.deepEqual(ui.getState().draft, before); assert.equal(requests.length, 0);
+    assert.ok(ui.getState().error); ui.dispose();
+  }
+  for (const change of ['clear', 'cancel', 'draft', 'source', 'display', 'timeout']) {
+    let complete, contextKey = 'applied-1';
+    const { ui, requests, jobs } = setup({ wholeHouseOnly: true, timers: true,
+      getWeatherContextKey: () => contextKey,
+      getWeatherEstimate: () => new Promise(resolve => { complete = resolve; }) });
+    ui.prepare(); const before = ui.getState().draft;
+    const running = ui.runWithWeather();
+    assert.equal(ui.getState().busy, true);
+    if (change === 'clear') ui.clearResult();
+    if (change === 'cancel') ui.cancel();
+    if (change === 'draft') ui.setDraft({ densityKgM3: 1.15 });
+    if (change === 'source') { contextKey = 'applied-2'; ui.sync(); }
+    if (change === 'display') ui.setDisplayFloor('upper');
+    if (change === 'timeout') [...jobs.values()][0]();
+    complete(currentWeather());
+    const output = await running;
+    if (change === 'display') {
+      assert.equal(output.status, 'converged', ui.getState().error);
+      assert.equal(ui.getState().floorId, 'upper');
+    } else {
+      assert.equal(output, null); assert.equal(requests.length, 0);
+      assert.equal(ui.getState().busy, false);
+      assert.deepEqual(ui.getState().draft, change === 'draft' ? { ...before, densityKgM3: 1.15 } : before);
+    }
+    ui.dispose();
+  }
+});
+test('saved complete weather is reused with supplied-input density and source changes invalidate computed weather-forcing', async () => {
+  let weatherCalls = 0;
+  const { ui, planner } = setup({ wholeHouseOnly: true, getWeatherEstimate: async (mode, sample) => {
+    weatherCalls++; assert.equal(mode, 'saved'); assert.equal(sample.timestamp, '2026-09-17T12:00:00Z');
+    return { densityKgM3: 1.18, densitySource: 'PsychroLib saved fixture' };
+  } });
+  const project = JSON.parse(planner.exportProject());
+  project.environment.weather = currentWeather().weather;
+  planner.importProject(JSON.stringify(project));
+  ui.prepare();
+  const output = await ui.runWithWeather();
+  assert.equal(output?.status, 'converged', ui.getState().error);
+  assert.equal(weatherCalls, 1);
+  const changed = JSON.parse(planner.exportProject());
+  changed.environment.weather.records[0].windSpeedMps = 7;
+  planner.importProject(JSON.stringify(changed));
+  assert.equal(ui.getState().result, null);
+  assert.equal(await ui.run(), null);
+  assert.match(ui.getState().error, /stale forcing was not used/);
+  assert.equal((await ui.runWithWeather()).status, 'converged');
+  assert.equal(weatherCalls, 2);
+  ui.dispose();
+});
+
+test('deliberate same-value weather-input overrides become manual, retain documented intent and no longer rederive', async () => {
+  const { ui, planner } = setup({ wholeHouseOnly: true, getWeatherEstimate: async () => currentWeather() });
+  ui.prepare(); await ui.runWithWeather();
+  const state = ui.getState(), exterior = state.draft.links.find(link => [link.from, link.to].includes('outside'));
+  ui.setDraft({ densityKgM3: state.draft.densityKgM3 });
+  ui.updateLink(exterior.id, { pressurePa: exterior.pressurePa, cd: exterior.cd });
+  assert.match(ui.getState().draft.sources.densityKgM3, /User-supplied/);
+  const changed = JSON.parse(planner.exportProject());
+  changed.building.wallHeightM = 3.3;
+  changed.legacy.context.cfg.ceilingHeight = 3.3;
+  changed.floors[0].wallHeightM = 3.3; changed.floors[0].legacy = copy(changed.legacy);
+  planner.importProject(JSON.stringify(changed));
+  const output = await ui.runWithWeather();
+  assert.equal(output.status, 'converged', ui.getState().error);
+  const link = output.scenario.links.find(row => row.id === exterior.id);
+  assert.equal(link.pressurePa, exterior.pressurePa); assert.equal(link.cd, exterior.cd);
+  assert.equal(output.scenario.densityKgM3, state.draft.densityKgM3);
   ui.dispose();
 });

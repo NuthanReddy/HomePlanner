@@ -1,8 +1,8 @@
 # Supplied clearance and door-sweep geometry
 
 Checked **17 Sep 2026**. Read the [applicability sources](sources.md),
-[circulation/components](../../../../docs/circulation-and-components.md) and
-[electrical measurement contract](../../../../docs/electrical-planning.md).
+[circulation/components](../../../../docs/design/circulation-and-components.md) and
+[electrical measurement contract](../../../../docs/disciplines/electrical/electrical-planning.md).
 Every dimensional target below is **synthetic and user-supplied**, not an ADA,
 Indian, medical or universal ergonomic threshold.
 

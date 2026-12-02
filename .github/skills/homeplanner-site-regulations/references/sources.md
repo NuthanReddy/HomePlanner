@@ -32,12 +32,12 @@ and current official amendments; do not treat the OCR alone as certified law.
 
 ## Parent rules and local interpretation
 
-The repository's `docs\regulatory-basis.md` links the parent G.O.Ms.No.168 and
+The repository's `docs\site\regulatory-basis.md` links the parent G.O.Ms.No.168 and
 other publication sources. Its current tables intentionally retain specified
 2012 cells and disclose amendment limitations. Read those qualifications and the
 actual `index.html` calculation branches.
 
-`docs\plot-geometry.md` distinguishes buildable envelope, net property and
+`docs\site\plot-geometry.md` distinguishes buildable envelope, net property and
 area deductions. `README-prohibited-properties.md` documents source reports,
 OCR/cache behavior and the limits of interpreting property-list results.
 

@@ -301,7 +301,11 @@ test('mount is idempotent, keeps outer guidance, short frontmatter, native contr
   assert.equal(host.lightController, ui); assert.equal(host.homePlannerLight, ui); assert.ok(outer.children.includes(guidance));
   const byId = id => document.getElementById(`light-${id}`);
   assert.equal(byId('status').attributes.role, 'status');
-  assert.ok(host.children.indexOf(byId('viewport')) < host.children.indexOf(find(host, node => node.tagName === 'DETAILS' && node.children[0].textContent.includes('Study inputs'))));
+  const layout = find(host, node => node.className === 'light-study-layout');
+  assert.equal(layout.children[0].className, 'light-study-setup');
+  assert.equal(layout.children[1].className, 'light-study-map');
+  assert.ok(find(layout.children[0], node => node.tagName === 'DETAILS' && node.children[0].textContent.includes('Study inputs')));
+  assert.ok(find(layout.children[1], node => node === byId('viewport')));
   byId('prepare').click();
   const change = (id, value) => { const input = byId(id); input.value = value; input.dispatch('change'); return input; };
   change('room', JSON.stringify(['ground', 'ground:living'])); byId('add-room').click();
@@ -433,6 +437,183 @@ test('whole-house sky access uses every current room and floor without repeated 
   ui.dispose();
 });
 
+test('whole-house numerical grid fits only identified budgets, discloses resolution and retains tiny fragments', async () => {
+  const s = setup(); s.ui.dispose();
+  const requests = [];
+  const bridge = { ...s.bridge, getDrawingScene() {
+    const drawing = copy(s.bridge.getDrawingScene()), room = drawing.scenes[0].rooms[0];
+    room.usableRegions = [{ ...room.rect, w: .01, h: .01 }];
+    return drawing;
+  } };
+  s.runtime.HomePlannerLightRunner.createRunner = () => ({
+    async run(input) {
+      requests.push(input);
+      if (input.config.workplanes[0].spacingM < 1)
+        throw new RangeError('Study ray/comparison/mask budget exceeded before execution; no truncation.');
+      return L.run(input.scene, input.config);
+    }, cancel() {}, dispose() {}
+  });
+  const ui = UI.createController(bridge, s.runtime), before = s.planner.exportProject();
+  const result = await ui.runWholeHouse();
+  assert.ok(result, ui.getState().error);
+  assert.deepEqual(requests.map(input => input.config.workplanes[0].spacingM), [.5, .75, 1]);
+  assert.ok(result.config.workplanes.every(plane => plane.spacingM === 1));
+  assert.equal(result.config.workplanes.length, result.inventory.rooms.length);
+  assert.match(ui.getState().message, /1 m.*grid.*limited spatial resolution/i);
+  const tiny = result.sensors.filter(sensor => sensor.room.entityId === requests[0].scene.scenes[0].rooms[0].id);
+  assert.ok(tiny.length);
+  assert.ok(Math.abs(tiny.reduce((area, sensor) => area + sensor.areaWeightM2, 0) - .0001) < 1e-10);
+  requests.length = 0;
+  await ui.runWholeHouse();
+  assert.deepEqual(requests.map(input => input.config.workplanes[0].spacingM), [.5, .75, 1]);
+  assert.equal(s.planner.exportProject(), before);
+  ui.dispose();
+});
+
+test('whole-house fitting is bounded and never retries physical, worker or custom-grid failures', async () => {
+  const budget = 'Study ray/comparison/mask budget exceeded before execution; no truncation.';
+  for (const [message, name, wholeHouse, count] of [
+    [budget, 'RangeError', true, 7], [budget, 'RangeError', false, 1],
+    ['Receiver scenes must share the projected site-local plot and heading.', 'RangeError', true, 1],
+    [budget, 'Error', true, 1], ['Worker failed to load.', 'Error', true, 1]
+  ]) {
+    const s = setup(); s.ui.dispose(); let runs = 0;
+    s.runtime.HomePlannerLightRunner.createRunner = () => ({
+      async run() { runs++; const error = new Error(message); error.name = name; throw error; },
+      cancel() {}, dispose() {}
+    });
+    const ui = UI.createController(s.bridge, s.runtime);
+    if (!wholeHouse) author(ui);
+    const original = ui.getState().draft, before = s.planner.exportProject();
+    assert.equal(await (wholeHouse ? ui.runWholeHouse() : ui.run()), null);
+    assert.equal(runs, count);
+    assert.equal(ui.getState().result, null);
+    assert.match(ui.getState().error, count === 7 ? /all rooms.*budget.*4 m/i : new RegExp(message.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    if (!wholeHouse) assert.deepEqual(ui.getState().draft, original);
+    assert.equal(s.planner.exportProject(), before);
+    ui.dispose();
+  }
+});
+
+test('cancel or physical replacement during whole-house budget preparation cannot start another grid', async () => {
+  for (const change of ['cancel', 'clear', 'physical']) {
+    const s = setup(); s.ui.dispose(); let reject, runs = 0;
+    s.runtime.HomePlannerLightRunner.createRunner = () => ({
+      run() { runs++; return new Promise((_, fail) => { reject = fail; }); },
+      cancel() {}, dispose() {}
+    });
+    const ui = UI.createController(s.bridge, s.runtime), pending = ui.runWholeHouse();
+    if (change === 'cancel') ui.cancel();
+    else if (change === 'clear') ui.clearResult();
+    else {
+      const next = JSON.parse(s.planner.exportProject());
+      next.windowEdits['ground:living-window'] = { openFraction: .2 };
+      s.planner.importProject(JSON.stringify(next));
+    }
+    reject(new RangeError('Study ray/comparison/mask budget exceeded before execution; no truncation.'));
+    assert.equal(await pending, null);
+    assert.equal(runs, 1);
+    assert.equal(ui.getState().result, null);
+    assert.ok(ui.getState().draft.workplanes.every(plane => plane.spacingM === .5));
+    ui.dispose();
+  }
+});
+
+test('new unresolved floor evidence revokes an otherwise identical completed physical snapshot', async () => {
+  const s = setup();
+  assert.ok(await s.ui.runWholeHouse());
+  const original = s.bridge.getDrawingScene;
+  s.bridge.getDrawingScene = () => {
+    const drawing = copy(original());
+    drawing.diagnostics.push({ code: 'missing-geometry', ownerId: 'new-floor' });
+    return drawing;
+  };
+  assert.equal(s.ui.sync(), true);
+  assert.equal(s.ui.getState().result, null);
+  assert.equal(s.events.at(-1).detail.stale, true);
+  s.ui.dispose();
+});
+
+test('native whole-house-only mount omits room selection and calculates all floors', async () => {
+  const s = setup(); s.ui.dispose();
+  const before = s.planner.exportProject();
+  const { document } = documentFor(s.bridge, s.runtime);
+  const ui = UI.mount(document, document.defaultView, s.bridge, { wholeHouseOnly: true });
+  assert.equal(document.getElementById('light-input-section-rooms'), undefined);
+  assert.equal(document.getElementById('light-add-room'), undefined);
+  assert.equal(document.getElementById('light-run'), undefined);
+  const result = await ui.runWholeHouse();
+  assert.notEqual(result.status, 'blocked');
+  assert.equal(result.config.workplanes.length, result.inventory.rooms.length);
+  assert.equal(new Set(result.config.workplanes.map(plane => plane.room.floorId)).size, 2);
+  assert.equal(s.planner.exportProject(), before);
+  ui.dispose();
+});
+
+test('blocked whole-house map names physical findings instead of asking for room selection', async () => {
+  const s = setup(); s.ui.dispose();
+  const bridge = { ...s.bridge, getDrawingScene() {
+    const drawing = copy(s.bridge.getDrawingScene());
+    drawing.scenes[0].walls[0].heightM = null;
+    return drawing;
+  } };
+  const { document } = documentFor(bridge, s.runtime);
+  const ui = UI.mount(document, document.defaultView, bridge, { wholeHouseOnly: true });
+  const result = await ui.runWholeHouse();
+  assert.equal(result.status, 'blocked');
+  assert.match(ui.getState().displayStatus.message, /wall is missing dimensions/i);
+  assert.doesNotMatch(ui.getState().displayStatus.message, /Select rooms|select a room/);
+  assert.equal(document.getElementById('light-reading-guide').open, true);
+  assert.equal(document.getElementById('light-input-section-rooms'), undefined);
+  ui.dispose();
+});
+
+test('whole-house study blocks actual model-level enclosure errors after a saved layout edit', async () => {
+  const s = setup();
+  const edited = JSON.parse(s.planner.exportProject());
+  const placed = edited.legacy.context.plan.placed;
+  placed[1].module = copy(placed[0].module);
+  placed[1].carpet = copy(placed[0].carpet);
+  s.planner.importProject(JSON.stringify(edited));
+  const before = s.planner.exportProject();
+  assert.ok(s.planner.getDrawingScene().scenes[0].diagnostics.some(item => item.level === 'error'));
+  const result = await s.ui.runWholeHouse();
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.progress.processedRays, 0);
+  assert.ok(result.findings.some(item => item.code === 'physical-diagnostic' &&
+    item.severity === 'blocking' && item.reference.floorId === 'ground'));
+  assert.match(s.ui.getState().displayStatus.message, /overlap|ambiguous/i);
+  assert.equal(s.planner.exportProject(), before);
+  s.ui.dispose();
+});
+
+test('whole-house findings identify an unresolved saved floor and exact rejected aperture', async () => {
+  const s = setup(); s.ui.dispose();
+  const bridge = { ...s.bridge, getDrawingScene() {
+    const drawing = copy(s.bridge.getDrawingScene());
+    drawing.diagnostics.push({ code: 'missing-geometry', ownerId: 'upper' });
+    drawing.scenes[0].unresolvedOpenings.push({
+      id: 'ground:saved-window', kind: 'window', wallId: 'ground:lost-wall',
+      reason: 'Saved window host no longer exists.'
+    });
+    return drawing;
+  } };
+  const { document } = documentFor(bridge, s.runtime);
+  const ui = UI.mount(document, document.defaultView, bridge, { wholeHouseOnly: true });
+  const result = await ui.runWholeHouse();
+  assert.equal(result.status, 'blocked');
+  assert.ok(result.findings.some(item => item.code === 'unresolved-physical-floor' &&
+    item.reference?.floorId === 'upper' && /geometry/i.test(item.message)));
+  assert.ok(result.findings.some(item => item.code === 'unresolved-openings' &&
+    item.reference?.entityId === 'ground:saved-window' && /host no longer exists/i.test(item.message)));
+  const notes = document.getElementById('light-reading-guide');
+  const text = node => [node.textContent, ...node.children.map(text)].join(' ');
+  assert.match(text(notes), /Upper studio floor/);
+  assert.match(text(notes), /saved-window.*host no longer exists/i);
+  assert.doesNotMatch(text(notes), /Select rooms|select a room/);
+  ui.dispose();
+});
+
 test('Light reading guide and result tables do not expose nested JSON or repeated schema warnings', async () => {
   const s = setup(); s.ui.dispose();
   const { document, host, find } = documentFor(s.bridge, s.runtime);
@@ -443,7 +624,7 @@ test('Light reading guide and result tables do not expose nested JSON or repeate
   const reading = document.getElementById('light-reading-guide');
   const text = node => [node.textContent, ...node.children.map(text)].join(' ');
   assert.doesNotMatch(text(reading), /missing-control|config\.period|windowOptics\.mode|sunUpEnvelope|"floorId"|null:/);
-  assert.equal(reading.open, false);
+  assert.equal(reading.open, true, 'Blocked studies expose the findings without another disclosure step.');
   assert.equal(ui.getState().preview.sensorRows.length, 0, 'blocked output shows inventory, not question-mark cells');
   const technical = document.getElementById('light-technical-details');
   assert.equal(technical.open, false);

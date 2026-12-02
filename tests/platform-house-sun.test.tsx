@@ -3,8 +3,8 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { calculateHouseSun, calculateHouseIrradiance, houseSnapshot, emptyHouseNeighbours, registerSiteObstacles, linkedSiteRegistration, type HouseRuntime, type HouseNeighbours, type HouseSunConfig, type SiteEnvironment } from '../src/platform/house-sun-api'
-import { HouseSunResults, HouseSunStudy, HouseIrradiance } from '../src/platform/HouseSunStudy'
+import { calculateHouseSun, calculateHouseMonthly, calculateHouseIrradiance, houseSnapshot, emptyHouseNeighbours, registerSiteObstacles, linkedSiteRegistration, type HouseRuntime, type HouseNeighbours, type HouseSunConfig, type SiteEnvironment } from '../src/platform/house-sun-api'
+import { HouseSunResults, HouseSunStudy, HouseIrradiance, HouseMonthlyResults } from '../src/platform/HouseSunStudy'
 import type { PlannerApi } from '../src/domain/project/planner-api'
 import type { WorkspaceRecord } from '../src/platform/native-api'
 const require=createRequire(import.meta.url)
@@ -269,4 +269,85 @@ test('tree canopy partial transmission and alternate unit gross dimensions survi
   const oldKey=snapshot.key
   env.record.document.site.depth=15/.3048
   assert.notEqual(houseSnapshot(data.planner,runtime,config,emptyHouseNeighbours(),env).key,oldKey)
+})
+
+test('monthly snapshots resolve all 36 local clocks independently and retain exact current all-storey receiver evidence',async()=>{
+  const data=fixture(),before=JSON.stringify(data.project)
+  const snapshot=houseSnapshot(data.planner,runtime,{...config,timeZone:'America/New_York',latitude:40.7,longitude:-74},clear())
+  const result=await calculateHouseMonthly(snapshot,runtime,{current:()=>true,yieldControl:async()=>{}})
+  assert.equal(result.rows.length,36)
+  assert.equal(new Set(result.rows.map(row=>`${row.date} ${row.time}`)).size,36)
+  assert.equal(result.rows[0].instantUTC,'2026-01-21T14:00:00.000Z')
+  assert.equal(result.rows[6].instantUTC,'2026-03-21T13:00:00.000Z')
+  for(const row of result.rows){
+    const sun=Sun.calculate({...snapshot.config,date:row.date,time:row.time})
+    const study=Physics.createSunlightStudy(snapshot.scenes,{neighbors:clear(),samplesPerAxis:8})
+    study.addInterval({startUTC:sun.instant.toISOString(),endUTC:new Date(sun.instant.getTime()+1000).toISOString(),sunENU:sun.vector})
+    const output=study.getResult()
+    assert.equal(row.altitudeDeg,sun.altitude)
+    assert.deepEqual(row.surfaces,output.surfaces.map((surface:Record<string,unknown>)=>({
+      id:surface.id,floorId:surface.floorId,type:surface.type,areaM2:surface.areaM2,
+      sunlitFraction:Number(surface.averageHours)/output.elapsedHours,opportunityFraction:Number(surface.unobstructedHours)/output.elapsedHours,
+    })))
+  }
+  assert.equal(JSON.stringify(data.project),before)
+  const html=renderToStaticMarkup(<HouseMonthlyResults result={result}/>)
+  for(const phrase of ['36 calculated local-clock snapshots','Monthly snapshot display','Beam transmission',
+    'not monthly sun hours','one-second normalization','Month selection is display-only'])assert.ok(html.includes(phrase),phrase)
+})
+
+test('monthly transmission screens retain partial and blocked shade, polar zero, near-horizon exclusion and all-storey roof exclusion',async()=>{
+  const data=fixture(),screen=clear();screen.front={state:'block',heightM:30,gapM:0}
+  const open=await calculateHouseMonthly(houseSnapshot(data.planner,runtime,config,clear()),runtime,{current:()=>true,yieldControl:async()=>{}})
+  const blocked=await calculateHouseMonthly(houseSnapshot(data.planner,runtime,config,screen),runtime,{current:()=>true,yieldControl:async()=>{}})
+  assert.ok(blocked.rows.some((row,index)=>row.surfaces.some(surface=>
+    surface.sunlitFraction<open.rows[index].surfaces.find(other=>other.id===surface.id)!.sunlitFraction)))
+  const polar=await calculateHouseMonthly(houseSnapshot(data.planner,runtime,{...config,latitude:78.2,longitude:15.6,timeZone:'Arctic/Longyearbyen'},clear()),
+    runtime,{current:()=>true,yieldControl:async()=>{}})
+  assert.ok(polar.rows.filter(row=>row.date.startsWith('2026-12')).every(row=>row.status==='below-horizon'&&row.surfaces.every(surface=>surface.sunlitFraction===0)))
+  const lowRuntime:HouseRuntime={...runtime,sun:{...runtime.sun,calculate(value){
+    return {...Sun.calculate(value),altitude:.5,vector:{east:Math.cos(.5*Math.PI/180),north:0,up:Math.sin(.5*Math.PI/180)}}
+  }}}
+  const low=await calculateHouseMonthly(houseSnapshot(data.planner,lowRuntime,config,clear()),lowRuntime,{current:()=>true,yieldControl:async()=>{}})
+  assert.ok(low.rows.every(row=>row.status==='near-horizon-excluded'&&row.surfaces.every(surface=>surface.sunlitFraction===0)))
+  const upperId='monthly-upper',ground=data.scene
+  data.project.floors.push({...data.project.floors[0],id:upperId,name:'Upper'})
+  const upper={...ground,floorId:upperId,floorElevationM:3,walls:ground.walls.map((wall:Record<string,unknown>)=>({...wall,id:`upper:${wall.id}`,baseM:Number(wall.baseM)+3})),openings:[],rooms:[]}
+  const planner={getProject:()=>data.project,getScenes:()=>[ground,upper]} as unknown as PlannerApi
+  const stacked=await calculateHouseMonthly(houseSnapshot(planner,runtime,config,clear()),runtime,{current:()=>true,yieldControl:async()=>{}})
+  assert.ok(stacked.rows.every(row=>row.surfaces.filter(surface=>surface.type==='roof').length===1&&
+    row.surfaces.find(surface=>surface.type==='roof')!.floorId===upperId))
+})
+
+test('monthly Site canopy transmission and exact source fingerprint survive while source changes cancel pending comparisons',async()=>{
+  const data=fixture(),env=environment(),object=env.record.document.site.obstacles[0]
+  object.kind='tree';object.transmission=.5
+  const snapshot=houseSnapshot(data.planner,runtime,config,emptyHouseNeighbours(),env),before=JSON.stringify(data.project)
+  const partial=await calculateHouseMonthly(snapshot,runtime,{current:()=>true,yieldControl:async()=>{}})
+  object.transmission=0
+  const opaque=await calculateHouseMonthly(houseSnapshot(data.planner,runtime,config,emptyHouseNeighbours(),env),runtime,{current:()=>true,yieldControl:async()=>{}})
+  assert.ok(partial.rows.some((row,index)=>row.surfaces.some(surface=>
+    surface.sunlitFraction>opaque.rows[index].surfaces.find(other=>other.id===surface.id)!.sunlitFraction)))
+  assert.ok(partial.warnings.some(text=>text.includes('canopy')))
+  assert.equal(JSON.stringify(data.project),before)
+  const fresh=houseSnapshot(data.planner,runtime,config,emptyHouseNeighbours(),env)
+  await assert.rejects(calculateHouseMonthly(fresh,runtime,{
+    current:()=>houseSnapshot(data.planner,runtime,config,emptyHouseNeighbours(),env).key===fresh.key,
+    yieldControl:async()=>{env.record.version++},
+  }),/Stale monthly/)
+})
+
+test('monthly runs reject stale inputs, late final yields, unknown neighbours, resource limits and invalid numerical evidence without publishing subsets',async()=>{
+  const data=fixture(),snapshot=houseSnapshot(data.planner,runtime,config,clear())
+  let current=true,count=0
+  await assert.rejects(calculateHouseMonthly(snapshot,runtime,{current:()=>current,yieldControl:async()=>{if(++count===36)current=false}}),/Stale monthly/)
+  assert.equal(count,36)
+  await assert.rejects(calculateHouseMonthly(snapshot,runtime,{current:()=>true,maxMilliseconds:0}),/budget/)
+  await assert.rejects(calculateHouseMonthly({...snapshot,neighbours:emptyHouseNeighbours()},runtime,{current:()=>true}),/clear|unknown/i)
+  await assert.rejects(calculateHouseMonthly({...snapshot,scenes:Array(13).fill(snapshot.scenes[0])},runtime,{current:()=>true}),/12 modeled floors/)
+  const badRuntime:HouseRuntime={...runtime,physics:{...runtime.physics,createSunlightStudy(scenes,options){
+    const study=runtime.physics.createSunlightStudy(scenes,options)
+    return {...study,getResult(){const output=study.getResult();output.surfaces[0].averageHours=NaN;return output}}
+  }}}
+  await assert.rejects(calculateHouseMonthly(snapshot,badRuntime,{current:()=>true,yieldControl:async()=>{}}),/Invalid monthly/)
 })

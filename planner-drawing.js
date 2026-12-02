@@ -337,11 +337,14 @@
       line({ x: a.x - nx * edge, y: a.y - ny * edge }, { x: a.x + nx * edge, y: a.y + ny * edge }, INK, .25);
       line({ x: b.x - nx * edge, y: b.y - ny * edge }, { x: b.x + nx * edge, y: b.y + ny * edge }, INK, .25);
       if (opening.kind === 'hinged') {
-        const g = Model.doorGeometry(opening, wall), h = point(g.hinge), c = point(g.closedEnd), o = point(g.openEnd), k = .5522847498307936;
+        const door=Model.doorGeometry(opening,wall);
+        for(const g of door.leaves||[door]){
+        const h = point(g.hinge), c = point(g.closedEnd), o = point(g.openEnd), k = .5522847498307936;
         line(h, o, INK, .25);
         path([['M', c.x, c.y], ['C', c.x + k * (o.x - h.x), c.y + k * (o.y - h.y),
           o.x + k * (c.x - h.x), o.y + k * (c.y - h.y), o.x, o.y]], GREY, .13);
         obstacles.push(bounds([h, c, o]));
+        }
       } else if (opening.kind === 'window') {
         for (const distance of [-edge * .65, 0, edge * .65])
           line({ x: a.x + nx * distance, y: a.y + ny * distance }, { x: b.x + nx * distance, y: b.y + ny * distance }, INK, .13);
@@ -470,6 +473,7 @@
       const regions = available.map(box).sort((a, b) => b.w * b.h - a.w * a.h || a.x - b.x || a.y - b.y);
       const detail = room.reservedAreaM2 > 0
         ? [`NET ${areaLabel(room.usableAreaM2)}`, `RESERVED ${areaLabel(room.reservedAreaM2)}`]
+        : room.outline||room.derivedSpace ? `NET ${areaLabel(room.usableAreaM2)}`
         : layers.dimensions ? `CLEAR ${lengthLabel(room.rect.w, units)} x ${lengthLabel(room.rect.h, units)}` : null;
       const detailLines = Array.isArray(detail) ? detail : detail ? [detail] : [];
       const placeInRoom = (value, details) => regions.some(r =>
@@ -514,7 +518,7 @@
         dimension({ x: siteBox.x, y: siteBox.y }, { x: siteBox.x, y: siteBox.y + siteBox.h },
           siteBox.x - 17, `PLOT ${lengthLabel(scene.plot.h, units)}`, true);
       }
-      const divisions = [...new Set(scene.rooms.filter(room => !room.reservesSpace).flatMap(room => [room.module.x, room.module.x + room.module.w]))]
+      const divisions = [...new Set(scene.rooms.filter(room => !room.reservesSpace&&!room.derivedSpace&&!room.outline).flatMap(room => [room.module.x, room.module.x + room.module.w]))]
         .filter(x => x > scene.building.x + .5 && x < scene.building.x + scene.building.w - .5).sort((a, b) => a - b)
         .filter((x, i, values) => i === 0 || x - values[i - 1] > EPS);
       const stations = [scene.building.x, ...divisions, scene.building.x + scene.building.w];

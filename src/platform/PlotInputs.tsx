@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { nativeApi, type Site } from './native-api'
 import { errorMessage } from './api'
+import { splitCoordinatePair, type CoordinateAxis } from './coordinates'
 
 export type InputDraft = Record<string,string>
 const directions: Record<string,string> = {N:'North',E:'East',S:'South',W:'West'}
@@ -42,16 +43,36 @@ export function PlotInputs({value,disabled,locating,onChange,onUnits,onSubmit,on
     return ()=>{active=false;clearTimeout(timer)}
   },[id,csrf,optionKey])
   const numeric=(key:string,label:string)=><label key={key}>{label}<input type="number" step="any" value={value[key]??''} onChange={e=>onChange(key,e.target.value)}/></label>
+  const coordinate=(axis:CoordinateAxis,label:string)=><label>{label}<input type="text" value={value[axis]??''}
+    placeholder={axis==='latitude'?'17°20\'33.8"N':'78°38\'11.1"E'}
+    onChange={e=>{e.target.setCustomValidity('');onChange(axis,e.target.value)}}
+    onPaste={e=>{
+      try{
+        const pair=splitCoordinatePair(e.clipboardData.getData('text'))
+        if(!pair)return
+        e.preventDefault();e.currentTarget.setCustomValidity('')
+        onChange('latitude',pair.latitude);onChange('longitude',pair.longitude)
+      }catch(failure){
+        e.preventDefault();e.currentTarget.setCustomValidity(errorMessage(failure));e.currentTarget.reportValidity()
+      }
+    }}/></label>
   const check=(key:string,label:string)=><label className="plot-check" key={key}><input type="checkbox" checked={value[key]==='true'} onChange={e=>onChange(key,String(e.target.checked))}/><span>{label}</span></label>
   const heights=choices?.heights??[]
   const selectedInvalid=value.height_m!==''&&!heights.includes(Number(value.height_m))
   const maxFloors=choices?.max_floors??0
   const invalidFloors=value.floors!==''&&Number(value.floors)>maxFloors
   const floorHeights=[3,3.2,3.5,3.65,4]
+  const floorHeightLabels:Record<number,string>={
+    3:'3.0 m (9.84 ft) — Standard Residential',
+    3.2:'3.2 m (10.5 ft) — Residential',
+    3.5:'3.5 m (11.48 ft) — Premium Residential',
+    3.65:'3.65 m (11.98 ft) — Commercial',
+    4:'4.0 m (13.12 ft) — Showroom / Office',
+  }
   const hasOtherHeight=value.floor_height_m!==''&&!floorHeights.includes(Number(value.floor_height_m))
   return <form className="plot-inputs" onSubmit={onSubmit}>
     <fieldset disabled={disabled} className="plot-card"><legend>Plot</legend>
-      <label>Plot facing <span className="field-hint">Which side the road is on</span>
+      <label>Plot facing <span className="field-hint" data-context-help-note>Which side the road is on</span>
         <select aria-label="Plot facing" value={value.facing} onChange={e=>onChange('facing',e.target.value)}>
           <optgroup label="Single road">{['E','W','N','S'].map(edge=><option key={edge} value={edge}>{directions[edge]} facing</option>)}</optgroup>
           <optgroup label="Corner plot — two roads">{['NE','SE','SW','NW'].map(face=><option key={face} value={face}>{face.split('').map(edge=>directions[edge]).join('–')} corner</option>)}</optgroup>
@@ -62,27 +83,28 @@ export function PlotInputs({value,disabled,locating,onChange,onUnits,onSubmit,on
         {numeric('width',`East–west dimension (${value.units})`)}
         {numeric('depth',`North–south dimension (${value.units})`)}
       </div>
-      <p className="field-hint">East–west runs along the north/south sides; north–south runs along the east/west sides. Changing display units preserves physical lengths.</p>
+      <p className="field-hint" data-context-help-note>East–west runs along the north/south sides; north–south runs along the east/west sides. Changing display units preserves physical lengths.</p>
     </fieldset>
     <fieldset disabled={disabled} className="plot-card"><legend>Roads</legend>
-      {value.facing?.split('').map(edge=><div className="road-input" key={edge}><h3>{directions[edge]} road</h3><div className="road-fields">
+      {value.facing?.split('').map(edge=><div className="road-input" key={edge}><h3>{directions[edge]} Road</h3><div className="road-fields">
         {numeric('road'+edge,`${directions[edge]} road width`)}
         <label>Units<select aria-label={`${directions[edge]} road width units`} value={value['roadUnit'+edge]??'m'} onChange={e=>onUnits('roadUnit'+edge,e.target.value)}><option value="m">Metres</option><option value="ft">Feet</option></select></label>
       </div></div>)}
-      <p className="field-hint">Each road has independent units. Positive roads below 9 m trigger the retained widening scenario. Unknown road widths stay blank.</p>
+      <p className="field-hint" data-context-help-note>Each road has independent units. Positive roads below 9 m trigger the retained widening scenario. Unknown road widths stay blank.</p>
     </fieldset>
     <fieldset disabled={disabled} className="plot-card"><legend>Site Category</legend>
       <label>Site category<select aria-label="Site category" value={value.category} onChange={e=>onChange('category',e.target.value)}>
         <option value="B">B — New area / approved layout</option><option value="A">A — Old / congested / gram kantam / abadi</option>
       </select></label>
-      <details><summary>Which one is mine?</summary><p>Category B represents the new-area/approved-layout scenario. Category A requires the local body's notified old/built-up-area classification; do not infer it from a road's appearance. Confirm the applicable category with the authority. It changes the sub-9 m road limits.</p></details>
-      <label>Use<select aria-label="Use" value={value.use} onChange={e=>onChange('use',e.target.value)}><option value="res">Individual residential</option><option value="apt">Apartment / group housing</option><option value="com">Commercial / office</option></select></label>
+      <p data-context-help-note>Category B represents the new-area/approved-layout scenario. Category A requires the local body's notified old/built-up-area classification; do not infer it from a road's appearance. Confirm the applicable category with the authority. It changes the sub-9 m road limits.</p>
     </fieldset>
     <fieldset disabled={disabled} className="plot-card"><legend>Building</legend>
+      <label>Building Use<select aria-label="Building Use" value={value.use} onChange={e=>onChange('use',e.target.value)}><option value="res">Individual Residential</option><option value="apt">Apartment / Group Housing</option><option value="com">Commercial / Office</option></select></label>
       <label>Floor-to-floor height<select aria-label="Floor-to-floor height" value={value.floor_height_m} onChange={e=>onChange('floor_height_m',e.target.value)}>
-        <option value="">Unknown — select</option>{floorHeights.map(height=><option key={height} value={height}>{height.toFixed(2)} m</option>)}
+        <option value="">Unknown — select</option>{floorHeights.map(height=><option key={height} value={height}>{floorHeightLabels[height]}</option>)}
         {hasOtherHeight&&<option value={value.floor_height_m}>{value.floor_height_m} m — saved custom value</option>}
       </select></label>
+      <p data-context-help-note>Floor-height descriptions are the legacy planning examples, not required heights for each use. Metres are the stored values; feet are rounded display equivalents. Changing Building Use does not choose a height or replace your draft.</p>
       <label>Height band<select aria-label="Height band" value={value.height_m} onChange={e=>onChange('height_m',e.target.value)}>
         <option value="">Select a band</option>{heights.map(height=><option key={height} value={height}>{height} m{height===20?' — TDR band':height>=21?' — high-rise':''}</option>)}
         {selectedInvalid&&<option value={value.height_m}>{value.height_m} m — {choices?'not applicable; review':'awaiting input check'}</option>}
@@ -100,9 +122,10 @@ export function PlotInputs({value,disabled,locating,onChange,onUnits,onSubmit,on
       <p className="field-hint">Custom setbacks are relative to the elected road/front. Values below required minima remain non-compliant. TDR, compounding and regularisation are not permission to construct.</p>
     </fieldset>
     <fieldset disabled={disabled} className="plot-card"><legend>Location</legend><div className="native-fields">
-      {numeric('latitude','Latitude (degrees)')}{numeric('longitude','Longitude (degrees)')}
+      {coordinate('latitude','Latitude (degrees)')}{coordinate('longitude','Longitude (degrees)')}
       </div><button type="button" disabled={locating} onClick={onDetect}>{locating?'Detecting...':'Detect current location'}</button>
       <p className="field-hint">Detection fills drafts only. Accuracy: {value.location_accuracy_m||'unknown'} m. Applying coordinates automatically determines the IANA time zone offline; see Environment.</p>
+      <p className="field-hint">Enter decimal degrees or DMS with N/S for latitude and E/W for longitude. Paste a complete pair such as 17°20'33.8"N 78°38'11.1"E into either field to fill both drafts. Apply converts to decimal degrees; typing or pasting does not apply or detect location.</p>
     </fieldset>
     <button className="primary" disabled={disabled||locating}>Apply plot inputs</button>
   </form>

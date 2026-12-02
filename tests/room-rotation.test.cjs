@@ -8,13 +8,14 @@ const plain=value=>JSON.parse(JSON.stringify(value));
 
 function load(){
   const ctx=vm.createContext({
-    ROOM_EPS:1e-7,roomClamp:(value,min,max)=>Math.min(max,Math.max(min,value)),
+    ROOM_EPS:1e-7,RoomRegions:require('../planner-regions.js'),
+    roomClamp:(value,min,max)=>Math.min(max,Math.max(min,value)),
     roomFurnitureClearances:plan=>plan.clearances||[],
     roomCommitFurniture(context,f,parent,rect){Object.assign(f,rect);return true;},
     roomEditBlocked(context,message){context.editError=message;return false;},
     $:()=>({innerHTML:''})
   });
-  for(const name of ['roomRectInside','roomIntersects','roomFurnitureCandidateValid','roomFindFurniturePosition','roomRotateFurniture','roomEscapeMarkup'])
+  for(const name of ['roomPlacementRegions','roomRectInside','roomIntersects','roomFurnitureCandidateValid','roomFindFurniturePosition','roomRotateFurniture','roomEscapeMarkup'])
     vm.runInContext(html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0],ctx);
   return ctx;
 }

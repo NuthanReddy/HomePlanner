@@ -52,9 +52,9 @@ function account(value: unknown): AccountSession {
   return { user_id: string(data.user_id), csrf_token: string(data.csrf_token) }
 }
 
-export async function request(path: string, method = 'GET', body?: unknown, csrf?: string): Promise<unknown> {
+export async function request(path: string, method = 'GET', body?: unknown, csrf?: string, signal?: AbortSignal): Promise<unknown> {
   const response = await fetch(`/api/v1${path}`, {
-    method, credentials: 'same-origin', cache: 'no-store',
+    method, credentials: 'same-origin', cache: 'no-store', signal,
     headers: {
       ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }),
       ...(csrf ? { 'X-CSRF-Token': csrf } : {}),

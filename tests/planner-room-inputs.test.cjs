@@ -8,6 +8,7 @@ const Persistence=require('../planner-persistence.js');
 const Storage=require('../planner-storage.js');
 const {createController}=require('../planner-bridge.js');
 const copy=value=>JSON.parse(JSON.stringify(value));
+const authoredRooms=planner=>planner.getScene().rooms.filter(room=>!room.derivedSpace);
 
 function dom(){
   const roots=[],viewListeners=new Map();
@@ -149,6 +150,21 @@ test('room numbers obey integer quantities, continuous steps and ordered ranges 
     {bedMaxW:{value:'12'}}),{code:'RoomControlsValidationError'});
 });
 
+test('room draft disclosure starts closed, names pending drafts and opens on validation error',t=>{
+  const f=fixture();t.after(()=>f.handle.destroy());
+  const details=f.host.children[0],summary=details.children[0];
+  assert.equal(details.tagName,'DETAILS');
+  assert.equal(Boolean(details.open),false);
+  f.type('bedCount','-');
+  assert.match(summary.textContent,/1 pending/);
+  const before=f.planner.exportProject();
+  f.ui.all().find(node=>node.dataset.roomProgrammeAction==='apply').click();
+  assert.equal(details.open,true);
+  assert.equal(f.planner.exportProject(),before);
+  f.ui.all().find(node=>node.dataset.roomProgrammeAction==='discard').click();
+  assert.equal(summary.textContent,'Room defaults & drafts');
+});
+
 test('startup typing is retained as an owned draft without entering the first project snapshot',t=>{
   const f=fixture({startupDraft:'-'});t.after(()=>f.handle.destroy());
   assert.equal(f.fields.bedCount.type,'text');
@@ -156,7 +172,7 @@ test('startup typing is retained as an owned draft without entering the first pr
   assert.equal(f.fields.bedCount.value,'-');
   assert.equal(Inputs.readNumber(f.fields.bedCount),3);
   assert.equal(f.planner.getProject().legacy.controls.bedCount.value,'3');
-  assert.equal(f.planner.getScene().rooms.length,3);
+  assert.equal(authoredRooms(f.planner).length,3);
   assert.equal(Drafts.pending(f.planner,f.planner.getProject().id).length,1);
 });
 
@@ -180,7 +196,9 @@ test('blank, intermediate and blur/change input preserve geometry, identities, s
 
 test('Apply validates every supplied field before one incremental room/default transaction',t=>{
   const f=fixture();t.after(()=>f.handle.destroy());
-  const before=f.planner.getProject(),rooms=f.planner.getScene().rooms,furniture=f.planner.getScene().furniture;
+  const before=f.planner.getProject(),sceneRooms=f.planner.getScene().rooms,
+    rooms=authoredRooms(f.planner),furniture=f.planner.getScene().furniture;
+  assert.ok(sceneRooms.some(room=>room.derivedSpace));
   f.type('bedCount','4');f.type('bedMinW','13');
   assert.equal(f.controller.apply(),false);
   assert.equal(f.applyCalls,0);
@@ -188,22 +206,24 @@ test('Apply validates every supplied field before one incremental room/default t
   assert.equal(f.controller.getState().pending.length,2);
   f.type('bedMaxW','14');
   f.fields.bedMaxW.dispatch('keydown',{key:'Enter'});
-  assert.equal(f.applyCalls,1);
+  assert.equal(f.applyCalls,1,f.controller.getState().error);
   assert.equal(f.planner.getProject().revision,before.revision+1);
   assert.equal(f.planner.getProject().legacy.controls.bedCount.value,'4');
   assert.equal(f.planner.getProject().legacy.controls.bedMinW.value,'13');
   assert.equal(f.planner.getProject().legacy.controls.bedMaxW.value,'14');
-  assert.deepEqual(f.planner.getScene().rooms.slice(0,3).map(room=>room.rect),rooms.map(room=>room.rect));
+  assert.deepEqual(authoredRooms(f.planner).slice(0,3).map(room=>room.rect),rooms.map(room=>room.rect));
+  assert.notDeepEqual(f.planner.getScene().rooms.filter(room=>room.derivedSpace),
+    sceneRooms.filter(room=>room.derivedSpace));
   assert.deepEqual(f.planner.getScene().furniture,furniture);
   assert.equal(f.controller.getState().pending.length,0);
   assert.ok(f.phases.some(phase=>phase.phase==='render'&&phase.forward&&phase.busy));
   assert.equal(f.planner.isApplyingRoomControls(),false);
   f.planner.undo();
-  assert.deepEqual(f.planner.getScene().rooms,rooms);
+  assert.deepEqual(f.planner.getScene().rooms,sceneRooms);
   assert.equal(f.planner.getProject().legacy.controls.bedMinW.value,'9');
   assert.equal(f.planner.canUndo(),false);
   f.planner.redo();
-  assert.equal(f.planner.getScene().rooms.length,4);
+  assert.equal(authoredRooms(f.planner).length,4);
 });
 
 test('numeric no-op Apply clears its draft without normalizing the project or adding history',t=>{
@@ -226,7 +246,7 @@ test('unrelated rename and room movement never capture an unfinished quantity or
   f.planner.execute({type:'update-room',id:room.id,rect:{...room.rect,x:room.rect.x+.1}});
   assert.equal(f.planner.getProject().legacy.controls.bedCount.value,'3');
   assert.equal(f.planner.getProject().legacy.controls.bedMinW.value,'9');
-  assert.equal(f.planner.getScene().rooms.length,3);
+  assert.equal(authoredRooms(f.planner).length,3);
   assert.equal(f.fields.bedCount.value,'');
   assert.equal(f.fields.bedMinW.value,'-');
   assert.equal(f.controller.getState().pending.length,2);
@@ -238,7 +258,7 @@ test('deliberate writes use committed quantities, preserve drafts and require re
   f.type('bedCount','5');
   Inputs.writeCommitted(f.fields.bedCount,Inputs.readNumber(f.fields.bedCount)+1);
   f.adapter.render();f.planner.acceptLegacy();
-  assert.equal(f.planner.getScene().rooms.length,4);
+  assert.equal(authoredRooms(f.planner).length,4);
   assert.equal(f.fields.bedCount.value,'5');
   assert.equal(f.controller.getState().pending[0].base,'3');
   assert.equal(f.controller.getState().pending[0].current,'4');
@@ -250,7 +270,7 @@ test('deliberate writes use committed quantities, preserve drafts and require re
   assert.equal(f.controller.reviewConflicts(reviewed),true);
   assert.equal(f.planner.getProject(),before);
   assert.equal(f.controller.apply(),true);
-  assert.equal(f.planner.getScene().rooms.length,5);
+  assert.equal(authoredRooms(f.planner).length,5);
   assert.equal(f.planner.getProject().revision,before.revision+1);
 });
 
@@ -363,7 +383,7 @@ test('the mounted Apply/Discard controls use the same transaction and keep unrel
   f.type('bedCount','4');
   button('apply').click();
   assert.equal(f.planner.getProject().revision,before.revision+1);
-  assert.equal(f.planner.getScene().rooms.length,4);
+  assert.equal(authoredRooms(f.planner).length,4);
   f.type('bedCount','-');
   const after=f.planner.getProject();
   button('discard').click();

@@ -149,7 +149,7 @@ cannot recover a deleted highest ID's history.
 
 Names and order are not identities. Scene IDs are floor-namespaced, while
 legacy source IDs stay intact; see
-[project identity and geometry](../../../../docs/project-model.md).
+[project identity and geometry](../../../../docs/model/project-model.md).
 
 ## 5. Current worker results versus saved-state completion
 
@@ -185,7 +185,7 @@ If saving revision 7 completes after an edit creates revision 8, revision 7
 was committed but the current project is still unsaved. A successful
 IndexedDB request is not `txComplete`; a Blob URL is not a confirmed file
 save. See [IndexedDB transactions](https://w3c.github.io/IndexedDB/) and
-[the actual persistence contract](../../../../docs/local-persistence.md).
+[the actual persistence contract](../../../../docs/model/local-persistence.md).
 Never replace required storage errors with an in-memory success label.
 
 ## 6. Dependency ordering and calculation cost

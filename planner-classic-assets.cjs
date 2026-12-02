@@ -5,11 +5,11 @@ const path = require('node:path');
 // injects an ESM import into them even with @vite-ignore on those expressions.
 module.exports = function classicPlannerAssets(root) {
   const files = [
-    'planner-features.js', 'planner-regions.js', 'planner-model.js',
+    'planner-features.js', 'planner-regions.js', 'planner-corridors.js', 'planner-model.js',
     'planner-projection.js', 'planner-room-inputs.js', 'planner-bridge.js',
     'planner-layout-generator.js', 'planner-design-controls.js',
     'planner-layout-runtime.js', 'planner-design-runtime.js', 'planner-3d.js',
-    'planner-3d.css', 'planner-drafts.js', 'planner-editor.js', 'planner-editor.css',
+    'planner-3d.css', 'planner-drafts.js', 'planner-component-icons.js', 'planner-editor.js', 'planner-editor.css',
     'vendor/suncalc-2.0.1.js', 'sun-model.js', 'sun-exposure.js', 'building-physics.js',
     'environment-data.js',
     'environment-ui.js', 'environment-ui.css',

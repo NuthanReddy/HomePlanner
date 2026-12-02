@@ -1,7 +1,7 @@
 # Equilibrium and a bounded elastic beam reference
 
 Checked **17 Sep 2026**. Read [mechanics/source applicability](sources.md) and
-the [current structural intent contract](../../../../docs/conceptual-structure.md).
+the [current structural intent contract](../../../../docs/disciplines/structure/conceptual-structure.md).
 Current HomePlanner models geometry and coordination, **not** structural
 analysis or code design. The following synthetic mechanics reference cannot
 select a safe member, foundation, connection or demolition operation.

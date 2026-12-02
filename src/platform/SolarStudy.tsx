@@ -90,7 +90,8 @@ function monthLabels(charts:SolarCharts,showMonths:boolean) {
       <text x={x} y={label.labelY+4} fontSize="11" textAnchor={label.side>0?'start':'end'}>{text} 21</text></g>
   })
 }
-export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:SolarCharts}) {
+type SolarView='sky'|'daily'|'annual'|'phases'|'pole'|'references'
+export function SeasonalSolarPlots({result,charts,view='sky'}:{result:SolarResult;charts:SolarCharts;view?:SolarView}) {
   const [months,setMonths]=useState(true),[hours,setHours]=useState(true)
   const {selected,path,day}=result.result.output
   const lat=Number(result.result.inputs.latitude),annual=charts.annual.rows
@@ -122,6 +123,7 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
     setTimeout(()=>URL.revokeObjectURL(url),0)
   }
   return <>
+    <section hidden={view!=='sky'} aria-label="Sky diagram">
     <h3>Azimuth / elevation sky diagram</h3>
     <div className="solar-chart-controls">
     <label><input type="checkbox" checked={months} onChange={e=>setMonths(e.target.checked)}/> Monthly paths</label>{' '}
@@ -165,7 +167,7 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
       {monthLabels(charts,months)}
     </svg>
     </div>
-    <div className="solar-chart-notes">
+    <details className="solar-chart-notes"><summary>Read the sky diagram</summary>
     <p>Blue: selected civil date. Amber: {charts.annual.time} across {charts.year}. Grey: 21st of each month.
       Green/purple: {lat===0?'December / June reference paths (no longest-day assertion at equator)':`longest / shortest fixed solstice references (${lat>0?'June / December':'December / June'})`}.
       Pink dashed: March 20 / September 22 equinox references, not calculated event dates. Fixed paths use 5-minute UTC samples.
@@ -173,8 +175,10 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
     <p>{charts.extrema?`Sampled above-horizon minimum ${charts.extrema.min.apparentElevationDeg.toFixed(2)}° at ${charts.extrema.min.localTime}; maximum ${charts.extrema.max.apparentElevationDeg.toFixed(2)}° at ${charts.extrema.max.localTime}. Not exact horizon crossings.`:'No above-horizon daily samples; sampled extrema unavailable.'}
       {' '}Below-horizon reference dates: {charts.references.filter(curve=>curve.samples.length&&!curve.samples.some(point=>point.aboveHorizon)).map(curve=>curve.date).join(', ')||'none'}.
       {' '}Unsupported civil reference dates: {charts.references.filter(curve=>curve.status!=='available').map(curve=>curve.date).join(', ')||'none'}.</p>
+    </details>
     </div>
-    </div>
+    </section>
+    <section hidden={view!=='annual'} aria-label="Annual elevation">
     <h3>Annual elevation at the same local clock</h3>
     <div className="solar-chart-scroll solar-series" tabIndex={0} role="region" aria-label="Scrollable annual solar elevation chart">
     <svg viewBox="0 0 730 365" className="solar-chart" role="img" aria-label="Annual apparent and geometric solar elevation at selected civil clock">
@@ -191,6 +195,8 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
       Repeated annual times: {annual.find(row=>row.status.includes('repeated'))?.status??'none at this clock'}.
       Blue: apparent; dashed amber: geometric. Same civil clock is not same UTC or solar time. No 8760-hour/weather energy calculation.</p>
     <button type="button" onClick={download}>Download annual same-clock CSV</button>
+    </section>
+    <section hidden={view!=='phases'} aria-label="Daylight phases">
     <h3>Daylight & light phases</h3>
     <dl className="native-results">
       {(['sunrise','solarNoon','sunset'] as const).map(key=><div key={key}><dt>{key}</dt><dd>{event(charts.summary.events[key])}</dd></div>)}
@@ -201,6 +207,8 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
     <div className="table-scroll" tabIndex={0} role="region" aria-label="Solar light phase crossings"><table><thead><tr><th>Phase</th><th>Geometric elevation</th><th>Morning boundary</th><th>Evening boundary</th></tr></thead>
       <tbody>{charts.summary.phases.map(phase=><tr key={phase.name}><th scope="row">{phase.name}</th><td>{phase.thresholdDeg}°</td><td>{event(phase.morning)}</td><td>{event(phase.evening)}</td></tr>)}</tbody></table></div>
     <p>{charts.summary.phaseMethod} Astronomical daylight is not measured sunshine or neighbour-clear sun hours.</p>
+    </section>
+    <section hidden={view!=='pole'} aria-label="Pole shadow">
     <h3>Level-ground pole shadow analysis</h3>
     <p>Pole height: {pole.heightM===null?'unknown':`${pole.heightM} m`}. Selected shadow: {shadowLabel(pole.selected)}.
       Apparent elevation; height / tan(elevation). True-north bearing is opposite the sun. No slopes, trees or buildings.</p>
@@ -211,15 +219,19 @@ export function SeasonalSolarPlots({result,charts}:{result:SolarResult;charts:So
       {[0,.25,.5,.75,1].map(f=><text key={f} x={50+640*f} y="215" textAnchor="middle" fontSize="11">{(day.durationHours*f).toFixed(2)} h</text>)}
     </svg></div>}
     <p>{pole.path.filter(p=>p.status==='low-sun').length} low-sun samples excluded; {pole.path.filter(p=>p.status==='night').length} night/horizon samples have no finite daytime shadow. Omitted is not zero.</p>
+    </section>
+    <section hidden={view!=='references'} aria-label="Reference tables">
     <h3>Monthly same-clock snapshots</h3>
     <div className="table-scroll" tabIndex={0} role="region" aria-label="Monthly solar angles at 09 12 and 15 local time"><table><thead><tr><th>Reference date</th><th>Clock</th><th>Azimuth °</th><th>Apparent elevation °</th><th>UTC / availability</th></tr></thead>
       <tbody>{charts.monthly.flatMap(month=>month.times.map(row=><tr key={`${month.date}-${row.time}`}><th scope="row">{month.date}</th><td>{row.time}</td>
         <td>{row.position?.azimuthDeg.toFixed(2)??'Unknown'}</td><td>{row.position?.apparentElevationDeg.toFixed(2)??'Unknown'}</td><td>{row.position?.instantUTC??row.status}</td></tr>))}</tbody></table></div>
     <p>These astronomical charts do not include building shade. Use the separate house direct-sun study with the actual open Design model for shaded sunlight hours.
       Weather irradiance additionally requires explicit interval-matched DNI/DHI/GHI; it is not inferred from sun hours.</p>
+    </section>
   </>
 }
 export function SolarPlot({result}:{result:SolarResult}) {
+  const [view,setView]=useState<SolarView>('sky')
   const [preview,setPreview]=useState<{result:SolarResult;index:number}|null>(null)
   const {path,day}=result.result.output
   const previewIndex=preview?.result===result?preview.index:null
@@ -233,7 +245,12 @@ export function SolarPlot({result}:{result:SolarResult}) {
   const start=Date.parse(day.startUTC),end=Date.parse(day.endUTC)
   const x=(instant:string)=>50+(Date.parse(instant)-start)/(end-start)*640
   const y=(degrees:number)=>185-degrees/90*145
-  return <>
+  return <div className="solar-output">
+    <nav className="study-view-tabs" aria-label="Solar result views">
+      {([['sky','Sky diagram'],['daily','Daily elevation'],['annual','Annual elevation'],['phases','Daylight phases'],
+        ['pole','Pole shadow'],['references','Reference tables']] as const).map(([key,label])=>
+        <button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}
+    </nav>
     <div className="solar-time-control">
       <label>Explore time of day
         <input type="range" min="0" max={path.length-1} step="1" value={previewIndex??closestIndex}
@@ -241,18 +258,14 @@ export function SolarPlot({result}:{result:SolarResult}) {
       </label>
       <output>{selected.localTime}</output>
       <button type="button" disabled={previewIndex===null} onClick={()=>setPreview(null)}>Return to calculated time</button>
-      <p>Scrub calculated samples to update the sun position and pole shadow. Local times include UTC offsets through daylight-saving changes.
+      <details><summary>About the time preview</summary><p>Scrub calculated samples to update the sun position and pole shadow. Local times include UTC offsets through daylight-saving changes.
         Daily totals and annual same-clock curves remain at their calculated inputs; this does not run another study.</p>
+      </details>
     </div>
-    <dl className="native-results">
-      <div><dt>Selected local time</dt><dd>{selected.localTime}</dd></div>
-      <div><dt>Azimuth clockwise from true north</dt><dd>{selected.azimuthDeg.toFixed(2)}°</dd></div>
-      <div><dt>Geometric elevation</dt><dd>{selected.geometricElevationDeg.toFixed(2)}°</dd></div>
-      <div><dt>Apparent elevation</dt><dd>{selected.apparentElevationDeg.toFixed(2)}°</dd></div>
-      <div><dt>Apparent zenith</dt><dd>{(90-selected.apparentElevationDeg).toFixed(2)}°</dd></div>
-    </dl>
     <p>{selected.aboveHorizon?'Above the apparent horizon; obstructions are not evaluated.':'At or below the apparent horizon (night/horizon), not a missing result.'}
       {' '}Civil day: {day.durationHours} elapsed hours; {day.sampleCount} samples. Final sample is the next-day boundary.</p>
+    <section hidden={view!=='daily'} aria-label="Daily elevation">
+    <h3>Daily solar elevation</h3>
     <div className="solar-chart-scroll solar-series" tabIndex={0} role="region" aria-label="Scrollable daily solar elevation chart">
     <svg viewBox="0 0 730 365" className="solar-chart" role="img" aria-label="pvlib solar elevations versus elapsed UTC hours">
       <title>Solar elevations: elapsed UTC hours from civil-day start, including night</title>
@@ -271,8 +284,16 @@ export function SolarPlot({result}:{result:SolarResult}) {
         <th>Local time and offset</th><th>UTC</th><th>Azimuth °</th><th>Geometric elevation °</th><th>Apparent elevation °</th>
       </tr></thead><tbody>{path.map(p=><tr key={p.instantUTC}><th scope="row">{p.localTime}</th><td>{p.instantUTC}</td><td>{p.azimuthDeg.toFixed(2)}</td><td>{p.geometricElevationDeg.toFixed(2)}</td><td>{p.apparentElevationDeg.toFixed(2)}</td></tr>)}</tbody></table></div>
     </details>
-    {displayedResult.result.output.charts&&<SeasonalSolarPlots result={displayedResult} charts={displayedResult.result.output.charts}/>}
-  </>
+    </section>
+    {displayedResult.result.output.charts&&<SeasonalSolarPlots result={displayedResult} charts={displayedResult.result.output.charts} view={view}/>}
+    <dl className="native-results">
+      <div><dt>Selected local time</dt><dd>{selected.localTime}</dd></div>
+      <div><dt>Azimuth clockwise from true north</dt><dd>{selected.azimuthDeg.toFixed(2)}°</dd></div>
+      <div><dt>Geometric elevation</dt><dd>{selected.geometricElevationDeg.toFixed(2)}°</dd></div>
+      <div><dt>Apparent elevation</dt><dd>{selected.apparentElevationDeg.toFixed(2)}°</dd></div>
+      <div><dt>Apparent zenith</dt><dd>{(90-selected.apparentElevationDeg).toFixed(2)}°</dd></div>
+    </dl>
+  </div>
 }
 export function SolarStudy({record,csrf,draft,onChange,blocked,planner,onCurrentResultChange}:{
   record:WorkspaceRecord;csrf:string;draft:SolarDraft;onChange:(value:SolarDraft)=>void;blocked:boolean;planner?:PlannerApi|null
@@ -282,6 +303,7 @@ export function SolarStudy({record,csrf,draft,onChange,blocked,planner,onCurrent
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const generation=useRef(0)
   const initializedClock=useRef<string|null>(null)
+  const [scope,setScope]=useState<'site'|'house'>('site')
   useEffect(()=>{
     if(initializedClock.current===record.project_id||!record.document.site.time_zone)return
     initializedClock.current=record.project_id
@@ -319,15 +341,25 @@ export function SolarStudy({record,csrf,draft,onChange,blocked,planner,onCurrent
     onCurrentResultChange?.(current)
     return ()=>onCurrentResultChange?.(null)
   },[current,onCurrentResultChange])
-  return <section aria-label="Site solar position and daily path">
-    <h2>Solar paths, seasons & site analysis</h2>
-    <p>Runs Python pvlib for the <strong>applied Site</strong>, revision {record.version}: {site.latitude??'unknown latitude'}, {site.longitude??'unknown longitude'}; {site.time_zone??'unknown time zone'}.
+  return <section className="analysis-surface solar-study" aria-label="Site solar position and daily path">
+    <header className="study-heading"><h2>Solar</h2>
+    <p>Explore sun paths for the applied Site, or calculate shading on the actual Design geometry.</p></header>
+    <nav className="study-view-tabs" aria-label="Solar study scope">
+      <button type="button" aria-pressed={scope==='site'} onClick={()=>setScope('site')}>Site sun paths</button>
+      <button type="button" aria-pressed={scope==='house'} onClick={()=>setScope('house')}>House sunlight & shading</button>
+    </nav>
+    <div hidden={scope!=='site'} className="study-layout">
+    <aside className="study-setup" aria-label="Site solar setup">
+    <p className="study-source">Applied Site, revision {record.version}: {site.latitude??'unknown latitude'}, {site.longitude??'unknown longitude'}; {site.time_zone??'unknown time zone'}.</p>
+    <details><summary>Scope and calculation method</summary><p>Runs Python pvlib for the <strong>applied Site</strong>.
       No geolocation or weather retrieval is triggered. No building/tree shadows, irradiance or room-light result is implied.</p>
-    <p>The house section below uses the actual imported Design working copy, independently of the applied account Site.
-      It does not substitute a building envelope or example house, overwrite a saved legacy study, or claim weather-irradiance parity.</p>
+    <p>The House sunlight &amp; shading scope uses the actual imported Design working copy, independently of the applied account Site.
+      It does not substitute a building envelope or example house, overwrite a saved legacy study, or claim weather-irradiance parity.</p></details>
     {!ready&&<p role="status">Apply latitude and longitude in Site → Plot & Feasibility first.</p>}
     {blocked&&<p role="status">Apply or discard Site drafts and resolve any workspace conflict before calculating Solar.</p>}
-    <form onSubmit={run}><fieldset disabled={blocked}><legend>Solar clock and atmosphere</legend>
+    <form onSubmit={run} onInvalidCapture={event=>{
+      if(event.target instanceof HTMLInputElement)event.target.closest('details')?.setAttribute('open','')
+    }}><fieldset disabled={blocked}><legend>Solar clock and atmosphere</legend>
       <div className="native-fields">
         <label>Civil date<input type="date" min="1900-01-01" max="2100-12-31" required value={draft.date} onChange={e=>change('date',e.target.value)}/></label>
         <label>Local clock time<input type="time" required value={draft.local_time} onChange={e=>change('local_time',e.target.value)}/></label>
@@ -335,29 +367,39 @@ export function SolarStudy({record,csrf,draft,onChange,blocked,planner,onCurrent
           <option value="">Require a choice if time repeats</option><option value="earlier">Earlier occurrence</option><option value="later">Later occurrence</option>
         </select></label>
         <label>Sample interval (minutes)<input type="number" min="5" max="60" step="1" required value={draft.sample_minutes} onChange={e=>change('sample_minutes',e.target.value)}/></label>
+      </div>
+      <details><summary>Atmosphere & pole shadow inputs</summary><div className="native-fields">
         <label>Vertical pole height (m; blank unknown)<input type="number" min=".000001" max="1000" step="any" value={draft.pole_height_m??''} onChange={e=>change('pole_height_m',e.target.value)}/></label>
         <label>Pole low-sun cutoff (degrees)<input type="number" min="0" max="10" step="any" required value={draft.low_sun_cutoff_deg??'1'} onChange={e=>change('low_sun_cutoff_deg',e.target.value)}/></label>
         {([['altitude_m','Altitude above sea level (m; blank unknown)'],['pressure_pa','Absolute station pressure (Pa; blank unknown)'],['temperature_c','Air temperature (°C; blank unknown)']] as const).map(([key,label])=><label key={key}>{label}
           <input type="number" step="any" value={draft[key]} onChange={e=>change(key,e.target.value)}/></label>)}
       </div>
+      <button type="button" onClick={()=>change('pole_height_m','0.3048')}>Use explicit 1 ft pole (0.3048 m)</button>
+      </details>
       <button type="button" disabled={!site.time_zone} onClick={()=>{
         try {if(site.time_zone)onChange({...draft,...currentSolarClock(site.time_zone),occurrence:''})}
         catch(failure){setError(errorMessage(failure))}
       }}>Use current date and time</button>
       <p>Date and time initially use the current clock in the applied Site time zone. You can change either; your changes are retained.</p>
-      <button type="button" onClick={()=>change('pole_height_m','0.3048')}>Use explicit 1 ft pole (0.3048 m)</button>
+      <details><summary>Seasonal reference dates</summary>
       {['03-20','06-21','09-22','12-21'].map(reference=><button key={reference} type="button" disabled={!/^\d{4}-/.test(draft.date)}
         onClick={()=>change('date',`${draft.date.slice(0,4)}-${reference}`)}>{reference} reference date</button>)}
+      </details>
       <label className="plot-check"><input type="checkbox" checked={draft.acknowledge_reference} onChange={e=>change('acknowledge_reference',e.target.checked)}/>
         Use reference values only for missing atmosphere inputs: 0 m above sea level, 101325 Pa, 15 °C. These are not measured site values.</label>
-      <p>Skipped local times are rejected; repeated times require earlier/later. Pressure and temperature are held constant for this path, not treated as a daily weather series.</p>
+      <details><summary>Clock, atmosphere and sampling notes</summary><p>Skipped local times are rejected; repeated times require earlier/later. Pressure and temperature are held constant for this path, not treated as a daily weather series.</p>
       <p>One explicit calculation includes 14 fixed reference paths, 24 hourly civil-clock guides and the selected annual curve (at most 14000 seasonal positions), plus event crossings. No automatic analysis on navigation or draft changes.</p>
+      </details>
       <button className="primary" disabled={busy||!ready}>{busy?'Calculating pvlib...':'Calculate site solar charts & analysis'}</button>{' '}
       <button type="button" onClick={()=>{generation.current++;setResult(null);setBusy(false);setError('')}}>Clear result / ignore pending calculation</button>
     </fieldset></form>
     <p>Study settings and results are session-only. Navigation does not run an analysis or edit the project.</p>
     {error&&<p role="alert" className="error">{error}</p>}
-    <HouseSunStudy planner={planner} record={record} date={draft.date} blocked={blocked}/>
+    </aside>
+    <div className="study-result" aria-label="Site solar results">
+    {!current&&<div className="study-empty" role="status"><h3>{busy?'Calculating solar paths':'Your solar diagram'}</h3>
+      <p>{busy?'The result will appear here when the current calculation completes.':'Choose a civil date and time, review the atmosphere inputs, then calculate. Sky paths, daily elevation and seasonal views share the same result.'}</p>
+      <p>Geometric and apparent solar position, not building shade or energy.</p></div>}
     {current&&<>
       <p role="status">pvlib {current.result.engine.version} result for applied workspace revision {current.version}.</p>
       <SolarPlot result={current}/>
@@ -370,5 +412,10 @@ export function SolarStudy({record,csrf,draft,onChange,blocked,planner,onCurrent
             referenceSampleMinutes:current.result.output.charts.referenceSampleMinutes,geometry:current.result.output.charts.geometry}:undefined},null,2)}</pre>
       </details>
     </>}
+    </div>
+    </div>
+    <div hidden={scope!=='house'}>
+      <HouseSunStudy planner={planner} record={record} date={draft.date} blocked={blocked}/>
+    </div>
   </section>
 }

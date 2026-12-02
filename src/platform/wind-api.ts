@@ -81,3 +81,12 @@ export async function calculateWind(owner:WindOwner,inputs:WindInputs,csrf:strin
   if(result.project_id!==owner.project_id||result.version!==owner.version)throw new Error('Stale Wind result. Reload and calculate again.')
   return result
 }
+export async function fetchWindWeather(owner:WindOwner,year:number,csrf:string) {
+  const data=await request(`/projects/${encodeURIComponent(owner.project_id)}/workspace/wind/weather`,'POST',
+    {expected_version:owner.version,year,acknowledge_open_meteo:true},csrf)
+  if(!object(data)||data.project_id!==owner.project_id||data.version!==owner.version)
+    throw new Error('Stale Wind weather. Reload and fetch again.')
+  if(data.format!=='json'||!text(data.text)||!data.text.trim()||new TextEncoder().encode(data.text).length>MAX_WEATHER_BYTES
+    ||!text(data.filename))throw new Error('Invalid fetched Wind weather response. Previous weather was kept.')
+  return {format:'json' as const,text:data.text,filename:data.filename}
+}

@@ -1,17 +1,21 @@
 async (page) => {
   const context = await page.context().browser().newContext();
+  const origin = page.url().startsWith('http') ? new URL(page.url()).origin : 'http://127.0.0.1:5175';
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   try {
+    await context.route('**/api/v1/**',route=>route.fulfill({status:401,contentType:'application/json',body:'{"detail":"Isolated component fixture"}'}));
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1)/,route=>route.abort());
     const legacy = await context.newPage();
-    await legacy.goto('http://127.0.0.1:5175/index.html', { waitUntil: 'domcontentloaded' });
+    await legacy.goto(`${origin}/index.html`, { waitUntil: 'domcontentloaded' });
     await legacy.waitForFunction(() => window.HomePlanner?.getScene()?.rooms?.length > 0);
     const project = await legacy.evaluate(() => JSON.parse(window.HomePlanner.exportProject()));
     const native = await context.newPage();
+    await native.routeWebSocket('**/*',socket=>socket.close());
     native.on('dialog', dialog => dialog.accept());
     const errors = [];
     native.on('pageerror', error => errors.push(error.message));
-    await native.goto('http://127.0.0.1:5175/platform.html', { waitUntil: 'domcontentloaded' });
-    const response = await native.request.get('http://127.0.0.1:5175/classic/planner-3d.js');
+    await native.goto(`${origin}/platform.html`, { waitUntil: 'domcontentloaded' });
+    const response = await native.request.get(`${origin}/classic/planner-3d.js`);
     check(response.ok() && !(await response.text()).includes('injectQuery'), 'Classic 3D was transformed into ESM.');
     await native.evaluate(async project => {
       const { default: React } = await import('/node_modules/.vite/deps/react.js');
@@ -26,6 +30,7 @@ async (page) => {
       }));
       window.renderDesign(null);
     }, project);
+    await native.getByText('Project files',{exact:true}).click();
     await native.locator('.native-design input[type="file"]').setInputFiles({
       name: 'isolated-room-planner.json', mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(project)),
@@ -59,14 +64,15 @@ async (page) => {
     check(await native.evaluate(() => window.nativeCache.document.revision) === before.revision,
       'Typing in the existing inspector committed its draft.');
     await width.press('Escape');
-    await native.getByRole('button',{name:'Rooms & settings',exact:true}).click();
+    const library=native.getByRole('button',{name:'Rooms & settings',exact:true});
+    if(await library.getAttribute('aria-expanded')!=='true')await library.click();
     await native.getByRole('button',{name:'Expand Bedroom settings',exact:true}).click();
     await native.locator('#bedMaxW').fill('-');
     check(await native.evaluate(()=>{
       const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented;
     }),'Saved baseline suppressed programme draft protection.');
     await native.locator('#bedMaxW').press('Escape');
-    await native.getByRole('button',{name:'Rooms & settings',exact:true}).click();
+    await library.click();
     check(await native.evaluate(() => window.nativeCache.document.revision) === before.revision,
       'Inspector Escape changed geometry.');
     await native.locator('.native-design input[type="file"]').setInputFiles({

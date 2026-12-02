@@ -23,7 +23,7 @@ description: "Use for HomePlanner requests such as 'export a scaled floor plan',
 | `planner-model.js`, `planner-regions.js` | `HomePlannerModel.doorGeometry/wallPoint/buildScene`; `HomePlannerRegions.reservationBounds/subtractRectangle/area`. Reuse effective walls, apertures and net regions rather than rebuilding topology. |
 | `vendor\pdf\pdf-lib-1.17.1.min.js` | Existing pinned local PDF runtime. Preserve its provenance/notices and the export adapter; do not add a CDN, alternate writer or silent font download. |
 
-Read [architectural drawings](../../../docs/architectural-drawings.md), [export formats](../../../docs/drawing-export-formats.md), [drawing foundation](../../../docs/drawing-foundation.md), [elevations/sections](../../../docs/elevations-sections.md), [Report UI](../../../docs/drawing-report.md) and [coordinated package](../../../docs/coordinated-package.md).
+Read [architectural drawings](../../../docs/drawings/architectural-drawings.md), [export formats](../../../docs/drawings/drawing-export-formats.md), [drawing foundation](../../../docs/drawings/drawing-foundation.md), [elevations/sections](../../../docs/drawings/elevations-sections.md), [Report UI](../../../docs/drawings/drawing-report.md) and [coordinated package](../../../docs/drawings/coordinated-package.md).
 
 ## Required inputs
 - Captured project ID/revision and physical input fingerprint; selected current/all floors or exact saved view IDs, with real display names.
@@ -113,5 +113,5 @@ These are staged outputs, not published downloads. Let the existing UI recheck i
 - [Scale/unit equations and worked calculations](references/calculations.md).
 - [Optional Python APIs and prerequisites](references/python-tools.md).
 - [Executable stdlib reference and computed SVG](scripts/example.py).
-- [Project model and net regions](../../../docs/project-model.md), [package workbench](../../../docs/package-workbench.md), [local JSON persistence](../../../docs/local-persistence.md).
+- [Project model and net regions](../../../docs/model/project-model.md), [package workbench](../../../docs/drawings/package-workbench.md), [local JSON persistence](../../../docs/model/local-persistence.md).
 - [Pinned PDF runtime provenance](../../../vendor/pdf/PROVENANCE.md).

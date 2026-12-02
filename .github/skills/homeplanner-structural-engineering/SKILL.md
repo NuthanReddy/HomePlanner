@@ -29,11 +29,11 @@ Optional schema support, renderer support and engineering capability are separat
   version-1 sheet validation/serialization; `planner-drawing-ui.js` owns Report.
 - `planner-3d.js`: `buildContent`, `structureObject`, `toThree` and default-off
   structural inspection; no second editable model.
-- [Foundation](../../../docs/conceptual-structure.md),
-  [workbench](../../../docs/structure-workbench.md),
-  [sheets](../../../docs/structural-sheets.md),
-  [3D conventions](../../../docs/structural-3d.md),
-  [shared Report](../../../docs/drawing-report.md).
+- [Foundation](../../../docs/disciplines/structure/conceptual-structure.md),
+  [workbench](../../../docs/disciplines/structure/structure-workbench.md),
+  [sheets](../../../docs/disciplines/structure/structural-sheets.md),
+  [3D conventions](../../../docs/disciplines/structure/structural-3d.md),
+  [shared Report](../../../docs/drawings/drawing-report.md).
 
 ## Required inputs
 

@@ -61,7 +61,7 @@ response, continuous-response refinement, adiabatic invariance and equal/opposit
 interzone transfer. Per-step and per-zone ledgers must be examined in addition
 to the signed run-total residual.
 
-`docs\building-physics.md` and `docs\environment-analysis.md` describe explicit
+`docs\analysis\building-physics.md` and `docs\analysis\environment-analysis.md` describe explicit
 initial conditions, no automatic warmup and no weather/airflow/solar coupling.
 Imported outdoor RH does not provide indoor humidity history, vapor transport,
 latent loads, moisture storage, surface condensation or mold-growth physics.

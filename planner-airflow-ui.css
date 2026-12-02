@@ -59,6 +59,26 @@
   font-size: .95rem;
 }
 .hp-airflow-preview img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.hp-airflow-opening-canvas {
+  position: relative;
+  width: min(100%, calc((clamp(280px, 49vh, 610px) - 24px) * var(--airflow-plan-ratio, 1.268292683)));
+  aspect-ratio: var(--airflow-plan-ratio, 1.268292683);
+}
+.hp-airflow button.hp-airflow-opening-control {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  width: 32px;
+  min-height: 32px;
+  padding: 2px;
+  border: 2px solid #26343c;
+  border-radius: 50%;
+  background: #fff;
+  color: #26343c;
+  font-size: 12px;
+  font-weight: 700;
+}
+.hp-airflow button.hp-airflow-opening-control[aria-pressed="true"] { background: #d0f1e1; }
 .hp-airflow-legend { color: var(--dim, #59636e); font-size: .8rem; }
 .hp-airflow details { margin: 10px 0; border-top: 1px solid var(--airflow-line); min-width: 0; }
 .hp-airflow summary { cursor: pointer; padding: 13px 3px; min-height: 44px; font-weight: 600; overflow-wrap: anywhere; color: var(--airflow-ink); }

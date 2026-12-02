@@ -3,6 +3,24 @@ const assert=require('node:assert/strict');
 const {createController,remapFloor}=require('../planner-bridge.js');
 const copy=value=>JSON.parse(JSON.stringify(value));
 
+test('older project imports preserve absent optional electrical planning fields and existing floor data',()=>{
+  const {createFixture,controllerFor}=require('./fixtures/drawing-fixtures.cjs');
+  const doc=createFixture('multiple-floors').project;
+  delete doc.electricalPlans;
+  for(const floor of doc.floors)delete floor.electricalPlans;
+  const controller=controllerFor(createFixture('multiple-floors').project);
+  controller.importProject(JSON.stringify(doc));
+  const actual=controller.getProject();
+  assert.deepEqual(actual,doc);
+  assert.equal(Object.hasOwn(actual,'electricalPlans'),false);
+  assert.equal(controller.canUndo(),false);
+  const withPlans=copy(doc);
+  withPlans.electricalPlans=[];
+  withPlans.floors[0].electricalPlans=[];
+  controller.importProject(JSON.stringify(withPlans));
+  assert.deepEqual(controller.getProject(),withPlans);
+});
+
 function fixture(){
   let live={controls:{bedCount:{value:'1'}},manualLayouts:[],context:null};
   const Model={
@@ -30,6 +48,7 @@ function fixture(){
         walls:[{id:doc.activeFloorId+':wall',start:{x:0,y:0},end:{x:5,y:0},exterior:false,structuralRole:'unknown'}],
         furniture:[],openings:[]};
     }
+
   };
   const adapter={
     capture:()=>copy(live),
@@ -50,6 +69,31 @@ function fixture(){
   adapter.render();
   return {controller:createController(adapter,Model),adapter};
 }
+
+test('electrical planning is floor scoped, immutable, reversible and remapped with unresolved references preserved',()=>{
+  const {controller}=fixture();
+  const record={version:1,id:'floor-one:electrical-plan:desk',floorId:'floor-one',kind:'device',
+    label:'Home workstation',roomId:'floor-one:bed-1',furnitureId:'floor-one:missing-desk',
+    needs:['power','data','control'],pointIds:['floor-one:electrical:missing'],note:'Specs unknown',rating:null};
+  controller.execute({type:'set-electrical-plans',value:[record]});
+  assert.deepEqual(controller.getProject().electricalPlans,[record]);
+  assert(Object.isFrozen(controller.getProject().electricalPlans[0]));
+  controller.undo();assert.deepEqual(controller.getProject().electricalPlans,[]);
+  controller.redo();
+  controller.execute({type:'add-floor',copyFromId:'floor-one',name:'Upper'});
+  const upper=controller.getProject().activeFloorId;
+  const duplicate=controller.getProject().electricalPlans[0];
+  assert.equal(duplicate.floorId,upper);
+  assert.equal(duplicate.pointIds[0],`${upper}:electrical:missing`);
+  assert.equal(duplicate.furnitureId,`${upper}:missing-desk`);
+  assert.equal(duplicate.rating,null);
+  controller.execute({type:'set-electrical-plans',value:[]});
+  controller.execute({type:'select-floor',id:'floor-one'});
+  assert.deepEqual(controller.getProject().electricalPlans,[record]);
+  const text=controller.exportProject();controller.importProject(text);
+  assert.deepEqual(controller.getProject().electricalPlans,[record]);
+  assert.deepEqual(controller.getProject().floors.find(f=>f.id===upper).electricalPlans,[]);
+});
 
 test('shared snapshots and selection do not create geometry edits',()=>{
   const {controller}=fixture(),before=controller.getProject().revision;

@@ -4,6 +4,27 @@ const fs=require('node:fs');
 const path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
 
+test('grouped icon inventory includes every original component once',()=>{
+  const Icons=require('../planner-component-icons.js');
+  const types=Icons.groups.flatMap(group=>group.types);
+  const markup=[...html.matchAll(/class="component-item"[^>]*data-component="([^"]+)"/g)].map(match=>match[1]);
+  assert.equal(new Set(types).size,types.length);
+  assert.deepEqual([...types].sort(),markup.sort());
+  const nodes=[];
+  const document={createElementNS(namespace,tag){
+    const node={namespaceURI:namespace,tag,attributes:{},children:[],
+      setAttribute(key,value){this.attributes[key]=value;},appendChild(child){this.children.push(child);}};
+    nodes.push(node);return node;
+  }};
+  for(const type of types){
+    const parent={prepend(icon){this.icon=icon;}};
+    Icons.appendIcon(document,parent,type);
+    assert.equal(parent.icon.attributes['aria-hidden'],'true');
+    assert.equal(parent.icon.attributes['data-component-icon'],type);
+    assert(parent.icon.children[0].attributes.d.length>10);
+  }
+});
+
 test('wall opening gestures project and snap to 0.1 foot increments',()=>{
   const vm=require('node:vm');
   const ctx=vm.createContext({FT:.3048,ROOM_EPS:1e-7,roomClamp:(n,lo,hi)=>Math.min(hi,Math.max(lo,n))});
@@ -20,6 +41,30 @@ test('wall opening gestures project and snap to 0.1 foot increments',()=>{
   const resized=ctx.roomOpeningDragCandidate(window,wall,{x:3.04,y:0},'resize-window-end');
   assert.ok(Math.abs(resized.widthM-1.03632)<1e-9);
   assert.equal(resized.offsetM,2);
+});
+
+test('Dining has independent controls and component grouping; Kitchen can open into Dining without a combined room',()=>{
+  const Icons=require('../planner-component-icons.js');
+  assert(Icons.groups.some(group=>group.label==='Living'));
+  assert(Icons.groups.some(group=>group.label==='Dining'));
+  assert.match(html,/id="diningCount"/);
+  assert.match(html,/id="diningW"/);
+  assert.match(html,/id="diningD"/);
+  const vm=require('node:vm');
+  const api=vm.createContext({ROOM_EPS:1e-7,INT_WALL:.12,
+    roomClamp:(n,a,b)=>Math.max(a,Math.min(b,n)),roomUsablePassages:()=>[],
+    roomPointToEdge:()=>({fraction:.5}),roomPointToSegmentDistance:()=>0});
+  for(const name of ['roomSharedOpening','roomNearestOpeningWall'])
+    vm.runInContext(html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0],api);
+  const dining={req:{id:'dining-1',type:'dining'},module:{x:0,y:0,w:3,h:3}};
+  const kitchen={req:{id:'kitchen-1',type:'kitchen'},module:{x:3,y:0,w:3,h:3}};
+  const ctx={plan:{placed:[dining,kitchen]}},before=JSON.stringify(ctx);
+  const target=api.roomNearestOpeningWall(ctx,'wall-opening',{x:3,y:1.5});
+  assert.equal(target.p.req.id,'dining-1');
+  assert.equal(target.targetRoomId,'kitchen-1');
+  assert.equal(JSON.stringify(ctx),before);
+  assert.equal(api.roomNearestOpeningWall({plan:{placed:[{...dining,req:{id:'bed-1',type:'bedroom'}},kitchen]}},
+    'wall-opening',{x:3,y:1.5}),null);
 });
 
 test('room palette exposes separate add and right-hand disclosure controls',()=>{

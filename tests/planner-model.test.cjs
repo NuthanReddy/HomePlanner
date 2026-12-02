@@ -51,9 +51,36 @@ function fixture(front = 'N', withOpenings = true) {
   return { project, context, scene: () => Model.buildScene(context, project) };
 }
 
-const shared = scene => scene.walls.filter(wall => wall.roomIds.length === 2 && !wall.exterior);
+const shared = scene => scene.walls.filter(wall => wall.roomIds.filter(id=>
+  !scene.rooms.find(room=>room.id===id)?.derivedSpace).length === 2 && !wall.exterior);
 const physicalLength = scene => scene.walls.reduce((sum, wall) => sum + Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y), 0);
 const shellArea = 9 * 7 - 8.6 * 6.6;
+
+test('a narrow open corridor splits existing shell spans for exact doorway hosts without adding walls', () => {
+  const f=fixture('N',false),{context,project}=f;
+  context.plan.placed=[
+    placed('living-1','living',{x:.7,y:.7,w:3,h:6.6}),
+    placed('dining-1','dining',{x:4.7,y:.7,w:4.6,h:6.6},1)
+  ];
+  const before=Model.buildScene(context,project);
+  context.plan.placed.push({req:{id:'corridor-1',type:'corridor',label:'Internal passage'},
+    carpet:{x:3.75,y:.7,w:.9,h:6.6},module:{x:3.75,y:.7,w:.9,h:6.6}});
+  const input=clone(context),scene=Model.buildScene(context,project);
+  const corridor=scene.rooms.find(room=>room.sourceId==='corridor-1');
+  const front=scene.walls.find(wall=>wall.exterior&&wall.start.y===.6&&wall.end.y===.6&&wall.roomIds.includes(corridor.id));
+  assert(front,'A partial corridor frontage was not assigned its exact physical wall host.');
+  close(front.start.x,3.75);close(front.end.x,4.65);
+  close(physicalLength(scene),physicalLength(before));
+  assert.equal(scene.diagnostics.filter(item=>item.level==='error').length,0);
+  assert.deepEqual(context,input,'Compilation authored changes.');
+  context.plan.customOpenings=[{id:'corridor-entry',kind:'hinged',custom:true,roomId:'corridor-1',
+    wallId:front.id,offsetM:.05,widthM:.8,heightM:2.1,sillM:0,hinge:'start',swing:'left'}];
+  const hosted=Model.buildScene(context,project);
+  assert.equal(hosted.unresolvedOpenings.length,0);
+  assert.equal(hosted.openings.find(opening=>opening.sourceId==='corridor-entry').roomId,corridor.id);
+  context.plan.placed.reverse();
+  assert.deepEqual(Model.buildScene(context,project),hosted,'Room reordering changed corridor or wall lineage.');
+});
 
 test('browser IIFE exports the same pure public API without a DOM', () => {
   const sandbox = { Intl };
@@ -347,7 +374,8 @@ test('wall IDs use interface/end lineage, not coordinates, array order or floor 
   const data = fixture('N', false);
   data.context.plan.placed[1] = placed('kitchen-1', 'kitchen', { x: 5, y: 2, w: 4.3, h: 2 });
   const before = data.scene();
-  const aOnly = before.walls.filter(wall => !wall.exterior && wall.roomIds.length === 1 && wall.roomIds[0] === 'floor-1:living-1');
+  const aOnly = before.walls.filter(wall => !wall.exterior && wall.roomIds.includes('floor-1:living-1')&&
+    wall.roomIds.filter(id=>!before.rooms.find(room=>room.id===id)?.derivedSpace).length===1);
   assert.equal(aOnly.length, 2);
   assert.notEqual(aOnly[0].id, aOnly[1].id);
   data.context.plan.placed[1] = placed('kitchen-1', 'kitchen', { x: 5, y: 2.2, w: 4.3, h: 2.1 });
@@ -366,7 +394,7 @@ test('identities adapt legacy sequence fallbacks but never fall back to position
   assert.equal(scene.furniture[0].sourceId, 'furniture-bed-room-living-seq-0-seq-4');
   delete data.context.plan.placed[0].req.seq;
   const unresolved = data.scene();
-  assert.equal(unresolved.rooms.length, 1);
+  assert.equal(unresolved.rooms.filter(room=>!room.derivedSpace).length, 1);
   assert.ok(unresolved.diagnostics.some(item => /no stable id/.test(item.message)));
 });
 

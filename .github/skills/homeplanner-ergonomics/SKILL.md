@@ -21,7 +21,7 @@ description: "Use for HomePlanner requests such as 'check furniture clearance', 
 | `planner-bridge.js` | `createController` (CommonJS); browser `HomePlanner.getProject/getScene/getDrawingScene`, `execute`, `select`, `subscribe`, `undo/redo`. Do not create a parallel interaction state model. |
 | `planner-workspace.js` | `HomePlannerWorkspace.mount/navigate/getRoute/dockInspector`; one live palette/inspector through responsive layout and fullscreen, not cloned controls. |
 
-Read [circulation/components](../../../docs/circulation-and-components.md), [Room Planner](../../../docs/room-planner.md), [editor](../../../docs/editor-workspace.md), [project model](../../../docs/project-model.md) and, for device reach, [electrical placement checks](../../../docs/electrical-planning.md).
+Read [circulation/components](../../../docs/design/circulation-and-components.md), [Room Planner](../../../docs/design/room-planner.md), [editor](../../../docs/design/editor-workspace.md), [project model](../../../docs/model/project-model.md) and, for device reach, [electrical placement checks](../../../docs/disciplines/electrical/electrical-planning.md).
 
 ## Required inputs
 - Current project/revision, active floor and exact room/component/opening IDs; requested activity and whether this is physical review, UI review or both.
@@ -43,7 +43,7 @@ Read [circulation/components](../../../docs/circulation-and-components.md), [Roo
    - A nominal leaf width or quarter-circle glyph is not measured clear passage. Frame, stops, hardware, opening angle and approach affect the review. Never subtract a universal frame allowance.
    - The 90° glyph is independent of `openFraction`; sliding doors have no hinged sweep. Check sweep and relevant vertical bands using supplied geometry; rectangle-only clearance helpers are conservative screening, not exact swept-volume certification.
 5. **Review use and reach.** Test the supplied functional approach and operable-part location, not a device plate's centre/bottom by substitution. Unknown heights, knee/toe space, cupboard travel, transfer space or counter obstruction prevent a verified conclusion.
-   - Keep stairs/lifts freely placed inside the dwelling with their complete reservation. Review access and landing intent separately; do not force a corner or corridor anchor.
+   - Keep lifts and legacy unflagged stairs freely placed with their complete reservation. New stairs use the user-directed corridor attachment contract; check their supplied approach without claiming an accessible or compliant landing. Deleting a corridor retains the stairs and flags missing access.
    - Missing landings, shaft/cabin clearances, rise/run, headroom, handrails, floor penetrations and escape provisions remain design questions. Do not invent treads or certify a service from a bounding box.
 6. **Provide equivalent interaction paths.** Preserve the room tile's add action and full-tile drag; only the separate right arrow expands/collapses settings. Editing expanded fields must not add a room. Maintain native buttons, accessible names, `aria-expanded/controls`, selected-component `aria-pressed` and visible focus.
    - Keep component click-to-select then click-on-compatible-host placement alongside drag. Keyboard support alone is not the single-pointer, no-drag alternative required by WCAG 2.5.7.
@@ -85,4 +85,4 @@ Use `doorGeometry` to screen its handed sweep against a cupboard and the host's 
 - [Supplied clearance equations and worked calculations](references/calculations.md).
 - [Optional Python APIs and prerequisites](references/python-tools.md).
 - [Executable stdlib reference and computed SVG](scripts/example.py).
-- [Design guidance](../../../docs/design-guidance.md), [workspace navigation](../../../docs/workspace-navigation.md), [validation limitations](../../../docs/validation-and-limitations.md).
+- [Design guidance](../../../docs/design/design-guidance.md), [workspace navigation](../../../docs/platform/workspace-navigation.md), [validation limitations](../../../docs/guides/validation-and-limitations.md).

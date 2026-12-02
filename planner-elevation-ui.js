@@ -268,7 +268,7 @@
     catch (cause) { const error = el('p', cause.message); error.setAttribute('role', 'alert'); host.replaceChildren(error); return null; }
     host.classList.add('hp-views');
     const help = el('p', 'Saved documentation views, not physical facade geometry. The adjacent facade panel is independent. Direction is the geographic viewer location N/E/S/W, not the viewing ray. Sections show only cut solids, never beyond-cut geometry. No exposed stairs, roof or parapet levels are invented. View zoom changes screen display only; saved scale and physical SVG/PDF/PNG exports are unchanged.');
-    const guide = el('a', 'Saved view guide'); guide.href = 'docs/view-workbench.md';
+    const guide = el('a', 'Saved view guide'); guide.href = 'docs/drawings/view-workbench.md';
     const form = el('form', '', 'hp-view-form'), fields = {};
     function field(name, label, choices) {
       const wrapper = el('label', label), input = el(choices ? 'select' : 'input');

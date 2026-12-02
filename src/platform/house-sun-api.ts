@@ -22,7 +22,7 @@ export interface HouseRuntime {
     groupSurfaces(output:HouseOutput,scenes:PlannerSceneSnapshot[]):HouseGroup[]
   }
   sun:{
-    calculate(config:HouseSunConfig):unknown
+    calculate(config:HouseSunConfig):{instant:Date;altitude:number;azimuth:number;vector:HouseInterval['vector']}
     position(instant:Date,latitude:number,longitude:number):{vector:HouseInterval['vector'];altitude:number;azimuth:number}
     dailyIntervals(config:HouseSunConfig,minutes:number):Iterable<HouseInterval>
   }
@@ -59,6 +59,10 @@ export type HouseSnapshot={project:ProjectSnapshot;scenes:PlannerSceneSnapshot[]
   surroundings?:{projectId:string;version:number;count:number;registration:SiteRegistration;warnings:string[]}}
 export type HouseSunResult={snapshot:HouseSnapshot;output:HouseOutput;groups:HouseGroup[];
   trend:{endUTC:string;groups:HouseGroup[]}[]}
+export type HouseMonthlyResult={snapshot:HouseSnapshot;year:number;warnings:string[];samplesPerAxis:number;
+  rows:{date:string;time:string;instantUTC:string;altitudeDeg:number;azimuthDeg:number;
+    status:'above-cutoff'|'near-horizon-excluded'|'below-horizon';sampleCount:number;
+    surfaces:{id:string;floorId:string;type:'roof'|'wall';areaM2:number;sunlitFraction:number;opportunityFraction:number}[]}[]}
 export type IrradianceResult={inputKey:string;instantUTC:string;intervalStartUTC:string;intervalEndUTC:string;durationSeconds:number;weather:Record<string,unknown>;
   albedo:number;shgc:number|null;shgcSource:string;floors:{floorId:string;exposure:ReturnType<HouseRuntime['physics']['surfaceExposure']>}[]}
 export function sharedWeatherRows(project:ProjectSnapshot):Record<string,unknown>[] {
@@ -237,4 +241,52 @@ export async function calculateHouseSun(snapshot:HouseSnapshot,runtime:HouseRunt
   const output=study.getResult();validateHouseOutput(output)
   if(snapshot.surroundings)output.warnings.push(...snapshot.surroundings.warnings)
   return {snapshot,output,groups:runtime.exposure.groupSurfaces(output,snapshot.scenes),trend}
+}
+
+export async function calculateHouseMonthly(snapshot:HouseSnapshot,runtime:HouseRuntime,options:{
+  current:()=>boolean;yieldControl?:()=>Promise<void>;maxMilliseconds?:number
+}):Promise<HouseMonthlyResult> {
+  runtime.exposure.validateNeighbors(snapshot.neighbours,{complete:true})
+  if(snapshot.scenes.length>12||snapshot.scenes.reduce((sum,scene)=>sum+(Array.isArray(scene.walls)?scene.walls.length:0),0)>500)
+    throw new Error('Monthly house snapshots are limited to 12 modeled floors and 500 walls; no geometry was simplified.')
+  const started=performance.now(),year=Number(snapshot.config.date.slice(0,4))
+  const rows:HouseMonthlyResult['rows']=[],warnings=new Set(snapshot.surroundings?.warnings??[])
+  const current=()=>{
+    if(!options.current())throw new Error('House geometry or study inputs changed. Stale monthly snapshots discarded; calculate again.')
+    if(performance.now()-started>=(options.maxMilliseconds??30000))
+      throw new Error('Monthly house snapshots exceeded the 30-second cooperative budget; no partial result attached.')
+  }
+  current()
+  for(let month=1;month<=12;month++){
+    for(const time of ['09:00','12:00','15:00']){
+      await (options.yieldControl??(()=>new Promise<void>(resolve=>setTimeout(resolve,0))))()
+      current()
+      const date=`${String(year).padStart(4,'0')}-${String(month).padStart(2,'0')}-21`
+      const sun=runtime.sun.calculate({...snapshot.config,date,time})
+      if(!(sun.instant instanceof Date)||!Number.isFinite(sun.instant.getTime())||!Number.isFinite(sun.altitude)||!Number.isFinite(sun.azimuth))
+        throw new Error('Invalid resolved monthly solar position; no partial result attached.')
+      const study=runtime.physics.createSunlightStudy(snapshot.scenes,{neighbors:snapshot.neighbours,samplesPerAxis:8})
+      if(study.getResult().sampling.sampleCount>50000)
+        throw new Error('Monthly house snapshots exceed 50000 receiver points; no geometry was simplified.')
+      // Normalize one fixed-vector interval to obtain transmission fractions, not elapsed seasonal hours.
+      study.addInterval({startUTC:sun.instant.toISOString(),endUTC:new Date(sun.instant.getTime()+1000).toISOString(),sunENU:sun.vector})
+      const output=study.getResult()
+      if(output.elapsedHours!==1/3600||!output.surfaces.length||output.sampling.intervalCount!==1)
+        throw new Error('Invalid monthly house snapshot normalization.')
+      const surfaces=output.surfaces.map(surface=>{
+        const sunlitFraction=surface.averageHours/output.elapsedHours,opportunityFraction=surface.unobstructedHours/output.elapsedHours
+        if(!Number.isFinite(surface.areaM2)||surface.areaM2<=0||!Number.isFinite(sunlitFraction)||!Number.isFinite(opportunityFraction)
+          ||sunlitFraction<0||sunlitFraction>opportunityFraction+1e-8||opportunityFraction>1+1e-8)
+          throw new Error('Invalid monthly house surface fraction; no partial result attached.')
+        return {id:surface.id,floorId:surface.floorId,type:surface.type,areaM2:surface.areaM2,sunlitFraction,opportunityFraction}
+      })
+      rows.push({date,time,instantUTC:sun.instant.toISOString(),altitudeDeg:sun.altitude,azimuthDeg:sun.azimuth,
+        status:sun.altitude<=0?'below-horizon':sun.altitude<=output.sampling.minSunAltitudeDeg?'near-horizon-excluded':'above-cutoff',
+        sampleCount:output.sampling.sampleCount,surfaces})
+      output.warnings.forEach(warning=>warnings.add(warning))
+      current()
+    }
+  }
+  current()
+  return {snapshot,year,warnings:[...warnings],samplesPerAxis:8,rows}
 }

@@ -207,5 +207,5 @@
     "Evaluate saved room geometry without silently moving manual layouts.",
     "Keep statutory, site, structural, fire, accessibility, ventilation, daylight, and environmental constraints independent."
   ],
-  "documentation": "../docs/vastu-direction-preferences.md"
+  "documentation": "../docs/design/vastu-direction-preferences.md"
 }

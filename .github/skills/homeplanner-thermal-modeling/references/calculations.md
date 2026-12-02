@@ -1,11 +1,11 @@
 # Assemblies, sensible RC states and supplied psychrometric evidence
 
 Checked **17 Sep 2026**. Read [source/method limits](sources.md) and the
-[current building-physics contract](../../../../docs/building-physics.md).
-The [HVAC](../../../../docs/research/hvac-load-calculator.md),
-[humidity](../../../../docs/research/building-humidity-mold-risk.md),
-[energy comparison](../../../../docs/research/building-energy-model-comparator.md)
-and [audit](../../../../docs/research/home-energy-audit-simulator.md) reviews
+[current building-physics contract](../../../../docs/analysis/building-physics.md).
+The [HVAC](../../../../docs/research/calculators/hvac-load-calculator.md),
+[humidity](../../../../docs/research/calculators/building-humidity-mold-risk.md),
+[energy comparison](../../../../docs/research/calculators/building-energy-model-comparator.md)
+and [audit](../../../../docs/research/calculators/home-energy-audit-simulator.md) reviews
 separate educational screens from calibrated/design/health claims.
 
 ## Symbols, units and signs

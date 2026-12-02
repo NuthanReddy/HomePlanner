@@ -191,7 +191,7 @@ async function engineHarness() {
     dispose() { this.disposed = true; } forceContextLoss() { this.lost = true; }
   }
   class Controls extends THREE.EventDispatcher {
-    constructor() { super(); this.target = new THREE.Vector3(); }
+    constructor() { super(); this.target = new THREE.Vector3(); this.mouseButtons = {}; this.touches = {}; }
     listenToKeyEvents() {} update() {} dispose() {}
   }
   return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer }, OrbitControls: Controls }, renderers };

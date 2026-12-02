@@ -3,6 +3,13 @@
 async function runAnalysisBrowser(browser,baseURL,project){
   const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
   const page=await context.newPage(),errors=[],workers=[],requests=[];
+  await context.routeWebSocket('**/*',socket=>socket.close());
+  await context.route('**/*',route=>{
+    if(new URL(route.request().url()).origin!==new URL(baseURL).origin)return route.abort();
+    return route.continue();
+  });
+  await context.route('**/api/v1/**',route=>route.fulfill({status:503,contentType:'application/json',
+    body:JSON.stringify({detail:'Isolated fixture: account services unavailable.'})}));
   const check=(condition,message)=>{if(!condition)throw new Error(message);};
   page.on('pageerror',error=>errors.push(error.message));
   page.on('worker',worker=>workers.push(worker.url()));
@@ -17,30 +24,9 @@ async function runAnalysisBrowser(browser,baseURL,project){
     check(await page.evaluate(()=>!window.HomePlanner),'The adapter must not install a second global planner.');
     check(workers.length===0&&requests.length===0,'Mount/navigation started a worker or API request.');
     const original=await page.evaluate(()=>window.__analysisFixture.planner.exportProject());
-    await page.evaluate(()=>{
-      const site=window.__analysisFixture.planner.getProject().site;
-      const date='2026-09-15',clock='11:00',instant=window.HomeSun.resolveLocal(date,clock,site.timeZone,'').instant.toISOString();
-      // Synthetic computed-selection envelope: engine physics is not asserted here.
-      const offsetMinutes=(Date.parse(`${date}T${clock}:00Z`)-Date.parse(instant))/60000;
-      const offset=`${offsetMinutes<0?'-':'+'}${String(Math.floor(Math.abs(offsetMinutes)/60)).padStart(2,'0')}:${String(Math.abs(offsetMinutes)%60).padStart(2,'0')}`;
-      const localTime=`${date}T${clock}:00${offset}`;
-      window.__analysisFixture.setSolarSource({blocked:false,
-        record:{project_id:'fixture-account',version:1,document:{site:{latitude:site.latitude,longitude:site.longitude,time_zone:site.timeZone}}},
-        result:{project_id:'fixture-account',version:1,result:{
-          inputs:{latitude:site.latitude,longitude:site.longitude,timeZone:site.timeZone,date,localClock:clock,occurrence:null},
-          output:{selected:{instantUTC:instant,localTime}},engine:{name:'synthetic transport',version:'1'}}}});
-    });
-    await page.locator('#light-sun-path').evaluate(node=>{
-      for(let parent=node.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
-    });
-    await page.locator('#light-sun-path').click();
-    check(await page.locator('#light-date').inputValue()==='2026-09-15','Native Solar selection was not copied.');
-    check(await page.locator('#light-startTime').inputValue()==='11:00','Native Solar clock was not copied.');
-    check(workers.length===0&&requests.length===0,'Copying Solar selection ran a study.');
-    await page.evaluate(()=>window.__analysisFixture.setSolarSource(null));
-    await page.locator('#light-sun-path').click();
-    check((await page.locator('#light-error').innerText()).includes('Calculate the current Solar selection'),'Cleared native Solar source was reused.');
-    check(await page.locator('#light-date').inputValue()==='2026-09-15','Rejected source lost the prior accepted draft.');
+    check(await page.locator('#light-room, #light-run, #light-sun-path').count()===0,
+      'Native whole-house Light exposed custom room/workplane setup.');
+    check(await page.locator('.light-study-setup').isVisible()===false,'Empty custom setup wastes map space.');
     await page.locator('#light-whole-house').click();
     await page.waitForFunction(()=>!document.getElementById('workspaceLightStudy').lightController.getState().busy);
     const light=await page.evaluate(()=>{
@@ -52,7 +38,9 @@ async function runAnalysisBrowser(browser,baseURL,project){
     await page.locator('#light-viewport img').waitFor({state:'visible'});
     check(await page.locator('#light-viewport img').evaluate(image=>image.naturalWidth>0),'Light SVG did not load.');
     await tab('Airflow');
-    await page.locator('#hp-airflow-whole-house').click();
+    check(await page.locator('#hp-airflow-whole-house, #hp-airflow-prepare, #hp-airflow-add-room').count()===0,
+      'Native Airflow exposed room-selection setup.');
+    await page.locator('#hp-airflow-inputs').click();
     await page.locator('#hp-airflow-plan-areas').click();
     await page.evaluate(()=>{
       const controller=document.getElementById('workspaceAirflow').homePlannerAirflow,draft=controller.getState().draft;

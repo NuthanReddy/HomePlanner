@@ -18,8 +18,8 @@ from test_platform_api import RecordingSms
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, choices=[8001, 8002, 8003], default=8001)
-    parser.add_argument("--origin", choices=["http://localhost:5173", "http://127.0.0.1:5174", "http://127.0.0.1:5175"],
+    parser.add_argument("--port", type=int, choices=[8001, 8002, 8003, 8004], default=8001)
+    parser.add_argument("--origin", choices=["http://localhost:5173", "http://127.0.0.1:5174", "http://127.0.0.1:5175", "http://127.0.0.1:5176"],
                         default="http://localhost:5173")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="homeplanner-browser-fixture-") as directory:

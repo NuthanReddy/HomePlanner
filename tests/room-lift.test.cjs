@@ -18,8 +18,8 @@ function load(){
     roomAssignBalconies(){},roomCirculationAnalysis:()=>({inaccessible:[]})
   });
   for(const name of ['deriveRoomGeometry','roomRectInside','roomIntersects','roomCarpetModule',
-    'roomEdgeSegment','roomSharedOpening','roomCorridorOpenings','roomOccupiedBounds','roomPlacementConflict',
-    'roomModuleInside','roomModuleClear','roomMoveCandidate',
+    'roomEdgeSegment','roomSharedOpening','roomCorridorOpenings','roomOccupiedBounds','roomPlacementRegions','roomTransformOutline','roomPlacementConflict',
+    'roomModuleInside','roomModuleClear','roomSnapCandidate','roomMoveCandidate',
     'roomResizeCandidate','roomApplyManualLayout','roomOrder','roomStableIds']){
     const source=html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
     assert.ok(source,`Missing ${name}`);vm.runInContext(source[0],context);

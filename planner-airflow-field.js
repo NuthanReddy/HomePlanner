@@ -112,10 +112,27 @@
         }
       }
       const covered = sum(faces.map(face => face.length));
-      if (!faces.length || Math.abs(covered - (upper - lower)) > 1e-7 * Math.max(1, upper - lower))
+      const intervals=faces.map(face=>{
+        const rect=cells[face.id].rect,lo=vertical?rect.y:rect.x;
+        return [Math.max(lo,lower),Math.min(lo+(vertical?rect.h:rect.w),upper)];
+      }).sort((a,b)=>a[0]-b[0]);
+      let endCovered=intervals[0]?.[0],continuous=true;
+      for(const [lo,hi] of intervals){
+        if(lo>endCovered+1e-7||lo<endCovered-1e-7)continuous=false;
+        endCovered=hi;
+      }
+      const startTrimM=intervals.length?intervals[0][0]-lower:0;
+      const endTrimM=intervals.length?upper-endCovered:0;
+      const tangentStart=vertical?bounds.y:bounds.x,tangentEnd=tangentStart+(vertical?bounds.h:bounds.w);
+      const cornerTrims=(startTrimM<=1e-7||Math.abs(intervals[0][0]-tangentStart)<=1e-7)&&
+        (endTrimM<=1e-7||Math.abs(endCovered-tangentEnd)<=1e-7);
+      // Module-span apertures can include the perpendicular half-wall jamb at a clear-floor corner.
+      if (!faces.length || !continuous||!cornerTrims||startTrimM>thickness/2+1e-7||endTrimM>thickness/2+1e-7||
+          Math.abs(covered+startTrimM+endTrimM-(upper-lower))>1e-7*Math.max(1,upper-lower))
         throw new Error(`Opening ${port.id} does not map uniquely onto its room's usable boundary. No source was moved or invented.`);
       for (const face of faces) cells[face.id].boundary[face.side] -= port.inflowM3s * face.length / covered;
       mappedPorts.push({ linkId: port.id, inflowM3s: port.inflowM3s, coveredWidthM: covered,
+        physicalWidthM:upper-lower,startJambTrimM:startTrimM,endJambTrimM:endTrimM,
         faces: faces.map(face => ({ cell: face.id, side: face.side, widthM: face.length, normalProjectionM: face.projectionM })) });
     }
     return { cells, area, depth, mappedPorts };
@@ -184,7 +201,7 @@
       assumptions: [
         'Uncalibrated 2D depth-averaged potential-flow estimate, not validated CFD or measured occupant-level velocity.',
         'Each room uses uniform model depth = explicitly declared clear volume / supplied usable floor area.',
-        'Actual solved opening fluxes are projected across their supplied boundary spans; no wind or forcing is invented.',
+        'Actual solved opening fluxes are projected across their matching clear boundary spans; endpoint jamb trimming is bounded by supplied half-wall thickness and recorded. No wind or forcing is invented.',
         'Aperture-to-carpet normal projection is bounded by supplied wall thickness and the supplied module/carpet allowance; each offset is recorded.',
         'No viscosity, turbulence, buoyancy, jet entrainment, furniture drag, vertical mixing or single-sided exchange.',
         'Reserved footprints and walls bounding usable regions are impermeable. Only selected-network connections supply flux.'

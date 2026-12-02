@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { nativeApi, parseWorkspace, rect, type WorkspaceRecord } from '../src/platform/native-api.ts'
 import { footprint, resizeFootprint } from '../src/platform/SurroundingsCanvas.tsx'
-import { convertLengthDraft } from '../src/platform/PlotInputs.tsx'
+import { convertLengthDraft, PlotInputs } from '../src/platform/PlotInputs.tsx'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { CostResults } from '../src/platform/CostResults.tsx'
@@ -13,6 +13,22 @@ import { CostInputs, costDraft, costCommand, normalizeCostDraft } from '../src/p
 import { emptyMaterials } from '../src/platform/materials-api'
 
 const originalFetch=globalThis.fetch
+test('Building groups legacy use and descriptive floor-height choices without inventing a selection',()=>{
+  const render=(floorHeight:string)=>renderToStaticMarkup(createElement(PlotInputs,{
+    id:'fixture',csrf:'fixture',value:{use:'apt',floor_height_m:floorHeight,height_m:'',floors:'',facing:'N'},
+    disabled:false,locating:false,onChange(){},onUnits(){},onSubmit(){},onDetect(){},
+  }))
+  const html=render('')
+  const building=html.slice(html.indexOf('<legend>Building</legend>'),html.indexOf('<legend>Location</legend>'))
+  assert.match(building,/Building Use/)
+  assert.match(building,/value="apt" selected="">Apartment \/ Group Housing/)
+  assert.match(building,/Standard Residential/)
+  assert.match(building,/Premium Residential/)
+  assert.match(building,/Showroom \/ Office/)
+  assert.match(building,/value="" selected="">Unknown/)
+  assert.match(render('3.1'),/value="3.1" selected="">3.1 m — saved custom value/)
+  assert.doesNotMatch(html.slice(html.indexOf('<legend>Site Category</legend>'),html.indexOf('<legend>Building</legend>')),/Building Use/)
+})
 afterEach(()=>{globalThis.fetch=originalFetch})
 function fixture():WorkspaceRecord {
   return {

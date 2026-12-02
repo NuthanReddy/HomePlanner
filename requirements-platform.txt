@@ -13,3 +13,5 @@ requests>=2.32,<3
 timezonefinder==6.5.9
 # Reuse the pinned Python utility engines; native Radiance/CFD/EnergyPlus are separate.
 -r requirements-analysis.txt
+# Local detached rectangular plan feasibility; never a hosted solver.
+ortools==9.14.6206

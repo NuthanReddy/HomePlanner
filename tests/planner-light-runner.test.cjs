@@ -85,7 +85,7 @@ test('lazy frozen global/CommonJS contract and actual browser dependency load or
   const promise=browser.run({scene:s,config:c},p=>events.push(p)),w=h.workers[0];
   assert.equal(w.url,'https://example.test/assets/planner-light-worker.js');assert.equal(w.options.type,'classic');
   w.tick();
-  assert.deepEqual(w.imports,['planner-regions.js','planner-features.js','planner-model.js','planner-projection.js','building-physics.js','planner-light.js']);
+  assert.deepEqual(w.imports,['planner-regions.js','planner-corridors.js','planner-features.js','planner-model.js','planner-projection.js','building-physics.js','planner-light.js']);
   assert.equal(events.length,1);assert.equal(events[0].processedRays,0);assert.equal(w.steps.length,0);
   w.tick();assert.equal(events[1].processedRays,4096);assert.equal(w.tasks.length,1);
   w.drain();const result=await promise;

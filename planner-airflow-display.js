@@ -263,7 +263,9 @@
       (room.geometry.usableRegions.length!==1||['x','y','w','h'].some(key=>room.geometry.usableRegions[0][key]!==room.geometry.rect[key])));
     const svg=field||regional?renderPlan(roomRows,openingRows,inventory,field,fieldRows,statusLabel,floorId)
       :render(roomRows,openingRows,statusLabel,floorId,uniqueWarnings);
-    const view={version:VERSION,svg,roomRows,openingRows,...(field?{fieldRows}:{}),legend,warnings:uniqueWarnings,floorId};
+    const operationTargets=openingRows.filter(row=>row.planPoint).map(row=>({openingRef:row.openingRef,planPoint:row.planPoint}));
+    for(const row of openingRows)delete row.planPoint;
+    const view={version:VERSION,svg,planAspectRatio:field||regional?1040/820:1000/800,operationTargets,roomRows,openingRows,...(field?{fieldRows}:{}),legend,warnings:uniqueWarnings,floorId};
     validateJSON(view);
     return freeze(copy(view));
   }
@@ -327,6 +329,7 @@
         continue;
       }
       const g=opening.geometry;
+      opening.planPoint={x:px(g.center.x)/1040,y:py(g.center.y)/820};
       graphics.push(`<g data-opening="${opening.shortKey}"><title>${escape(`${opening.shortKey}: ${opening.display.m3s} m³/s`)}</title>`+
         line(g.start,g.end,Math.max(3,(g.wallThicknessM||0)*scale+1),'#fff')+
         line(g.start,g.end,opening.kind==='window'?2:1,INK)+'</g>');
@@ -338,8 +341,12 @@
     for(const room of rooms){
       const region=(room.geometry.usableRegions||[room.geometry.rect]).reduce((best,r)=>!best||r.w*r.h>best.w*best.h?r:best,null);
       if(!region)continue;
+      const cells=localCells.filter(cell=>refKey(cell.roomRef)===refKey(room.roomRef));
+      const knownZero=cells.length>0&&cells.every(cell=>cell.speedMps===0);
       graphics.push(text(px(region.x+region.w/2),py(region.y+region.h/2),room.shortKey,14,
         'text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="4" stroke-linejoin="round" font-weight="700"'));
+      if(knownZero)graphics.push(text(px(region.x+region.w/2),py(region.y+region.h/2)+16,'0 flow',10,
+        'data-room-flow="zero" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="3"'));
     }
     const ticks=maximum===null?'':Array.from({length:maximum===0?1:6},(_,i)=>{
       const t=maximum===0?0:i/5,y=615-t*370;
@@ -414,6 +421,7 @@ ${text(28,804,openings.some(opening=>opening.kind==='manual')?'Dashed lines + ri
         }
       }else{
         const a=px(o.geometry.start),b=px(o.geometry.end),p=px(o.geometry.center);
+        o.planPoint={x:p.x/1000,y:p.y/800};
         graphics.push(line(a,b,`data-opening="${o.shortKey}" stroke="${INK}" stroke-width="5"`));reserve(a,b);
         if(o.directionVector){
           const v=o.directionVector,start={x:p.x-v.x*15,y:p.y-v.y*15},end={x:p.x+v.x*15,y:p.y+v.y*15};

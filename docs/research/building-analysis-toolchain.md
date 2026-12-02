@@ -13,7 +13,7 @@ supported versions, licensing and analysis workflows need confirmation against
 each tool's documentation.
 
 **HomePlanner-specific review:** use
-[the implementation gap plan](../building-performance-gap-review.md) for current
+[the implementation gap plan](../plans/building-performance-gap-review.md) for current
 code and priorities. Keep the existing SVG editor, Three.js and structured
 project authoritative. The supplied 70-90% / 100% feature-coverage estimates
 are not verified acceptance evidence. This research is not authorization to
@@ -25,6 +25,17 @@ Rhino is commercial; evaluation and educational licenses have their own terms.
 Optional plugins and hosted services can have separate licensing restrictions.
 
 ## Python/headless and browser responsibilities
+
+**Calculator-method review, 8 October 2026:** the
+[expanded Simulations4All assessment](simulations4all-expanded-review.md) and
+[cross-tool decisions](building-performance.md#cross-tool-integration-decision-8-october-2026)
+are additional input, not a reason to replace the selected engine contracts.
+Use lightweight analytical modules only for their declared screening scope.
+Keep ideal-load demand distinct from purchased energy, photometric daylight
+distinct from geometric access, and air-state properties distinct from
+transient moisture/mold. A three-scenario chart does not make a degree-day
+model an EnergyPlus or Appendix G workflow, and a package install does not
+make a simplified score an official ENERGY STAR/DOE result.
 
 The underlying model/analysis libraries can support headless workflows without
 Rhino/Grasshopper. That does not mean `pip install` supplies every compatible
@@ -55,7 +66,7 @@ outputs; file names and imported scripts are not executable user commands.
 Do not automatically heal geometry or discard small faces without a deviation/
 loss report and explicit acceptance. Normal users should not need Blender.
 
-The longer [roadmap](../building-performance-roadmap.md) describes hosted
+The longer [roadmap](../plans/building-performance-roadmap.md) describes hosted
 FastAPI/database/queue options, but a bounded local runner can establish the
 engine contract without requiring cloud storage. Annual simulation, model
 translation and validation remain substantial work even when the engines are
@@ -310,7 +321,7 @@ For a **dynamic mold assessment**, distinguish the two model families:
   replacement or an established open-source Python dependency.
 
 These primary model descriptions were checked on 17 September 2026. The
-[Simulations4All humidity review](building-humidity-mold-risk.md) already warns
+[Simulations4All humidity review](calculators/building-humidity-mold-risk.md) already warns
 against equating a compact approximate growth expression with the selected
 published VTT/ASHRAE procedure. HomePlanner's current sensible RC model supplies
 neither surface-moisture histories nor mold growth.
@@ -370,7 +381,7 @@ but visual round-trip success is separate from preserving room/zone IDs,
 surface adjacency, openings, materials, schedules and Undo. The current app
 does not yet implement that asset/import workflow.
 
-See [Environment analysis](../environment-analysis.md),
-[Building physics](../building-physics.md) and
-[Validation and limitations](../validation-and-limitations.md) for the
+See [Environment analysis](../analysis/environment-analysis.md),
+[Building physics](../analysis/building-physics.md) and
+[Validation and limitations](../guides/validation-and-limitations.md) for the
 application's actual behavior and boundaries.

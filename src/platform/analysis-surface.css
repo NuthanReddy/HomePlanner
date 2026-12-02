@@ -1,0 +1,98 @@
+.analysis-surface {
+  --study-ink: #1f2937;
+  --study-muted: #526071;
+  --study-line: #d0d7de;
+  --study-surface: #fff;
+  --study-soft: #f6f8fa;
+  --study-accent: #0969da;
+  min-width: 0;
+  color: var(--study-ink);
+  font-variant-numeric: tabular-nums;
+}
+.project-layout:has(> .analysis-workspace) { grid-template-rows: auto minmax(0, 1fr); }
+.analysis-workspace > .local-tabs { margin-bottom: 12px; }
+.analysis-workspace .native-analysis { padding: 0 20px 24px; }
+.analysis-surface [hidden] { display: none !important; }
+.study-heading { margin: 16px 0; }
+.study-heading h2 { margin: 0 0 6px; font-size: 1.25rem; font-weight: 650; }
+.study-heading p { margin: 0; max-width: 75ch; font-size: .9rem; }
+.study-layout { display: grid; grid-template-columns: minmax(280px, 320px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.study-layout-wide { grid-template-columns: minmax(340px, .9fr) minmax(0, 1.1fr); }
+.study-layout > *, .analysis-surface section, .analysis-surface form { min-width: 0; }
+.study-setup { padding: 16px; border: 1px solid var(--study-line); border-radius: 8px; background: var(--study-surface); }
+.study-result { min-width: 0; }
+.study-setup > :first-child { margin-top: 0; }
+.study-setup p { font-size: .84rem; line-height: 1.5; overflow-wrap: anywhere; }
+.analysis-surface .study-setup fieldset { padding: 0; border: 0; margin: 0 0 16px; }
+.analysis-surface .study-setup legend { margin-bottom: 8px; padding: 0; font-size: .95rem; font-weight: 600; }
+.analysis-surface .study-setup .native-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.analysis-surface .study-setup label { font-size: .85rem; line-height: 1.45; }
+.analysis-surface label:not(:has(input[type="checkbox"])) { display: grid; gap: 6px; }
+.analysis-surface input:not([type="checkbox"]):not([type="range"]), .analysis-surface select, .analysis-surface textarea {
+  width: 100%; min-width: 0; max-width: 100%; font: inherit; color: var(--study-ink);
+  background: var(--study-surface); border: 1px solid #94a3b8; border-radius: 5px; padding: 8px;
+}
+.analysis-surface select { min-height: 40px; }
+.analysis-surface textarea { resize: vertical; }
+.study-setup button { max-width: 100%; margin-block: 3px; font-size: .85rem; }
+.study-setup .primary { width: 100%; min-height: 44px; margin-top: 10px; }
+.study-view-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin: 12px 0 16px; border-bottom: 1px solid var(--study-line); }
+.study-view-tabs button { border-color: transparent; background: transparent; min-height: 40px; padding: 8px 10px; font-size: .85rem; }
+.study-view-tabs [aria-pressed="true"] { background: #eaf2ff; color: #0756b5; font-weight: 600; }
+.analysis-surface button:hover:not(:disabled) { border-color: var(--study-accent); }
+.study-empty { min-height: 360px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px; background: var(--study-surface); border: 1px solid var(--study-line); border-radius: 8px; }
+.study-empty h3 { font-size: 1.15rem; margin: 0 0 8px; }
+.study-empty p { max-width: 48ch; margin: 6px 0; font-size: .9rem; }
+.analysis-surface details { min-width: 0; margin-block: 8px; }
+.analysis-surface summary, .analysis-history summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-size: .85rem; font-weight: 600; }
+.analysis-surface [role="alert"] { color: #b42318; background: #fff1ef; padding: 12px; border: 1px solid #e8b4ac; border-radius: 5px; overflow-wrap: anywhere; }
+.study-source { background: var(--study-soft); padding: 10px; border-radius: 5px; overflow-wrap: anywhere; }
+.analysis-history { margin: 4px 0 12px; border-bottom: 1px solid #d0d7de; }
+.analysis-surface .native-results, .analysis-surface .materials-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 16px; padding: 16px; border-block: 1px solid var(--study-line); background: var(--study-surface); margin: 12px 0; }
+.analysis-surface .native-results > div, .analysis-surface .materials-results > div { border: 0; border-radius: 0; padding: 0; min-width: 0; }
+.analysis-surface dt { color: var(--study-muted); font-size: .8rem; line-height: 1.45; }
+.analysis-surface dd { margin: 6px 0 0; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.analysis-surface .solar-chart-scroll { border-radius: 6px; background: var(--study-surface); }
+.analysis-surface .solar-chart { min-width: 600px; }
+.analysis-surface .solar-sky-layout { display: block; margin: 12px 0; }
+.analysis-surface .solar-sky-chart { min-width: 540px; max-height: 640px; }
+.analysis-surface .solar-chart-notes { max-width: none; }
+.analysis-surface .solar-chart-notes p { max-width: 75ch; }
+.analysis-surface .solar-time-control { margin: 0 0 12px; gap: 8px 16px; }
+.analysis-surface .solar-time-control > label { flex-basis: 280px; }
+.analysis-surface .solar-time-control > details { flex-basis: 100%; }
+.analysis-surface .solar-time-control > details p { margin: 4px 0; font-size: .84rem; max-width: 75ch; }
+.analysis-surface .solar-time-control button { font-size: .8rem; }
+.analysis-surface .solar-chart-controls { gap: 8px 16px; font-size: .85rem; }
+.analysis-surface .study-result > p, .analysis-surface .solar-output > p { max-width: 75ch; font-size: .85rem; }
+.analysis-surface .table-scroll { max-height: none; overflow-x: auto; }
+.analysis-surface .table-scroll table { font-size: .85rem; font-variant-numeric: tabular-nums; }
+.analysis-surface .table-scroll th { background: var(--study-soft); }
+.analysis-surface .wind-evidence { grid-template-columns: minmax(220px, 1fr); }
+.analysis-surface .wind-evidence > svg { width: 100%; max-width: 480px; margin-inline: auto; }
+.analysis-surface .materials-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.analysis-surface .materials-fields > label:has(textarea) { grid-column: 1 / -1; }
+.analysis-surface .materials-layer { border-top: 1px solid var(--study-line) !important; padding-top: 16px !important; margin-top: 16px !important; }
+.analysis-surface .materials-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.analysis-surface .wind-months { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.analysis-surface .wind-months label { display: flex; align-items: center; gap: 6px; min-height: 40px; }
+.analysis-surface .wind-months input { min-height: 18px; width: 18px; height: 18px; margin: 0; }
+@media (max-width: 1050px) {
+  .study-layout, .study-layout-wide { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .study-setup { width: 100%; }
+  .study-empty { min-height: 240px; }
+}
+@media (max-width: 600px) {
+  .project-layout:has(> .analysis-workspace) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .project-layout:has(> .analysis-workspace) > .project-nav, .analysis-workspace > .local-tabs {
+    flex-wrap: nowrap; overflow-x: auto; min-width: 0;
+  }
+  .project-layout:has(> .analysis-workspace) > .project-nav > button, .analysis-workspace > .local-tabs > button { flex: 0 0 auto; white-space: nowrap; }
+  .study-heading { margin: 12px 0; }
+  .study-setup { padding: 12px; }
+  .study-empty { padding: 20px; }
+  .study-view-tabs { gap: 2px; padding-inline: 0; }
+  .study-view-tabs button { padding-inline: 8px; }
+  .analysis-surface .materials-fields { grid-template-columns: minmax(0, 1fr); }
+  .analysis-surface .solar-sky-chart { min-width: 500px; }
+}

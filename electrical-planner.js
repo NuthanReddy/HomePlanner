@@ -1,6 +1,7 @@
 (function (root, factory) {
   'use strict';
-  const api = factory(typeof module === 'object' && module.exports ? require('./planner-drafts.js') : root.HomePlannerDrafts);
+  const api = factory(typeof module === 'object' && module.exports ? require('./planner-drafts.js') : root.HomePlannerDrafts,
+    typeof module === 'object' && module.exports ? require('./planner-regions.js') : root.HomePlannerRegions);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (!root.document) return;
   root.HomePlannerElectrical = api;
@@ -13,7 +14,7 @@
   };
   start();
   if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', start, { once: true });
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Drafts) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Drafts, Regions) {
   'use strict';
 
   const EPS = 1e-8;
@@ -26,6 +27,8 @@
     'mounting-point': 'Mounting point'
   });
   const LOADS = Object.freeze({ unknown: 'Unknown', low: 'Low (qualitative)', ordinary: 'Ordinary (qualitative)', high: 'High — professional review' });
+  const CONNECTIONS = Object.freeze({ unknown: 'Unknown', power: 'Power intent', data: 'Data / network intent', control: 'Control / automation intent' });
+  const DEVICE_CATEGORIES = Object.freeze({ appliance: 'Appliance', workstation: 'Home workstation', automation: 'Home automation', tool: 'Tool / equipment' });
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const xy = value => value && finite(value.x) && finite(value.y);
   const copy = value => JSON.parse(JSON.stringify(value));
@@ -86,6 +89,7 @@
     if (typeof point.floorId !== 'string' || !point.floorId || point.floorId !== ownFloor) errors.push('The point must belong to the active floor.');
     if (typeof point.id !== 'string' || !ownFloor || !point.id.startsWith(`${ownFloor}:`)) errors.push('Point IDs must be namespaced by their floor.');
     if (!Object.hasOwn(TYPES, point.type)) errors.push('Choose a supported point type.');
+    if (point.connectionKind != null && !Object.hasOwn(CONNECTIONS, point.connectionKind)) errors.push('Choose power, data, control or unknown connection intent.');
     if (typeof point.label !== 'string' || !point.label.trim()) errors.push('Give the point a name.');
     if (typeof point.purpose !== 'string' || !point.purpose.trim()) errors.push('Describe the device or purpose you need.');
     if (point.roomId != null && typeof point.roomId !== 'string') errors.push('The associated room ID must be a string, or unassigned.');
@@ -430,7 +434,8 @@
     if (!scene) return 'no-scene';
     return JSON.stringify({
       floorId: scene.floorId, floor: scene.floor, building: scene.building, floorElevationM: scene.floorElevationM, wallHeightM: scene.wallHeightM,
-      rooms: list(scene.rooms).map(({ id, rect, type }) => ({ id, rect, type })),
+      rooms: list(scene.rooms).map(({ id, rect, type, usableRegions, outline, reservesSpace, reservationFootprint }) =>
+        ({ id, rect, type, usableRegions, outline, reservesSpace, reservationFootprint })),
       walls: list(scene.walls).map(({ id, start, end, thicknessM, heightM, baseM, removed, solidSegments, solidSections, roomIds, openings }) =>
         ({ id, start, end, thicknessM, heightM, baseM, removed, solidSegments, solidSections, roomIds, openings })),
       openings: scene.openings, wallLineage: scene.wallLineage,
@@ -460,6 +465,18 @@
     const envelope = resolved.drawable ? faceRectangle(resolved.position, resolved.frame, point.envelope?.widthM, point.envelope?.depthM) : null;
     if (!approach) checks.push(finding('incomplete', 'unknown', 'approach-unknown', 'A usable approach has not been established. Enter a contextual approach width/depth on a supported wall face; height alone cannot pass accessibility.'));
     else {
+      const approachRect = {
+        x: Math.min(...approach.map(v => v.x)), y: Math.min(...approach.map(v => v.y)),
+        w: Math.max(...approach.map(v => v.x)) - Math.min(...approach.map(v => v.x)),
+        h: Math.max(...approach.map(v => v.y)) - Math.min(...approach.map(v => v.y))
+      };
+      const usable = room?.usableRegions ?? (room?.rect ? [room.rect] : []);
+      const axisAligned = approach.every(v => Math.abs(v.x - approachRect.x) < EPS || Math.abs(v.x - approachRect.x - approachRect.w) < EPS);
+      if (!room || !Array.isArray(usable) || usable.some(r => !rectValid(r)) || !axisAligned || !Regions?.containsRectangle) {
+        checks.push(finding('incomplete', 'unknown', 'approach-surface-unknown', 'Exact usable approach containment is not established for this host/room geometry.'));
+      } else if (!Regions.containsRectangle(usable, approachRect)) {
+        checks.push(finding('ergonomic', 'warning', 'approach-outside-usable', 'Your approach extends outside the served room usable regions, including concave voids or reserved lift/stair space.'));
+      }
       const obstructing = list(scene?.furniture).filter(item => rectValid(item.rect) && polygonsOverlap(approach, rectanglePolygon(item.rect)));
       checks.push(finding('ergonomic', obstructing.length ? 'warning' : 'clear', 'approach-footprints', obstructing.length ?
         `Your approach footprint intersects: ${obstructing.map(item => item.label || item.type || item.id).join(', ')}. Actual knee/under-furniture clearance is not established.` :
@@ -507,14 +524,15 @@
         if (wall && ['start', 'end'].includes(door.hinge) && ['left', 'right'].includes(door.swing) && typeof model?.doorGeometry === 'function') {
           try { geometry = model.doorGeometry(door, wall); } catch (_) { /* Missing shared geometry is an incomplete check, not a pass. */ }
         }
-        if (!geometry || sectorContains(resolved.position, geometry) === null) {
+        const leaves=geometry&&(geometry.leaves||[geometry]);
+        if (!leaves || leaves.some(leaf=>sectorContains(resolved.position, leaf) === null)) {
           if (!point.roomId || door.roomId === point.roomId || door.targetRoomId === point.roomId || door.wallId === resolved.mapping?.wall?.id) {
             checks.push(finding('incomplete', 'unknown', 'door-swing-unknown', 'A relevant door’s hinge/swing geometry is incomplete; its sweep and latch approach are not evaluated.'));
           }
           continue;
         }
-        const pointHit = envelope ? sectorTouchesPolygon(geometry, envelope) : sectorContains(resolved.position, geometry);
-        const approachHit = approach ? sectorTouchesPolygon(geometry, approach) : false;
+        const pointHit = leaves.some(leaf=>envelope ? sectorTouchesPolygon(leaf, envelope) : sectorContains(resolved.position, leaf));
+        const approachHit = approach ? leaves.some(leaf=>sectorTouchesPolygon(leaf, approach)) : false;
         const overlap = verticalOverlap(resolved.band, finite(door.sillM) && finite(door.heightM) ? { minM: door.sillM, maxM: door.sillM + door.heightM } : null);
         if (pointHit || approachHit) checks.push(finding(overlap === null && !approachHit ? 'incomplete' : 'ergonomic', overlap === null && !approachHit ? 'unknown' : 'warning', 'door-swing-overlap',
           approachHit ? 'Your chosen approach rectangle intersects a supplied door sweep. Recheck latch-side access and operating position.' :
@@ -581,6 +599,8 @@
     if (request.kind === 'bedside' && (!/bed/i.test(target.type || '') || !['N', 'E', 'S', 'W'].includes(target.headLocal))) throw new Error('Bedside suggestions require an actual bed with a known N/E/S/W head end.');
     if (['bedside', 'desk'].includes(request.kind) && !rectValid(target.rect)) throw new Error('The selected furniture footprint is incomplete.');
     if (request.kind === 'door-latch' && (target.kind !== 'hinged' || !['start', 'end'].includes(target.hinge) || !['left', 'right'].includes(target.swing))) throw new Error('Latch-side suggestions require a real hinged door with known hinge/swing. A permanent portal has no latch.');
+    if(request.kind==='door-latch'&&target.leafCount===2)
+      throw new Error('Double-door latch-side suggestions require an explicit active leaf and hardware arrangement. Use a manual point with professional access review.');
     if (request.kind === 'passage' && target.kind !== 'passage') throw new Error('Choose a permanent passage, not an operable door or window.');
     const host = list(scene.walls).find(wall => wall.id === target.wallId);
     let latch = null;
@@ -704,6 +724,10 @@
         body += `<line class="elec-opening ${opening.kind === 'window' ? 'elec-window' : ''}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${font * 0.22}"><title>${escape(opening.kind)} aperture; sill ${format(opening.sillM)} m, height ${format(opening.heightM)} m</title></line>`;
       }
     }
+    for (const record of list(scene.electricalPlans).filter(p => p.kind === 'connection')) {
+      const review = reviewPlan(record, { ...scene, electrical: points }, options.model);
+      if (options.showPoints !== false && review.path) body += `<polyline class="elec-route elec-route-${escape(record.connectionKind)}" points="${review.path.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke-width="${font * 0.12}" stroke-dasharray="${font * 0.3} ${font * 0.2}"><title>${escape(record.label)}: schematic ${escape(record.connectionKind)} intent, not installation design</title></polyline>`;
+    }
     let hidden = 0;
     for (const point of points) {
       const review = reviewPoint(point, scene, options.model);
@@ -733,6 +757,7 @@
       const review = reviewPoint(point, scene, model);
       return `<li><button type="button" data-elec-select="${escape(point.id)}" data-elec-focus="list" aria-pressed="${selection === point.id}">
         <strong>${escape(point.label || 'Unnamed imported point')}</strong>
+        <span>Port ID: ${escape(point.id)}</span>
         <span>${escape(TYPES[point.type] || 'Unknown type')} · ${escape(review.status)}</span>
         <span>${escape(anchorDescription(point, review))}</span></button></li>`;
     }).join('')}</ul>`;
@@ -792,6 +817,7 @@
       <div class="elec-fields">
         ${field('Point name', 'label', p.label, { required: true })}
         ${field('Point type', 'type', p.type || 'socket', { entries: Object.entries(TYPES) })}
+        ${field('Connection intent (not voltage or compatibility)', 'connectionKind', p.connectionKind || 'unknown', { entries: Object.entries(CONNECTIONS) })}
         ${field('Device / purpose you need', 'purpose', p.purpose, { required: true, help: 'Connection intent only. Each saved record is one requested point.' })}
         ${field('Qualitative load — not an electrical rating', 'loadCategory', p.loadCategory || 'unknown', { entries: Object.entries(LOADS) })}
         ${field('Room served', 'roomId', p.roomId, { entries: roomEntries(scene), empty: 'Unassigned — needs review' })}
@@ -883,6 +909,7 @@
       ...existing, version: 1, id: existing?.id || pointId(scene.floorId, suffix), floorId: scene.floorId,
       roomId: controlText(form, 'roomId') || null, label: controlText(form, 'label'), type: controlText(form, 'type'),
       purpose: controlText(form, 'purpose'), loadCategory: controlText(form, 'loadCategory'), anchor,
+      connectionKind: controlText(form, 'connectionKind') || 'unknown',
       elevationM: controlNumber(form, 'elevationM'), elevationReference: controlText(form, 'elevationReference'),
       envelope, inputs, origin: existing?.origin ? { ...existing.origin, manuallyEdited: true } : { kind: 'manual' }
     };
@@ -902,6 +929,204 @@
       ${field('Elevation reference', 'elevationReference', 'plate-centre', { entries: Object.entries(REFERENCES) })}
       ${field('Qualitative load', 'loadCategory', 'unknown', { entries: Object.entries(LOADS) })}
     </div><button type="submit">Preview only — do not add points yet</button>`;
+  }
+
+  function immutable(value) {
+    if (value && typeof value === 'object') { Object.values(value).forEach(immutable); Object.freeze(value); }
+    return value;
+  }
+
+  function validatePlan(record, floorId) {
+    const errors = [];
+    if (!record || !['device', 'connection'].includes(record.kind)) return ['Choose a device need or schematic connection.'];
+    if (record.version !== 1 || record.floorId !== floorId || typeof record.id !== 'string' || !record.id.startsWith(`${floorId}:`))
+      errors.push('Planning records require version 1 and stable active-floor identities.');
+    if (typeof record.label !== 'string' || !record.label.trim()) errors.push('Name the device need or connection.');
+    if (typeof record.note !== 'string') errors.push('Planning notes must be text.');
+    if (record.kind === 'device') {
+      if (!Object.hasOwn(DEVICE_CATEGORIES, record.category)) errors.push('Choose appliance, workstation, automation or tool intent.');
+      for (const key of ['roomId', 'furnitureId']) if (record[key] != null && typeof record[key] !== 'string') errors.push(`${key} must be an explicit identity or null.`);
+      if (!Array.isArray(record.pointIds) || record.pointIds.some(id => typeof id !== 'string') || new Set(record.pointIds).size !== record.pointIds.length)
+        errors.push('Associated ports require distinct point IDs.');
+      if (!Array.isArray(record.needs) || !record.needs.length || record.needs.some(kind => !Object.hasOwn(CONNECTIONS, kind)) ||
+          new Set(record.needs).size !== record.needs.length) errors.push('Declare distinct power/data/control needs, or unknown.');
+      if (record.activity != null && typeof record.activity !== 'string') errors.push('Activity must be text or null.');
+    } else {
+      if (!['power', 'data', 'control'].includes(record.connectionKind)) errors.push('Keep power, data and control connection intents explicitly separate.');
+      if (typeof record.fromPointId !== 'string' || typeof record.toPointId !== 'string' || !record.fromPointId || !record.toPointId ||
+          record.fromPointId === record.toPointId) errors.push('Choose two distinct port IDs.');
+      if (!Array.isArray(record.waypoints) || record.waypoints.some(v => !xy(v))) errors.push('Route waypoints must be finite local x,y metre coordinates.');
+      if (record.elevationM != null && (!finite(record.elevationM) || record.elevationM < 0)) errors.push('Route elevation above finished floor must be non-negative or unknown.');
+    }
+    return errors;
+  }
+
+  function segmentInRegions(a, b, regions) {
+    if (!Array.isArray(regions) || regions.some(r => !rectValid(r))) return null;
+    const cuts = [0, 1], dx = b.x - a.x, dy = b.y - a.y;
+    for (const r of regions) {
+      if (Math.abs(dx) > EPS) for (const x of [r.x, r.x + r.w]) { const t = (x - a.x) / dx; if (t > 0 && t < 1) cuts.push(t); }
+      if (Math.abs(dy) > EPS) for (const y of [r.y, r.y + r.h]) { const t = (y - a.y) / dy; if (t > 0 && t < 1) cuts.push(t); }
+    }
+    cuts.sort((x, y) => x - y);
+    return [...cuts, ...cuts.slice(1).map((t, i) => (t + cuts[i]) / 2)]
+      .every(t => regions.some(r => contains(r, { x: a.x + t * dx, y: a.y + t * dy })));
+  }
+
+  function reviewPlan(record, scene, model) {
+    const checks = [], points = list(scene?.electrical), plans = list(scene?.electricalPlans);
+    const errors = validatePlan(record, scene?.floorId);
+    if (errors.length) return { checks: errors.map(message => finding('incomplete', 'unknown', 'invalid-plan', message)), path: null };
+    if (record.kind === 'device') {
+      const room = list(scene?.rooms).find(item => item.id === record.roomId);
+      const furniture = list(scene?.furniture).find(item => item.id === record.furnitureId);
+      if (!room) checks.push(finding('incomplete', 'unknown', 'device-room-unknown', 'Assign an actual room; unassigned or missing room intent is retained.'));
+      if (!furniture) checks.push(finding('incomplete', 'unknown', 'device-position-unknown', 'No surviving authored appliance/workstation/tool footprint is linked. This need is not a physical activity endpoint.'));
+      else if (room && furniture.roomId !== room.id) checks.push(finding('coordination', 'warning', 'device-room-mismatch', 'The linked furniture is in a different room. Review this reference explicitly.'));
+      for (const need of record.needs) {
+        const linked = record.pointIds.map(id => points.find(p => p.id === id)).filter(Boolean);
+        if (need === 'unknown' || !linked.some(p => p.connectionKind === need))
+          checks.push(finding('incomplete', 'unknown', 'device-port-missing', `${CONNECTIONS[need]} is not supplied by an explicitly classified linked port. Add/review the needed port; no quantity is inferred.`));
+      }
+      for (const id of record.pointIds) {
+        const point = points.find(p => p.id === id);
+        if (!point) checks.push(finding('incomplete', 'unknown', 'device-port-unresolved', `Linked point ${id} is missing and retained for repair.`));
+        else {
+          if (record.roomId && point.roomId !== record.roomId) checks.push(finding('coordination', 'warning', 'device-port-room-mismatch', `Port ${point.label} serves another or unassigned room.`));
+          const review = reviewPoint(point, scene, model);
+          checks.push(...review.checks.filter(c => c.status !== 'clear').map(c => ({ ...c, pointId: point.id })));
+          if (!plans.some(p => p.kind === 'connection' && (p.fromPointId === id || p.toPointId === id)))
+            checks.push(finding('incomplete', 'unknown', 'device-connectivity-unknown', `No schematic connection is recorded for ${point.label}. Circuit/topology evidence is incomplete.`));
+        }
+      }
+      checks.push(finding('professional', 'review', 'device-specifications-unknown', 'Supply the actual inventory, product ratings, isolation/service needs and applicable engineering evidence. This planning need supplies none of them.'));
+      return { checks, path: null };
+    }
+    const ports = [record.fromPointId, record.toPointId].map(id => points.find(p => p.id === id));
+    const resolved = ports.map(p => p ? resolveAnchor(p, scene, model) : null);
+    for (let i = 0; i < ports.length; i++) {
+      if (!ports[i] || !resolved[i]?.drawable) checks.push(finding('incomplete', 'unknown', 'connection-endpoint-unresolved', 'A connected port is missing or unsupported; no floating route is drawn.'));
+      if (ports[i] && ports[i].connectionKind !== record.connectionKind)
+        checks.push(finding('coordination', ports[i].connectionKind && ports[i].connectionKind !== 'unknown' ? 'warning' : 'unknown',
+          'connection-kind-unconfirmed', `${ports[i].label} does not explicitly declare matching ${record.connectionKind} intent. This does not establish voltage, protocol or compatibility.`));
+    }
+    let path = null;
+    if (!record.waypoints.length) checks.push(finding('incomplete', 'unknown', 'connection-route-unknown', 'Connectivity only: no spatial route is authored. Enter intermediate x,y waypoints to review a schematic path.'));
+    else if (resolved.every(p => p?.drawable)) {
+      path = [resolved[0].position, ...record.waypoints, resolved[1].position].map(({ x, y }) => ({ x, y }));
+      const rooms = list(scene?.rooms).filter(r => !r.reservesSpace && !['lift', 'staircase'].includes(r.type));
+      const invalidRegions = rooms.some(r => !Array.isArray(r.usableRegions ?? [r.rect]) || (r.usableRegions ?? [r.rect]).some(v => !rectValid(v)));
+      const regions = invalidRegions ? null : rooms.flatMap(r => r.usableRegions ?? [r.rect]);
+      const spans = path.slice(1).map((b, i) => segmentInRegions(path[i], b, regions));
+      if (spans.includes(null)) checks.push(finding('incomplete', 'unknown', 'route-domain-unknown', 'Exact usable route domain is unavailable.'));
+      else if (spans.includes(false)) checks.push(finding('coordination', 'warning', 'route-outside-usable', 'This schematic path leaves usable floor regions (wall material, concave void or lift/stair reservations). Penetration/support/containment design is not established.'));
+      const furnitureHits = list(scene?.furniture).filter(f => rectValid(f.rect) && path.slice(1).some((b, i) => {
+        const a = path[i];
+        return segmentInRegions(a, b, [f.rect]) === true ||
+          polygonsOverlap([a, b], rectanglePolygon(f.rect));
+      }));
+      if (furnitureHits.length) checks.push(finding('coordination', 'unknown', 'route-furniture-plan-overlap', `Plan path meets ${furnitureHits.map(f => f.label || f.type).join(', ')}. Missing vertical/service envelopes prevent a physical clash conclusion.`));
+      for (const door of list(scene?.openings).filter(p => p.kind === 'hinged')) {
+        const wall = list(scene?.walls).find(w => w.id === door.wallId && !w.removed);
+        if (!wall || !['start', 'end'].includes(door.hinge) || !['left', 'right'].includes(door.swing) || !model?.doorGeometry) {
+          checks.push(finding('incomplete', 'unknown', 'route-door-sweep-unknown', 'A door sweep is unavailable; route/door coordination is incomplete.'));
+          continue;
+        }
+        const geometry = model.doorGeometry(door, wall), leaves = geometry.leaves || [geometry];
+        if (path.slice(1).some((b, i) => leaves.some(leaf => sectorTouchesPolygon(leaf, [path[i], b]))))
+          checks.push(finding('coordination', 'unknown', 'route-door-plan-overlap', 'Schematic route meets a hinged-door sweep in plan. Cable/support envelopes and vertical separation are not established; this is not a verified installation clash.'));
+      }
+    }
+    if (record.geometryFingerprint !== geometryFingerprint(scene)) checks.push(finding('coordination', 'warning', 'connection-geometry-changed', 'Geometry changed since this route was recorded. Review/re-save it; saved waypoints are not moved automatically.'));
+    checks.push(finding('professional', 'review', 'connection-engineering-review', 'Schematic intent only. Route support, wall penetrations, separation, mains/low-voltage compatibility, conductor/protection/earthing and product ratings are not designed.'));
+    if (record.elevationM == null) checks.push(finding('incomplete', 'unknown', 'route-height-unknown', 'Route height above finished floor is unknown; the plan path is not a 3D installation.'));
+    return { checks, path };
+  }
+
+  function savePlan(planner, record, model) {
+    const project = planner.getProject(), scene = planner.getScene();
+    const errors = validatePlan(record, project.activeFloorId);
+    if (!scene || scene.floorId !== project.activeFloorId) errors.push('A matching active-floor scene is required.');
+    if (errors.length) throw new Error(errors.join(' '));
+    const plans = list(project.electricalPlans), existing = plans.find(p => p.id === record.id);
+    if (plans.filter(p => p.id === record.id).length > 1) throw new Error('Duplicate planning IDs require repair before editing.');
+    const unchanged = key => existing && JSON.stringify(existing[key]) === JSON.stringify(record[key]);
+    if (record.kind === 'device') {
+      for (const [key, values] of [['roomId', scene.rooms], ['furnitureId', scene.furniture]]) {
+        if (record[key] && !list(values).some(v => v.id === record[key]) && !unchanged(key)) throw new Error(`Choose a current ${key}; missing existing references may only be retained.`);
+      }
+      if (record.pointIds.some(id => !list(project.electrical).some(p => p.id === id)) && !unchanged('pointIds')) throw new Error('Choose existing ports; missing references may only be retained.');
+    } else {
+      for (const key of ['fromPointId', 'toPointId']) {
+        const point = list(project.electrical).find(p => p.id === record[key]);
+        if ((!point || !resolveAnchor(point, scene, model).drawable) && !unchanged(key)) throw new Error('Choose supported current endpoints for a new connection.');
+      }
+    }
+    planner.execute({ type: 'set-electrical-plans', value: existing ? plans.map(p => p.id === record.id ? copy(record) : p) : [...plans, copy(record)] });
+  }
+
+  function activityEndpoints(scene, electrical = scene?.electrical, model) {
+    const points = list(electrical).map(point => {
+      const review = reviewPoint(point, scene, model);
+      return {
+        id: point.id, pointId: point.id, floorId: point.floorId, roomId: point.roomId ?? null,
+        furnitureId: point.inputs?.furnitureId ?? null, purpose: point.purpose,
+        connectionKind: point.connectionKind || 'unknown', position: review.position,
+        access: { approach: review.approach, reachMinM: point.inputs?.reachMinM ?? null, reachMaxM: point.inputs?.reachMaxM ?? null,
+          elevationReference: point.elevationReference, elevationM: point.elevationM ?? null },
+        findings: review.checks
+      };
+    });
+    const devices = list(scene?.electricalPlans).filter(p => p.kind === 'device').map(record => ({
+      id: record.id, pointId: null, floorId: record.floorId, roomId: record.roomId ?? null, furnitureId: record.furnitureId ?? null,
+      purpose: record.label, category: record.category, activity: record.activity ?? null, connectionKind: 'unknown',
+      needs: copy(list(record.needs)), pointIds: copy(list(record.pointIds)), position: null, access: null, findings: reviewPlan(record, scene, model).checks
+    }));
+    return immutable(copy([...points, ...devices]));
+  }
+
+  function renderPlanningForm(record, scene) {
+    const p = record || {}, field = (label, name, value, settings) => inputField('elec-plan', label, name, value, settings);
+    const points = list(scene?.electrical).map(p => [p.id, p.label || p.id]);
+    return `<div class="elec-fields">
+      ${field('Record kind', 'kind', p.kind || 'device', { entries: [['device', 'Device / equipment need'], ['connection', 'Schematic connection / route']] })}
+      ${field('Name', 'label', p.label, { required: true })}
+      </div><div class="elec-fields" data-elec-device-fields>
+      ${field('Planning category', 'category', p.category || 'appliance', { entries: Object.entries(DEVICE_CATEGORIES) })}
+      ${field('Room', 'roomId', p.roomId, { entries: roomEntries(scene), empty: 'Unknown / unassigned' })}
+      ${field('Existing physical equipment / furniture', 'furnitureId', p.furnitureId, { entries: list(scene?.furniture).map(f => [f.id, `${f.label || f.type} (${f.roomId})`]), empty: 'Unlocated need (no invented footprint)' })}
+      ${field('Activity (optional, user supplied)', 'activity', p.activity, { help: 'For example work, tools, prepare or cook. A label does not create a physical use location.' })}
+      ${field('Connection needs', 'needs', list(p.needs).join(', ') || 'unknown', { help: 'Comma-separated power, data, control or unknown. Counts and specifications are not inferred.' })}
+      ${field('Associated port IDs', 'pointIds', list(p.pointIds).join(', '), { textarea: true, help: 'Comma-separated IDs from the point schedule below; blank retains an unmet device need.' })}
+      </div><div class="elec-fields" data-elec-connection-fields>
+      ${field('Separate connection intent', 'connectionKind', p.connectionKind || 'power', { entries: Object.entries(CONNECTIONS).filter(([key]) => key !== 'unknown') })}
+      ${field('From port', 'fromPointId', p.fromPointId, { entries: points, empty: 'Choose a port' })}
+      ${field('To port', 'toPointId', p.toPointId, { entries: points, empty: 'Choose a different port' })}
+      ${field('Intermediate route waypoints (x,y per line, local metres)', 'waypoints', list(p.waypoints).map(v => `${v.x},${v.y}`).join('\n'), { textarea: true, help: 'Blank means connectivity only. Enter an explicit schematic path; endpoints follow current physical hosts. No installation route is inferred.' })}
+      ${field('Route elevation above finished floor (m)', 'routeElevationM', p.elevationM, { number: true, min: 0, help: 'Blank stays unknown; this height does not supply a cable or installation envelope.' })}
+      </div>${field('Inventory / specifications / service-access evidence still needed', 'note', p.note, { textarea: true })}
+      <div class="elec-actions"><button type="submit">Save reviewed planning intent</button>
+      <button type="button" data-elec-action="plan-reload">Cancel pending planning fields</button>
+      ${p.id ? '<button type="button" data-elec-action="plan-delete">Delete this planning record</button>' : ''}</div>
+      <p data-elec-plan-stale class="elec-stale" hidden>Saved planning record or geometry changed. Cancel/reload and review current evidence before saving; your pending fields are retained.</p>`;
+  }
+
+  function readPlanningForm(form, scene, existing, suffix) {
+    const kind = controlText(form, 'kind'), csv = name => controlText(form, name).split(',').map(v => v.trim()).filter(Boolean);
+    const base = { ...existing, version: 1, id: existing?.id || `${scene.floorId}:electrical-plan:${suffix}`, floorId: scene.floorId,
+      kind, label: controlText(form, 'label'), note: controlText(form, 'note') };
+    if (kind === 'device') return { ...base, category: controlText(form, 'category'), roomId: controlText(form, 'roomId') || null,
+      furnitureId: controlText(form, 'furnitureId') || null, activity: controlText(form, 'activity') || null,
+      needs: csv('needs'), pointIds: csv('pointIds') };
+    const text = controlText(form, 'waypoints');
+    const waypoints = text ? text.split(/\r?\n/).map(line => {
+      const values = line.split(',').map(v => v.trim());
+      if (values.length !== 2 || values.some(v => !v || !Number.isFinite(Number(v)))) throw new Error('Each waypoint requires exactly two finite x,y metre values; blank is not zero.');
+      return { x: Number(values[0]), y: Number(values[1]) };
+    }) : [];
+    return { ...base, connectionKind: controlText(form, 'connectionKind'), fromPointId: controlText(form, 'fromPointId'),
+      toPointId: controlText(form, 'toPointId'), waypoints, elevationM: controlNumber(form, 'routeElevationM'),
+      geometryFingerprint: geometryFingerprint(scene) };
   }
 
   // The browser workspace owns only transient forms/proposals. HomePlanner is the sole point store.
@@ -935,13 +1160,29 @@
         <p>Preview and accept or reject each candidate. Accepted points stay on their physical wall when furniture moves. Changed geometry invalidates a preview; shared Undo reverses acceptance. No latch is invented for a permanent portal.</p>
         <form data-elec-suggest-form></form><div data-elec-proposals></div></details></section>
       <section class="elec-panel" aria-labelledby="elec-schedule-title"><h3 id="elec-schedule-title">Point schedule — active floor</h3><div data-elec-schedule></div></section>
+      <section class="elec-panel" aria-labelledby="elec-planning-title"><details class="elec-details" open>
+        <summary id="elec-planning-title">Appliances, workstation, automation and schematic wiring</summary>
+        <p>Record each actual device need, then link reviewed ports and existing physical equipment. Consider cooking/refrigeration/cleaning/laundry/climate equipment, workstation power/network/peripherals and automation hubs/sensors/controls. This checklist is not an appliance inventory or an inferred load.</p>
+        <p>Power, data and control remain separate intentions. Dashed routes show only supplied schematic waypoints, not cable sizing, certified separation or installation instructions. Ergonomics receives references and access findings, never guessed appliance locations.</p>
+        <label for="elec-plan-select">Planning record</label><select id="elec-plan-select" data-elec-plan-select></select>
+        <form data-elec-plan-form></form><div data-elec-plan-review></div>
+        <h4>Authored planning inventory and connection review</h4><div data-elec-plans></div>
+      </details></section>
       <p class="elec-footnote">Points and provenance use the shared project’s floor slices, Undo/Redo and JSON backups. Local IndexedDB saving follows the project’s explicit autosave opt-in; this panel does not start storage or network access.
-      <a href="docs/electrical-planning.md">Sources, measurement meanings and limitations</a>.</p>`;
+      <a href="docs/disciplines/electrical/electrical-planning.md">Sources, measurement meanings and limitations</a>.</p>`;
     const query = selector => host.querySelector(selector);
     const form = query('[data-elec-form]'), suggestionForm = query('[data-elec-suggest-form]');
+    const planForm = query('[data-elec-plan-form]');
     const drafts = Drafts.createStore(planner, 'Electrical point');
+    const planDrafts = Drafts.createStore(planner, 'Electrical planning');
     const scopeFor = (project, id = '') => ({ projectId: project.id, floorId: project.activeFloorId, entityId: id });
     let formOwner = null;
+    let planOwner = null, planKey = '', planSelected = '', planRecordSeen = '', planForce = false;
+    const rememberPlan = () => {
+      if (!planOwner || planForm.dataset.dirty !== 'true') return;
+      planDrafts.put(planOwner, { fields: [...planForm.elements].filter(el => el.name).map(el => ({ name: el.name, value: el.value })),
+        geometry: planForm.dataset.geometry, baseRecord: planForm.dataset.baseRecord });
+    };
     const rememberForm = () => {
       if (!formOwner || form.dataset.elecDirty !== 'true') return;
       const fields = [...form.elements].filter(input => input.name).map(input => ({
@@ -972,6 +1213,42 @@
       element.focus({ preventScroll: true });
       if (typeof saved.start === 'number' && (element.tagName === 'TEXTAREA' || ['text', 'search', 'url', 'tel', 'password'].includes(element.type))) element.setSelectionRange(saved.start, saved.end);
     };
+    function planHints() {
+      const device = controlText(planForm, 'kind') === 'device';
+      query('[data-elec-device-fields]').hidden = !device;
+      query('[data-elec-connection-fields]').hidden = device;
+    }
+    function renderPlans(project, scene) {
+      const plans = list(project.electricalPlans), record = plans.find(p => p.id === planSelected);
+      const select = query('[data-elec-plan-select]');
+      const pendingIds = planDrafts.scopes().filter(s => s.projectId === project.id && s.floorId === project.activeFloorId)
+        .map(s => s.entityId.slice('planning:'.length)).filter(id => id && !plans.some(p => p.id === id));
+      select.innerHTML = optionList([...plans.map(p => [p.id, `${p.label} (${p.kind})`]),
+        ...pendingIds.map(id => [id, `Unavailable planning record - retained draft: ${id}`])], planSelected, 'New planning record');
+      const key = JSON.stringify([project.id, project.activeFloorId, planSelected]), signature = JSON.stringify(record || null);
+      if (key !== planKey || planForce || (signature !== planRecordSeen && planForm.dataset.dirty !== 'true')) {
+        const scope = scopeFor(project, `planning:${planSelected}`);
+        const pending = planDrafts.get(scope);
+        planForm.innerHTML = renderPlanningForm(record || (pending?.baseRecord ? JSON.parse(pending.baseRecord) : null), scene);
+        if (pending) for (const field of pending.fields) {
+          const el = planForm.elements.namedItem(field.name);
+          if (!el) continue;
+          if (el.tagName === 'SELECT' && field.value && ![...el.options].some(o => o.value === field.value)) {
+            const option = doc.createElement('option'); option.value = field.value; option.textContent = `Missing: ${field.value}`; el.append(option);
+          }
+          el.value = field.value;
+        }
+        planOwner = scope; planKey = key; planRecordSeen = signature; planForce = false;
+        planForm.dataset.dirty = pending ? 'true' : 'false';
+        planForm.dataset.baseRecord = pending?.baseRecord || signature;
+        planForm.dataset.geometry = pending?.geometry || geometryFingerprint(scene);
+      }
+      planHints();
+      query('[data-elec-plan-stale]').hidden = planForm.dataset.baseRecord === signature && planForm.dataset.geometry === geometryFingerprint(scene);
+      const findings = p => reviewPlan(p, scene, model).checks.map(c => `<li><strong>${escape(c.code)}</strong>: ${escape(c.message)}</li>`).join('');
+      query('[data-elec-plan-review]').innerHTML = record ? `<h4>${escape(record.label)} evidence</h4><ul class="elec-findings">${findings(record)}</ul>` : '';
+      query('[data-elec-plans]').innerHTML = plans.length ? `<ul class="elec-point-list">${plans.map(p => `<li><button type="button" data-elec-plan-edit="${escape(p.id)}">${escape(p.label)} - ${escape(p.kind)}</button><details><summary>Missing evidence / coordination</summary><ul class="elec-findings">${findings(p)}</ul></details></li>`).join('')}</ul>` : '<p>No reviewed device needs or connections yet. Inventory scope is incomplete; nothing is fabricated automatically.</p>';
+    }
     function updateFormHints(scene) {
       const kind = controlText(form, 'anchorKind');
       query('[data-elec-wall-fields]').hidden = kind !== 'wall';
@@ -1011,6 +1288,7 @@
       const selectedId = selected?.id || (selectedDraft ? selection.id : '');
       const floor = list(project.floors).find(item => item.id === project.activeFloorId);
       if (floorSeen !== project.activeFloorId) {
+        planSelected = '';
         proposals = []; proposalMessages = []; forceForm = true; error('');
         suggestionForm.innerHTML = renderSuggestionForm(scene);
         floorSeen = project.activeFloorId;
@@ -1030,6 +1308,7 @@
         query('[data-elec-list]').append(button);
       }
       query('[data-elec-schedule]').innerHTML = renderSchedule(points, scene, floor?.name || project.activeFloorId, model);
+      renderPlans(project, scene);
       const key = JSON.stringify([project.id, project.activeFloorId, selectedId || 'new']), signature = JSON.stringify(selected || null), geometry = geometryFingerprint(scene);
       if (forceForm || key !== formKey || signature !== pointSeen || (geometry !== geometrySeen && form.dataset.elecDirty !== 'true')) {
         const details = key === formKey ? [...form.querySelectorAll('details')].map(item => item.open) : [];
@@ -1077,12 +1356,27 @@
       try { action(); } catch (failure) { error(failure?.message || String(failure)); }
     }
     function onClick(event) {
-      const button = event.target.closest?.('[data-elec-select], [data-elec-action]');
+      const button = event.target.closest?.('[data-elec-select], [data-elec-action], [data-elec-plan-edit]');
       if (!button || !host.contains(button)) return;
       guarded(() => {
+        if (button.dataset.elecPlanEdit) { rememberPlan(); planSelected = button.dataset.elecPlanEdit; render(); query('#elec-plan-label').focus(); return; }
         if (button.dataset.elecSelect) { planner.select({ kind: 'electrical', id: button.dataset.elecSelect }); return; }
         const action = button.dataset.elecAction;
-        if (action === 'new') { forceForm = true; planner.select(null); render(); status('New point: provide your needed device, actual host and measurement datum.'); }
+        if (action === 'plan-reload') {
+          if (planForm.dataset.dirty === 'true' && !win.confirm('Discard pending planning fields and reload the saved intent?')) return;
+          planDrafts.remove(planOwner); planForce = true; render(); query('#elec-plan-label').focus();
+          status('Pending planning fields cancelled. Saved project intent is unchanged.');
+        } else if (action === 'plan-delete') {
+          const project = planner.getProject(), record = list(project.electricalPlans).find(p => p.id === planSelected);
+          if (!record) throw new Error('This planning record is unavailable.');
+          if (!win.confirm(`Delete planning intent "${record.label}"? Ports and other records stay unchanged. Shared Undo restores this record.`)) return;
+          const latest = planner.getProject();
+          if (latest.id !== project.id || latest.activeFloorId !== project.activeFloorId ||
+              JSON.stringify(list(latest.electricalPlans).find(p => p.id === record.id)) !== JSON.stringify(record)) throw new Error('Planning record changed; review before deleting.');
+          planDrafts.remove(planOwner); planSelected = ''; planForce = true;
+          planner.execute({ type: 'set-electrical-plans', value: project.electricalPlans.filter(p => p.id !== record.id) });
+          query('#elec-plan-label').focus(); status('Planning intent deleted. Shared Undo restores it.');
+        } else if (action === 'new') { forceForm = true; planner.select(null); render(); status('New point: provide your needed device, actual host and measurement datum.'); }
         else if (action === 'reload') {
           if (form.dataset.elecDirty === 'true' && !win.confirm('Discard the pending electrical point draft and reload current fields?')) return;
           drafts.remove(formOwner); forceForm = true; render();
@@ -1127,6 +1421,8 @@
       if (event.target.matches?.('[data-elec-floor]')) guarded(() => {
         try { planner.execute({ type: 'select-floor', id: event.target.value }); } catch (failure) { render(); throw failure; }
       });
+      else if (event.target.matches?.('[data-elec-plan-select]')) { rememberPlan(); planSelected = event.target.value; render(); }
+      else if (planForm.contains(event.target)) { planForm.dataset.dirty = 'true'; rememberPlan(); planHints(); }
       else if (event.target.matches?.('[data-elec-show]')) render();
       else if (form.contains(event.target)) {
         form.dataset.elecDirty = 'true';
@@ -1135,7 +1431,10 @@
         rememberForm();
       } else if (suggestionForm.contains(event.target)) updateSuggestionTargets(planner.getScene());
     }
-    function onInput(event) { if (form.contains(event.target)) { form.dataset.elecDirty = 'true'; rememberForm(); } }
+    function onInput(event) {
+      if (planForm.contains(event.target)) { planForm.dataset.dirty = 'true'; rememberPlan(); }
+      if (form.contains(event.target)) { form.dataset.elecDirty = 'true'; rememberForm(); }
+    }
     function onKey(event) {
       const point = event.target.closest?.('g[data-elec-select]');
       if (point && (event.key === 'Enter' || event.key === ' ')) {
@@ -1144,12 +1443,21 @@
       }
     }
     function onSubmit(event) {
-      if (event.target !== form && event.target !== suggestionForm) return;
+      if (event.target !== form && event.target !== suggestionForm && event.target !== planForm) return;
       event.preventDefault();
       guarded(() => {
         const scene = planner.getScene(), project = planner.getProject();
         if (!scene || scene.floorId !== project.activeFloorId) throw new Error('A valid active-floor scene is required.');
-        if (event.target === form) {
+        if (event.target === planForm) {
+          const existing = list(project.electricalPlans).find(p => p.id === planSelected);
+          if (planOwner?.projectId !== project.id || planOwner?.floorId !== project.activeFloorId ||
+              planForm.dataset.baseRecord !== JSON.stringify(existing || null) || planForm.dataset.geometry !== geometryFingerprint(scene))
+            throw new Error('Planning record or geometry changed. Pending fields are retained; cancel/reload and review before saving.');
+          const record = readPlanningForm(planForm, scene, existing, suffix()), scope = planOwner;
+          savePlan(planner, record, model);
+          planDrafts.remove(scope); planSelected = record.id; planForce = true; render();
+          status('Reviewed planning intent saved in one shared Undo entry. Missing evidence and professional review remain explicit.');
+        } else if (event.target === form) {
           if (form.dataset.elecGeometry !== geometryFingerprint(scene)) throw new Error('Geometry changed while editing. Reload fields and review the current physical host before saving.');
           const existing = list(project.electrical).find(point => point.id === form.dataset.elecPointId);
           if (form.dataset.elecPointId && !existing) throw new Error('The selected point was removed. Reload fields before saving.');
@@ -1183,6 +1491,7 @@
     const workspace = { render, destroy() {
       disposed = true; unsubscribe?.();
       drafts.dispose();
+      planDrafts.dispose();
       for (const [name, handler] of [['click', onClick], ['change', onChange], ['input', onInput], ['keydown', onKey], ['submit', onSubmit]]) host.removeEventListener(name, handler);
       delete host.dataset.elecMounted; delete host.elecWorkspace; host.innerHTML = '';
     } };
@@ -1191,7 +1500,8 @@
     return workspace;
   }
 
-  return { TYPES, REFERENCES, LOADS, wallPoint, wallFrame, verticalBand, verticalOverlap, solidSectionsCover, validatePoint, mapWallAnchor, resolveAnchor,
+  return { TYPES, REFERENCES, LOADS, CONNECTIONS, DEVICE_CATEGORIES, validatePlan, reviewPlan, savePlan, activityEndpoints,
+    segmentInRegions, renderPlanningForm, readPlanningForm, wallPoint, wallFrame, verticalBand, verticalOverlap, solidSectionsCover, validatePoint, mapWallAnchor, resolveAnchor,
     headboardRect, sectorContains, sectorTouchesPolygon, geometryFingerprint, reviewPoint, pointId, savePoint, deletePoint,
     suggestPoints, acceptSuggestion, activePoints, renderDiagram, renderPointList, renderSchedule, renderPointForm, readPointForm, mount };
 });

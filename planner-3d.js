@@ -167,10 +167,11 @@
     });
   }
 
-  function doorLeaf(opening, wall, model) {
+  function doorLeaf(opening, wall, model,leafIndex=0) {
     if (typeof model?.doorGeometry !== 'function') throw new Error('The shared model doorGeometry API is unavailable.');
     // Request the full swing to avoid applying an operating fraction twice.
-    const geometry = model.doorGeometry({ ...opening, openFraction: 1 }, wall);
+    const door = model.doorGeometry({ ...opening, openFraction: 1 }, wall);
+    const geometry=door.leaves?.[leafIndex]||door;
     const { hinge, closedEnd, openEnd } = geometry;
     if (![hinge, closedEnd, openEnd].every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y))) {
       throw new Error('The shared model returned an invalid door pivot.');
@@ -511,9 +512,11 @@
               low, opening.heightM, frame, ref, info);
           }
           if (opening.kind === 'hinged') {
-            const leaf = doorLeaf(opening, wall, model);
+            for(let index=0;index<(opening.leafCount||1);index++){
+            const leaf = doorLeaf(opening, wall, model,index);
             bar(owner, scene, leaf.hinge, leaf.end, PREVIEW.doorLeafM, low + 0.015,
               Math.max(EPS, opening.heightM - 0.03), material(0xb39770), ref, info);
+            }
           } else {
             const glass = material(0x73bed2, { transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
             bar(owner, scene, at(opening.offsetM + frameWidth), at(opening.offsetM + opening.widthM - frameWidth),
@@ -745,7 +748,9 @@
         <div class="hp3d-toolbar" data-hp3d="toolbar">
           <label><input type="checkbox" data-hp3d="active"> Active floor only</label>
           <label><input type="checkbox" data-hp3d="cutaway" checked> Cutaway: hide roof / ceiling caps</label>
-          <div class="hp3d-actions"><button type="button" data-hp3d="in" aria-label="Zoom in">Zoom +</button>
+          <div class="hp3d-actions"><button type="button" data-hp3d="rotate" aria-pressed="true">Rotate</button>
+            <button type="button" data-hp3d="pan" aria-pressed="false">Pan</button>
+            <button type="button" data-hp3d="in" aria-label="Zoom in">Zoom +</button>
             <button type="button" data-hp3d="out" aria-label="Zoom out">Zoom −</button>
             <button type="button" data-hp3d="reset">Reset view</button></div>
         </div>
@@ -804,7 +809,7 @@
           <p class="hp3d-dimension-schedule" data-hp3d="intent-findings-list" tabindex="0"
             role="region" aria-label="Model and intent coordination findings"></p>
         </details>
-        <p class="hp3d-help">Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom. Touch: one finger orbits; two pan/zoom.
+        <p class="hp3d-help">Choose Rotate or Pan, then drag · right-drag or Shift-drag also pans · wheel to zoom. Touch: one finger uses the selected mode; two pan/zoom.
           Focus the canvas: arrows pan, + / − zoom, R resets, Escape closes. Click an object to share its 2D selection.</p>
         <p class="hp3d-selection" data-hp3d="selection" role="status" aria-live="polite"></p>
         <p class="hp3d-light" data-hp3d="light"></p>
@@ -837,6 +842,7 @@
     const ui = {};
     host.querySelectorAll('[data-hp3d]').forEach(el => { ui[el.dataset.hp3d] = el; });
     let runtime = null, ticket = 0, phase = 'closed', savedCamera = null, destroyed = false, lightInvalidated = false;
+    let cameraMode = 'rotate';
     const bridge = () => suppliedBridge || root.HomePlanner;
     const model = () => suppliedModel || root.HomePlannerModel;
     const editor = () => options.editor || root.HomePlannerEditorInstance;
@@ -1121,6 +1127,17 @@
       r.controls.update();
       requestRender();
     }
+    function setCameraMode(mode) {
+      cameraMode = mode;
+      ui.rotate.setAttribute('aria-pressed', String(mode === 'rotate'));
+      ui.pan.setAttribute('aria-pressed', String(mode === 'pan'));
+      if (runtime?.controls) {
+        const { controls, THREE, canvas } = runtime;
+        controls.mouseButtons.LEFT = mode === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+        controls.touches.ONE = mode === 'pan' ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+        canvas.style.cursor = mode === 'pan' ? 'move' : 'grab';
+      }
+    }
     function zoom(factor) {
       const r = runtime;
       if (!r) return;
@@ -1213,7 +1230,7 @@
         const canvas = document.createElement('canvas');
         canvas.tabIndex = 0;
         canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', 'Interactive 3D floor plan. Drag to orbit, arrow keys to pan, plus or minus to zoom, R to reset, Escape to close.');
+        canvas.setAttribute('aria-label', 'Interactive 3D floor plan. Choose Rotate or Pan then drag, arrow keys to pan, plus or minus to zoom, R to reset, Escape to close.');
         const r = runtime = {
           THREE, canvas, frame: null, cleanup: [], content: null, width: 0, height: 0
         };
@@ -1246,6 +1263,7 @@
         r.controls = new OrbitControls(r.camera, canvas);
         r.controls.enableDamping = false;
         r.controls.autoRotate = false;
+        setCameraMode(cameraMode);
         r.controls.minDistance = 0.25;
         r.controls.maxDistance = 2000;
         r.controls.maxPolarAngle = Math.PI / 2 - 0.025;
@@ -1399,6 +1417,8 @@
     listen(ui.reset, 'click', resetView);
     listen(ui.in, 'click', () => zoom(0.8));
     listen(ui.out, 'click', () => zoom(1.25));
+    listen(ui.rotate, 'click', () => setCameraMode('rotate'));
+    listen(ui.pan, 'click', () => setCameraMode('pan'));
     for (const [key, route] of [['structure', 'design/structure'], ['services', 'design/plumbing'],
       ['drainage', 'design/drainage'], ['lightStudy', 'environment/light']]) {
       listen(ui[`${key}-setup`], 'click', () => {

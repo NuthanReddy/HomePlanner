@@ -294,7 +294,12 @@
     const minX=Math.min(...xs)-2,minY=Math.min(...ys)-2,width=Math.max(...xs)-minX+2,height=Math.max(...ys)-minY+2;
     const scale=Math.max(width,height)/42;
     const polygons=(shadow?.groundPolygons||[]).map(p=>`<polygon class="env-shadow" points="${p.points.map(v=>`${v.x},${v.y}`).join(' ')}"><title>${esc(p.obstacleId)} — computed ground projection</title></polygon>`).join('');
-    const rooms=scene.rooms.map(r=>`<g><rect class="env-room" x="${r.rect.x}" y="${r.rect.y}" width="${r.rect.w}" height="${r.rect.h}"/><text class="env-svg-label" x="${r.rect.x+r.rect.w/2}" y="${r.rect.y+r.rect.h/2}" font-size="${scale*.8}" text-anchor="middle">${esc(r.label)}</text></g>`).join('');
+    const rooms=scene.rooms.map(room=>{
+      const regions=room.usableRegions===undefined?[room.rect]:room.usableRegions;
+      const label=regions.slice().sort((a,b)=>b.w*b.h-a.w*a.h)[0];
+      return `<g>${regions.map(r=>`<rect class="env-room" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/>`).join('')}`+
+        (label?`<text class="env-svg-label" x="${label.x+label.w/2}" y="${label.y+label.h/2}" font-size="${scale*.8}" text-anchor="middle">${esc(room.label)}</text>`:'')+'</g>';
+    }).join('');
     const walls=scene.walls.filter(w=>!w.removed).map(w=>{
       const length=Math.hypot(w.end.x-w.start.x,w.end.y-w.start.y);
       const segments=w.solidSegments||[{startM:0,endM:length}];

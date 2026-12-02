@@ -19,11 +19,12 @@ function Fixture() {
   const [tab, setTab] = React.useState('Light')
   const [generation, setGeneration] = React.useState(0)
   const [solarSource, setSolarSource] = React.useState(null)
-  window.__analysisFixture = { planner, setTab, setSolarSource, remount: () => setGeneration(value => value + 1) }
+  const [airflowContext, setAirflowContext] = React.useState(undefined)
+  window.__analysisFixture = { planner, setTab, setSolarSource, setAirflowContext, remount: () => setGeneration(value => value + 1) }
   return React.createElement(React.Fragment, null,
     React.createElement('nav', null, ...['Light', 'Airflow', 'Pressure / CFD', 'Thermal & energy', 'Other'].map(name =>
       React.createElement('button', { key: name, onClick: () => setTab(name) }, name))),
-    React.createElement(AnalysisTabs, { key: generation, planner, activeTab: tab, solarSource, onNavigate: () => setTab('Other') }))
+    React.createElement(AnalysisTabs, { key: generation, planner, activeTab: tab, solarSource, airflowContext, onNavigate: () => setTab('Other') }))
 }
 createRoot(document.getElementById('fixture')).render(React.createElement(Fixture))
 </script></body></html>

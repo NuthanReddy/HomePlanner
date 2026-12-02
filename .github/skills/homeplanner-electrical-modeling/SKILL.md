@@ -23,7 +23,7 @@ not treat this skill as a replacement schema or an assurance that code is unchan
   aperture, nominal-leaf and floor geometry.
 - `planner-bridge.js`: `getProject`, `getScene`, selection, `execute`,
   `set-electrical`, floor slices, and shared Undo/Redo.
-- [Electrical contract and limitations](../../../docs/electrical-planning.md).
+- [Electrical contract and limitations](../../../docs/disciplines/electrical/electrical-planning.md).
 - `tests\electrical-planner.test.cjs`: real existing point-layer selectors and
   contract-scene/controller fixtures; do not misdescribe these as browser certification.
 

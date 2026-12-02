@@ -50,14 +50,53 @@ document review, not certification of HomePlanner or its current numerical code.
 
 ## Repository-specific interpretation
 
+### Native weather-assisted estimate sources
+
+The native explicit whole-house Run can fill missing inputs using documented
+model assumptions, not verified product or facade values:
+
+- EnergyPlus 25.1
+  [AirflowNetwork inputs](https://bigladdersoftware.com/epx/docs/25-1/input-output-reference/group-airflow-network.html#field-building-type)
+  restrict surface-average calculation to rectangular exteriors and define
+  LowRise height as less than three times both footprint dimensions.
+  [The Engineering Reference](https://bigladdersoftware.com/epx/docs/25-1/engineering-reference/airflownetwork-model.html)
+  gives Swami/Chandra Cp and `p=Cp*rho*V^2/2`. HomePlanner evaluates Cp at 30-degree
+  increments and interpolates; it does not use a tall-building table, concave
+  bounding envelope or obstacle-aware coefficients.
+  Native Run also offers a disclosed per-floor rectangular approximation for
+  rectangular setbacks. Each actual floor exterior uses an isolated-prism Cp;
+  this is a HomePlanner heuristic extension, not EnergyPlus validation for
+  stepped houses. Step shelter, inter-floor interference and turbulence are
+  omitted. Complete rectangular wall coverage and the total-house low-rise
+  height bound still apply. Strict constant-envelope mode remains available.
+- [EnergyPlus local wind speed](https://bigladdersoftware.com/epx/docs/25-1/engineering-reference/outside-surface-heat-balance.html#local-wind-speed-calculation)
+  documents the ASHRAE 2005 terrain power-law exponent/boundary-layer pairs:
+  open-country 0.14/270 m, rough 0.22/370 m, city 0.33/460 m, ocean 0.10/210 m.
+  A regional weather-model height does not establish its station terrain:
+  HomePlanner explicitly labels the open-country weather-reference assumption
+  and selected site terrain, with aperture height above ground, not sea level.
+- LBL's [Buildings 12 Orifice](https://simulationresearch.lbl.gov/modelica/releases/v12.0.0/help/Buildings_Airflow_Multizone.html#Buildings.Airflow.Multizone.Orifice)
+  documents a default discharge coefficient of 0.65 and turbulent exponent 0.5.
+  HomePlanner uses only that generic reviewed unscreened-orifice preset for
+  missing/managed coefficients. It is not a manufacturer rating or evidence for
+  screened/louvered/slanted openings or bidirectional exchange.
+
+The actual current-weather fetch and density computation preserve
+[Open-Meteo](https://open-meteo.com/en/docs) unit/reference/provenance fields and
+the existing real PsychroLib engine. Historical saved records keep their actual
+timestamps. Missing physical heights, adjacency, operation or atmospheric values
+remain unknown; applicable manual overrides survive. See the current
+[workbench contract](../../../../docs/analysis/airflow/airflow-workbench.md)
+and the numerical/controller/native-browser tests for implementation evidence.
+
 The current `HomePlannerAirflowField.run` contract supplies an optional
 finite-volume potential-flow estimate driven by the solved opening fluxes.
 Its depth is declared clear volume divided by usable area. It does not resolve
 receiver height, viscosity/no-slip layers, turbulence, buoyancy, vertical mixing,
 jet entrainment, furniture drag, or single-sided exchange.
 
-Use `docs\airflow-field.md`, `docs\airflow-visualizer.md`,
-`docs\building-physics.md` and their named tests as local implementation evidence.
+Use `docs\analysis\airflow\airflow-field.md`, `docs\analysis\airflow\airflow-visualizer.md`,
+`docs\analysis\building-physics.md` and their named tests as local implementation evidence.
 Re-read current source before changing the actively evolving visual/field APIs.
 Independent physical measurements or a separately verified expert solver would
 be required for stronger real-building claims; none is implied by these sources.

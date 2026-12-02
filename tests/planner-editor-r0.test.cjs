@@ -456,8 +456,8 @@ test('stair enclosure uses scoped drafts and real controller/model history with 
     assert.equal(updated.stairEnclosure, 'open');
     assert.deepEqual(updated.rect, original.rect);
     assert.deepEqual(updated.module, original.module);
-    assert.deepEqual(planner.getScene().rooms.filter(room => room.id !== id).map(room => room.rect),
-      beforeScene.rooms.filter(room => room.id !== id).map(room => room.rect));
+    assert.deepEqual(planner.getScene().rooms.filter(room => room.id !== id && !room.derivedSpace).map(room => room.rect),
+      beforeScene.rooms.filter(room => room.id !== id && !room.derivedSpace).map(room => room.rect));
     assert.deepEqual(planner.getProject().legacy.context.plan.customOpenings, [custom]);
     const pending = editor.getPendingDrafts().find(entry => entry.entityId === id).draft.fields;
     assert.equal(pending.x.raw, '-');
@@ -722,7 +722,7 @@ async function engineFixture() {
     dispose() { this.disposed = true; } forceContextLoss() { this.lost = true; }
   }
   class Controls extends THREE.EventDispatcher {
-    constructor(camera) { super(); this.camera = camera; this.target = new THREE.Vector3(); controls.push(this); }
+    constructor(camera) { super(); this.camera = camera; this.target = new THREE.Vector3(); this.mouseButtons = {}; this.touches = {}; controls.push(this); }
     listenToKeyEvents() {} update() {} dispose() { this.disposed = true; }
   }
   return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer }, OrbitControls: Controls }, renderers, controls };

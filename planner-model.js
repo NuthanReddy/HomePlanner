@@ -12,7 +12,8 @@
   const MAX_JSON_LENGTH = 32 * 1024 * 1024;
   const Features = typeof module === 'object' && module.exports ? require('./planner-features.js') : root.HomePlannerFeatures;
   const Regions = typeof module === 'object' && module.exports ? require('./planner-regions.js') : null;
-  const FLOOR_FIELDS = ['wallEdits', 'doorEdits', 'windowEdits', 'furnitureEdits', 'obstacles', 'electrical'];
+  const Corridors = typeof module === 'object' && module.exports ? require('./planner-corridors.js') : root.HomePlannerCorridors;
+  const FLOOR_FIELDS = ['wallEdits', 'doorEdits', 'windowEdits', 'furnitureEdits', 'obstacles', 'electrical', 'electricalPlans'];
   let sequence = 0;
 
   function fail(message) { throw new Error(message); }
@@ -121,6 +122,7 @@
         if (own(edit, 'openFraction')) number(edit.openFraction, `${here}.openFraction`, 0, 1);
         if (kind === 'door') {
           if (own(edit, 'hinge')) enumValue(edit.hinge, ['start', 'end'], `${here}.hinge`);
+          if (own(edit, 'leafCount')) enumValue(edit.leafCount, [1, 2], `${here}.leafCount`);
           if (own(edit, 'swing')) enumValue(edit.swing, ['left', 'right'], `${here}.swing`);
         } else {
           if (own(edit, 'sillM')) number(edit.sillM, `${here}.sillM`, 0);
@@ -135,7 +137,7 @@
     if(own(legacy,'roomIdentities')){
       object(legacy.roomIdentities,`${path}.roomIdentities`);
       for(const [prefix,entry] of Object.entries(legacy.roomIdentities)){
-        enumValue(prefix,['living','bed','kitchen','bath','pooja','lift','stair','balcony'],`${path}.roomIdentities prefix`);
+        enumValue(prefix,['living','dining','bed','kitchen','bath','pooja','lift','stair','balcony','corridor'],`${path}.roomIdentities prefix`);
         object(entry,`${path}.roomIdentities.${prefix}`);
         if(!Number.isSafeInteger(entry.next)||entry.next<1||!Array.isArray(entry.ids))
           fail(`${path}.roomIdentities.${prefix} needs a positive next number and ID list.`);
@@ -188,7 +190,22 @@
   }
 
   function validateFloorFields(record, path, required) {
+    if(own(record,'spaceAssignments')){
+      if(!Array.isArray(record.spaceAssignments))fail(`${path}.spaceAssignments must be an array.`);
+      const ids=new Set(),keys=new Set();
+      for(const item of record.spaceAssignments){
+        object(item,`${path}.spaceAssignments record`);
+        identity(item.id,'Space assignment id');text(item.spaceKey,'Space boundary identity',100000);
+        if(ids.has(item.id)||keys.has(item.spaceKey))fail('Space assignments must have unique identities and boundary keys.');
+        ids.add(item.id);keys.add(item.spaceKey);
+        enumValue(item.classification,['passage','living'],'Space classification');
+        if(item.classification==='living')identity(item.livingRoomId,'Assigned living room');
+        if(!Array.isArray(item.regions)||!item.regions.length)fail('A space assignment requires exact saved regions.');
+        item.regions.forEach((value,index)=>rect(value,`Assigned space region ${index}`));
+      }
+    }
     for (const key of FLOOR_FIELDS) {
+      if (key === 'electricalPlans' && !own(record, key)) continue;
       if (!required && !own(record, key)) continue;
       if (key.endsWith('Edits')) validateEdits(record[key], key.slice(0, -5), `${path}.${key}`);
       else if (key === 'obstacles') validateObstacles(record[key], `${path}.${key}`);
@@ -268,7 +285,7 @@
       ? root.crypto.randomUUID()
       : `${Date.now().toString(36)}-${(++sequence).toString(36)}-${Math.random().toString(36).slice(2)}`;
     const emptyLegacy = () => ({ controls: {}, manualLayouts: [], context: null });
-    const emptyEdits = () => ({ wallEdits: {}, doorEdits: {}, windowEdits: {}, furnitureEdits: {}, obstacles: [], electrical: [] });
+    const emptyEdits = () => ({ wallEdits: {}, doorEdits: {}, windowEdits: {}, furnitureEdits: {}, obstacles: [], electrical: [], electricalPlans: [] });
     return {
       schemaVersion: 1, id: `project-${id}`, name: 'Untitled project', revision: 0,
       site: { latitude: 17.385, longitude: 78.4867, timeZone: 'Asia/Kolkata' },
@@ -333,10 +350,12 @@
     if (opening.kind && opening.kind !== 'hinged') fail('Only a hinged door has a quarter-circle swing.');
     enumValue(opening.hinge, ['start', 'end'], 'Door hinge');
     enumValue(opening.swing, ['left', 'right'], 'Door swing');
+    const leafCount=opening.leafCount===undefined?1:opening.leafCount;
+    if(![1,2].includes(leafCount))fail('Door leaf count must be one or two.');
     const length = wallLength(wall), width = number(opening.widthM, 'Door aperture width', 0, Infinity, true);
     number(opening.offsetM, 'Door offset', 0, length);
     if (opening.offsetM + width > length + EPS) fail('The door aperture extends beyond its wall.');
-    const radius = number(opening.nominalLeafWidthM === undefined ? width : opening.nominalLeafWidthM, 'Nominal leaf width', 0, Infinity, true);
+    const radius = number(opening.nominalLeafWidthM === undefined ? width/leafCount : opening.nominalLeafWidthM, 'Nominal leaf width', 0, Infinity, true);
     const tx = (wall.end.x - wall.start.x) / length, ty = (wall.end.y - wall.start.y) / length;
     const hingeAtStart = opening.hinge === 'start';
     const pivot = wallPoint(wall, opening.offsetM + (hingeAtStart ? 0 : width));
@@ -344,7 +363,10 @@
     const side = opening.swing === 'left' ? 1 : -1;
     const open = { x: pivot.x + ty * radius * side, y: pivot.y - tx * radius * side };
     const cross = (closed.x - pivot.x) * (open.y - pivot.y) - (closed.y - pivot.y) * (open.x - pivot.x);
-    return { hinge: pivot, closedEnd: closed, openEnd: open, arcSweep: cross > 0 ? 1 : 0, radiusM: radius };
+    const geometry={ hinge: pivot, closedEnd: closed, openEnd: open, arcSweep: cross > 0 ? 1 : 0, radiusM: radius };
+    if(leafCount===1)return geometry;
+    const leaves=['start','end'].map(hinge=>doorGeometry({...opening,leafCount:1,hinge,nominalLeafWidthM:radius},wall));
+    return {...leaves[0],leaves};
   }
 
   function rect(value, label) {
@@ -518,7 +540,7 @@
     const result = clipped.flatMap(segment => {
       const room = roomById.get(segment.roomEdge?.roomId);
       if (!room || room.service) return [segment];
-      const clear = edgeData(room.rect, segment.edge);
+      const clear = segment.clearRoomEdge || edgeData(room.rect, segment.edge);
       const positiveSide = segment.edge === 'N' || segment.edge === 'W';
       const face = segment.fixed + (positiveSide ? 1 : -1) * segment.thicknessM / 2;
       const withoutRoom = value => ({ ...value, roomIds: value.roomIds.filter(id => id !== room.id), roomEdge: null });
@@ -537,7 +559,7 @@
       if (!available.length) return [withoutRoom(segment)];
       if (available.length === 1 && near(available[0][0], segment.lo) && near(available[0][1], segment.hi)) return [segment];
       const bordering = reservations.filter(reservation => {
-        if (!room.reservationRoomIds.includes(reservation.id)) return false;
+        if (!room.reservationRoomIds?.includes(reservation.id)) return false;
         const r = reservation.reservationFootprint, low = segment.axis === 'x' ? r.y : r.x;
         const high = low + (segment.axis === 'x' ? r.h : r.w);
         return clear.fixed >= low - EPS && clear.fixed <= high + EPS;
@@ -668,7 +690,7 @@
         ...copy(source), sourceId: source.id,
         id: source.id.startsWith(`${floorId}:`) ? source.id : entityId(floorId, source.id)
       })),
-      electrical: copy(project.electrical), diagnostics,
+      electrical: copy(project.electrical), electricalPlans: copy(project.electricalPlans || []), diagnostics,
       unresolvedOpenings: [], metrics: { wallFootprintM2: 0, solidWallFaceAreaM2: 0, roomCarpetM2: 0 }
     };
     diagnostic('info', 'Schematic preview: dimensions are not a construction survey; wall structural roles, materials and assemblies are unverified.');
@@ -714,6 +736,19 @@
         id: entityId(floorId, sourceId), sourceId, label: String(req.label || sourceId), type: String(req.type || 'room'),
         rect: carpet, module, service: !!(placedRoom.corridorService || placedRoom.anchorZone === 'service' || ['lift', 'staircase'].includes(req.type))
       };
+      if(placedRoom.outline!==undefined){
+        if(req.reserveFootprint||['lift','staircase','corridor'].includes(req.type))
+          fail('Only ordinary rooms support an authored right-angle outline.');
+        if(!regions?.orthogonalOutline)fail('Load planner-regions.js before compiling shaped rooms.');
+        const shape=regions.orthogonalOutline(placedRoom.outline);
+        if(['x','y','w','h'].some(key=>!near(shape.bounds[key],carpet[key])))
+          fail(`Room ${sourceId} outline does not match its supplied bounding rectangle.`);
+        const wallBounds=regions.offsetOutline(shape.outline,internal/2).bounds;
+        if(['x','y','w','h'].some(key=>!near(wallBounds[key],module[key])))
+          fail(`Room ${sourceId} outline must retain the supplied internal wall allowance in its module.`);
+        Object.assign(room,{outline:copy(shape.outline),usableRegions:shape.regions,
+          usableAreaM2:shape.areaM2,grossAreaM2:shape.areaM2,reservedAreaM2:0});
+      }
       if (req.stairEnclosure !== undefined) {
         if (req.type !== 'staircase') fail('Only a staircase can specify its enclosure.');
         enumValue(req.stairEnclosure, ['open', 'enclosed'], `Room ${sourceId} stair enclosure`);
@@ -723,6 +758,22 @@
         if (req.type !== 'staircase') fail('Only a staircase can specify a stair entry edge.');
         enumValue(req.stairEntryEdge, Object.keys(DIRECTIONS), `Room ${sourceId} stair entry`);
         room.stairEntryEdge = req.stairEntryEdge;
+      }
+      if(req.corridorId!==undefined){
+        if(req.type!=='staircase')fail('Only a staircase can attach to a corridor.');
+        identity(req.corridorId,'Stair corridor source id');
+        room.corridorId=entityId(floorId,req.corridorId);
+      }
+      if(req.corridorRequired!==undefined){
+        if(req.type!=='staircase'||typeof req.corridorRequired!=='boolean')fail('Invalid staircase corridor requirement.');
+        room.corridorRequired=req.corridorRequired;
+      }
+      if(req.type==='staircase'){
+        if(!Corridors&&placed.some(p=>p.req.type==='corridor'))fail('Load planner-corridors.js before the shared model to review staircase access.');
+        const connection=placed.some(p=>p.req.type==='corridor')&&Corridors.connection({...placedRoom,req,carpet},placed,internal);
+        room.corridorAccess=connection?'connected':'missing';
+        if(connection)room.corridorId=entityId(floorId,connection.corridorId);
+        else diagnostic('warning','Staircase entry has no connected corridor with the supplied clear approach. Existing geometry is retained; reconnect a corridor. This is not an egress assessment.',[room.id]);
       }
       if (reservesSpace) {
         const reservationFootprint = regions.reservationBounds(carpet, module);
@@ -762,11 +813,12 @@
     scene.balconies.sort((a, b) => a.id.localeCompare(b.id));
     const reservations = scene.rooms.filter(room => room.reservesSpace);
     for (const host of scene.rooms.filter(room => !room.service)) {
-      const cutters = reservations.filter(room => regions.intersection(host.rect, room.reservationFootprint));
+      const clearRegions=host.usableRegions||[host.rect];
+      const cutters = reservations.filter(room => clearRegions.some(region => regions.intersection(region, room.reservationFootprint)));
       if (!cutters.length) continue;
-      const usableRegions = regions.subtractRectangle(host.rect, cutters.map(room => room.reservationFootprint));
-      Object.assign(host, { usableRegions, grossAreaM2: regions.area([host.rect]), usableAreaM2: regions.area(usableRegions),
-        reservedAreaM2: regions.area(regions.subtractRectangle(host.rect, usableRegions)),
+      const usableRegions = regions.union(clearRegions.flatMap(region=>regions.subtractRectangle(region,cutters.map(room=>room.reservationFootprint))));
+      Object.assign(host, { usableRegions, grossAreaM2: regions.area(clearRegions), usableAreaM2: regions.area(usableRegions),
+        reservedAreaM2: regions.area(clearRegions)-regions.area(usableRegions),
         reservationRoomIds: cutters.map(room => room.id) });
       for (const service of cutters) service.hostRoomIds.push(host.id);
       diagnostic('info', 'Service footprints are reserved and deducted from this room: usableRegions, not its editable bounding rectangle, define the remaining floor.',
@@ -774,14 +826,20 @@
     }
     for (let i = 0; i < scene.rooms.length; i++) for (let j = i + 1; j < scene.rooms.length; j++) {
       const a = scene.rooms[i], b = scene.rooms[j];
-      if ((a.reservesSpace && !b.service) || (b.reservesSpace && !a.service)) continue;
+      if((a.type==='corridor'&&b.reservesSpace&&regions.intersection(a.rect,b.reservationFootprint))||
+        (b.type==='corridor'&&a.reservesSpace&&regions.intersection(b.rect,a.reservationFootprint))){
+        diagnostic('error','A service reservation footprint overlaps the clear corridor.',[a.id,b.id]);
+        continue;
+      }
+      if ((a.reservesSpace && !b.service&&b.type!=='corridor') || (b.reservesSpace && !a.service&&a.type!=='corridor')) continue;
       if (a.service && b.service && (a.reservesSpace || b.reservesSpace) &&
           regions.intersection(a.reservationFootprint || a.rect, b.reservationFootprint || b.rect)) {
         diagnostic('error', 'Service reservation footprints overlap; two services cannot reserve the same physical space.', [a.id, b.id]);
         continue;
       }
-      if (Math.min(a.rect.x + a.rect.w, b.rect.x + b.rect.w) - Math.max(a.rect.x, b.rect.x) > EPS &&
-          Math.min(a.rect.y + a.rect.h, b.rect.y + b.rect.h) - Math.max(a.rect.y, b.rect.y) > EPS)
+      if ((a.usableRegions||[a.rect]).some(x=>(b.usableRegions||[b.rect]).some(y=>
+          Math.min(x.x+x.w,y.x+y.w)-Math.max(x.x,y.x)>EPS&&
+          Math.min(x.y+x.h,y.y+y.h)-Math.max(x.y,y.y)>EPS)))
         diagnostic('error', 'Clear room carpets overlap; this floor is not a valid physical enclosure.', [a.id, b.id]);
     }
     if (scene.rooms.some(room => room.service))
@@ -803,11 +861,24 @@
     }
     let perimeterAllowance = false;
     for (const room of scene.rooms) {
-      if (room.stairEnclosure === 'open') continue;
-      for (const edge of Object.keys(DIRECTIONS)) {
-        const moduleEdge = edgeData(room.module, edge), coreEdge = edgeData(core, edge);
-        const carpetEdge = edgeData(room.rect, edge);
-        const token = `room:${encoded(room.sourceId)}:${edge}`;
+      if (room.stairEnclosure === 'open'||room.type==='corridor') continue;
+      const outline=room.outline&&regions.offsetOutline(room.outline,internal/2);
+      const edges=outline?outline.outline.map((a,i)=>{
+        const b=outline.outline[(i+1)%outline.outline.length],clockwise=outline.clockwise;
+        const edge=a.y===b.y?((b.x>a.x)===clockwise?'N':'S'):((b.y>a.y)===clockwise?'E':'W');
+        return {edge,index:i,moduleEdge:{axis:a.y===b.y?'x':'y',fixed:a.y===b.y?a.y:a.x,
+          lo:a.y===b.y?Math.min(a.x,b.x):Math.min(a.y,b.y),
+          hi:a.y===b.y?Math.max(a.x,b.x):Math.max(a.y,b.y)}};
+      }):Object.keys(DIRECTIONS).map(edge=>({edge,moduleEdge:edgeData(room.module,edge)}));
+      for (const {edge,index,moduleEdge} of edges) {
+        const coreEdge = edgeData(core, edge);
+        const carpetEdge = room.outline?{
+          axis:moduleEdge.axis,
+          fixed:moduleEdge.fixed+(edge==='N'||edge==='W'?1:-1)*internal/2,
+          lo:Math.min(room.outline[index][moduleEdge.axis],room.outline[(index+1)%room.outline.length][moduleEdge.axis]),
+          hi:Math.max(room.outline[index][moduleEdge.axis],room.outline[(index+1)%room.outline.length][moduleEdge.axis])
+        }:edgeData(room.rect, edge);
+        const token = `room:${encoded(room.sourceId)}:${edge}${index===undefined?'':`:corner:${index}`}`;
         const roomEdge = { roomId: room.id, sourceId: room.sourceId, edge };
         const touchesShell = near(moduleEdge.fixed, coreEdge.fixed) &&
           moduleEdge.lo >= coreEdge.lo - EPS && moduleEdge.hi <= coreEdge.hi + EPS;
@@ -824,7 +895,7 @@
         }
         const thickness = margin * 2;
         const data = { ...moduleEdge };
-        addRaw({ ...data, token, roomEdge, roomIds: [room.id], thicknessM: thickness, exterior: false, edge });
+        addRaw({ ...data, token, roomEdge, clearRoomEdge:carpetEdge, roomIds: [room.id], thicknessM: thickness, exterior: false, edge });
       }
     }
     if (perimeterAllowance)
@@ -852,6 +923,16 @@
     }
     const wallData = new Map();
     for (const group of groups) {
+      for(const corridor of scene.rooms.filter(room=>room.type==='corridor')){
+        const r=corridor.rect,lo=group.axis==='x'?r.x:r.y,hi=group.axis==='x'?r.x+r.w:r.y+r.h;
+        const a=group.axis==='x'?r.y:r.x,b=group.axis==='x'?r.y+r.h:r.x+r.w;
+        if(!group.members.some(member=>member.hi>lo+EPS&&member.lo<hi-EPS&&
+          [group.fixed-member.thicknessM/2-EPS*2,group.fixed+member.thicknessM/2+EPS*2]
+            .some(probe=>probe>a&&probe<b)))continue;
+        for(const [at,end] of [[lo,'start'],[hi,'end']])
+          if(group.members.some(member=>at>member.lo+EPS&&at<member.hi-EPS))
+            group.cuts.push({at,token:`corridor:${encoded(corridor.sourceId)}:${group.axis}:${end}`});
+      }
       const cuts = [];
       for (const cut of group.cuts.sort((a, b) => a.at - b.at || a.token.localeCompare(b.token))) {
         const last = cuts[cuts.length - 1];
@@ -885,6 +966,107 @@
       }
     }
     scene.walls.sort((a, b) => a.id.localeCompare(b.id));
+    for(const room of scene.rooms.filter(room=>room.type==='corridor')){
+      if(!regions?.union||!regions?.subtractRectangle)fail('Load planner-regions.js to resolve corridor clear floor and adjacent physical walls.');
+      let clear=room.usableRegions||[room.rect];
+      const cuts=[];
+      for(const wall of scene.walls){
+        const data=wallData.get(wall.id),half=wall.thicknessM/2;
+        const fixed=data.fixed;
+        const outside=data.axis==='x'
+          ?fixed<=room.rect.y+EPS||fixed>=room.rect.y+room.rect.h-EPS
+          :fixed<=room.rect.x+EPS||fixed>=room.rect.x+room.rect.w-EPS;
+        if(!outside)continue;
+        const footprint=data.axis==='x'?{x:data.lo,y:fixed-half,w:data.hi-data.lo,h:wall.thicknessM}
+          :{x:fixed-half,y:data.lo,w:wall.thicknessM,h:data.hi-data.lo};
+        if(clear.some(region=>regions.intersection(region,footprint)))cuts.push(footprint);
+      }
+      if(cuts.length){
+        clear=regions.union(clear.flatMap(region=>regions.subtractRectangle(region,cuts)));
+        const gross=regions.area(room.usableRegions||[room.rect]),area=regions.area(clear);
+        Object.assign(room,{usableRegions:clear,grossAreaM2:gross,usableAreaM2:area,wallOccupiedAreaM2:gross-area});
+        diagnostic('info','Adjacent physical wall bands are excluded from the corridor usable area; its authored rectangle is retained.',[room.id]);
+      }
+      for(const wall of scene.walls){
+        const data=wallData.get(wall.id),midpoint=wallPoint(wall,wallLength(wall)/2);
+        const outside=data.axis==='x'
+          ?data.fixed<=room.rect.y+EPS||data.fixed>=room.rect.y+room.rect.h-EPS
+          :data.fixed<=room.rect.x+EPS||data.fixed>=room.rect.x+room.rect.w-EPS;
+        if(!outside)continue;
+        for(const side of [-1,1]){
+          const p={...midpoint,[data.axis==='x'?'y':'x']:data.fixed+side*(wall.thicknessM/2+EPS*2)};
+          if(clear.some(r=>p.x>r.x&&p.x<r.x+r.w&&p.y>r.y&&p.y<r.y+r.h))
+            wall.roomIds=unique([...wall.roomIds,room.id]);
+        }
+      }
+    }
+    const residualRooms=[];
+    if(regions?.connectedComponents&&scene.rooms.length){
+      const occupied=scene.rooms.flatMap(room=>{
+        if(room.reservationFootprint)return [room.reservationFootprint];
+        if(room.type==='corridor'||room.stairEnclosure==='open')return [room.rect];
+        if(room.outline)return regions.offsetOutline(room.outline,internal).regions;
+        return [regions.reservationBounds(room.rect,room.module)];
+      });
+      const assignments=project.floors.find(floor=>floor.id===floorId)?.spaceAssignments||[];
+      const matched=new Set(),seenKeys=new Set(),spaceIds=new Map();
+      for(const usableRegions of regions.connectedComponents(regions.subtractRectangle(core,occupied))){
+        const boundary=[];
+        const contact=(r,wall,side)=>{
+          const data=wallData.get(wall.id),half=wall.thicknessM/2;
+          const fixed=data.fixed+side*half;
+          return data.axis==='x'
+            ?(near(r.y,fixed)||near(r.y+r.h,fixed))&&Math.min(r.x+r.w,data.hi)-Math.max(r.x,data.lo)>EPS
+            :(near(r.x,fixed)||near(r.x+r.w,fixed))&&Math.min(r.y+r.h,data.hi)-Math.max(r.y,data.lo)>EPS;
+        };
+        for(const wall of scene.walls)for(const side of [-1,1])
+          if(usableRegions.some(r=>contact(r,wall,side)))boundary.push(`${wall.id.slice(floorId.length+1)}:side:${side}`);
+        for(const edge of ['N','E','S','W']){
+          const line=edgeData(core,edge);
+          if(usableRegions.some(r=>near(edgeData(r,edge).fixed,line.fixed)))boundary.push(`core:${edge}`);
+        }
+        const spaceKey=unique(boundary).join('|');
+        if(!spaceKey||seenKeys.has(spaceKey))fail('Disconnected residual spaces have ambiguous boundary identities; their topology needs review.');
+        seenKeys.add(spaceKey);
+        let a=0x811c9dc5,b=0x9e3779b9;
+        for(const character of spaceKey){
+          a=Math.imul(a^character.charCodeAt(0),0x01000193)>>>0;
+          b=Math.imul(b^character.charCodeAt(0),0x85ebca6b)>>>0;
+        }
+        const sourceId=`space:${a.toString(16).padStart(8,'0')}${b.toString(16).padStart(8,'0')}`,
+          id=entityId(floorId,sourceId);
+        if(spaceIds.has(id)&&spaceIds.get(id)!==spaceKey)fail('Residual boundary identities collide; this floor topology needs review.');
+        spaceIds.set(id,spaceKey);
+        const minX=Math.min(...usableRegions.map(r=>r.x)),minY=Math.min(...usableRegions.map(r=>r.y));
+        const bounds={x:minX,y:minY,w:Math.max(...usableRegions.map(r=>r.x+r.w))-minX,
+          h:Math.max(...usableRegions.map(r=>r.y+r.h))-minY};
+        const assignment=assignments.find(item=>item.spaceKey===spaceKey);
+        const exact=assignment&&JSON.stringify(regions.union(assignment.regions))===JSON.stringify(usableRegions);
+        const owner=exact&&assignment.classification==='living'
+          ?scene.rooms.find(room=>room.id===assignment.livingRoomId&&room.type==='living'&&!room.derivedSpace):null;
+        const valid=exact&&(assignment.classification==='passage'||owner);
+        if(valid)matched.add(assignment.id);
+        const areaM2=regions.area(usableRegions);
+        const room={id,sourceId,spaceKey,derivedSpace:true,service:false,
+          type:owner?'living':'passage',label:owner?`${owner.label} · extension`:'Passage',
+          rect:bounds,module:{...bounds},usableRegions,usableAreaM2:areaM2,grossAreaM2:areaM2,reservedAreaM2:0,
+          ...(owner?{livingRoomId:owner.id}:{}),...(valid?{assignmentId:assignment.id}:{})};
+        residualRooms.push(room);
+        roomBySource.set(sourceId,room);
+        for(const wall of scene.walls){
+          const midpoint=wallPoint(wall,wallLength(wall)/2),data=wallData.get(wall.id);
+          for(const side of [-1,1]){
+            const p={...midpoint,[data.axis==='x'?'y':'x']:data.fixed+side*(wall.thicknessM/2+EPS*2)};
+            if(usableRegions.some(r=>p.x>r.x&&p.x<r.x+r.w&&p.y>r.y&&p.y<r.y+r.h))
+              wall.roomIds=unique([...wall.roomIds,room.id]);
+          }
+        }
+      }
+      for(const assignment of assignments)if(!matched.has(assignment.id))
+        diagnostic('warning','A saved leftover-space assignment no longer matches the exact connected floor region or living room. It is retained for review; the current space counts as passage until explicitly reassigned.',[assignment.id]);
+      scene.rooms.push(...residualRooms);
+      scene.rooms.sort((a,b)=>a.id.localeCompare(b.id));
+    }else if(!regions?.connectedComponents&&(plan.flexSpaces||[]).length)fail('Load planner-regions.js to account for leftover floor space.');
     const wallsById = new Map(scene.walls.map(wall => [wall.id, wall]));
     const roomFor = id => roomBySource.get(id) || scene.rooms.find(room => room.id === id);
     const unresolved = (record, reason, level = 'warning') => {
@@ -934,7 +1116,8 @@
       const inputIdentity = JSON.stringify({
         kind, roomId: source.roomId, edge: source.edge, targetRoomId: source.targetRoomId, wallId: source.wallId,
         offsetM: source.offsetM, fraction: source.fraction, width: source.width, widthM: source.widthM,
-        sillM: source.sillM, height: source.height, heightM: source.heightM, segment: source.segment, full: source.full
+        sillM: source.sillM, height: source.height, heightM: source.heightM, segment: source.segment, full: source.full,
+        leafCount: kind==='hinged'?(source.leafCount??1):undefined, nominalLeafWidthM: source.nominalLeafWidthM
       });
       if (seenInput.has(id)) {
         if (seenInput.get(id) !== inputIdentity) fail(`Duplicate opening source id ${sourceId} has conflicting geometry or ownership.`);
@@ -968,14 +1151,17 @@
         const data = wallData.get(wall.id);
         if (reservations.length && room && !wall.roomIds.includes(room.id)) return false;
         if (source.wallId) return wall.id === source.wallId || wall.id === entityId(floorId, source.wallId);
+        if(room?.outline&&sourceSegment&&!near(data.fixed,axis==='x'?sourceSegment.y1:sourceSegment.x1))
+          return false;
         if (data.reservationTrimmedCrossSection) return false;
         if (axis !== data.axis) return false;
         if (room) return data.edges.some(item => item.roomId === room.id && (!own(DIRECTIONS, edge) || item.edge === edge));
         return sourceSegment && near(data.fixed, axis === 'x' ? sourceSegment.y1 : sourceSegment.x1);
       });
       if (target) candidates = candidates.filter(wall => wall.roomIds.includes(target.id));
-      if (kind === 'passage' && source.full && !target && room && candidates.some(wall => wall.roomIds.length === 2)) {
-        const shared = candidates.filter(wall => wall.roomIds.length === 2);
+      const authoredAdjacency=wall=>wall.roomIds.filter(id=>!residualRooms.some(space=>space.id===id)).length;
+      if (kind === 'passage' && source.full && !target && room && candidates.some(wall => authoredAdjacency(wall) === 2)) {
+        const shared = candidates.filter(wall => authoredAdjacency(wall) === 2);
         if (sourceSegment) candidates = shared.filter(wall => {
           const data = wallData.get(wall.id);
           const lo = Math.min(sourceSegment[axis === 'x' ? 'x1' : 'y1'], sourceSegment[axis === 'x' ? 'x2' : 'y2']);
@@ -996,7 +1182,7 @@
         if (!Number.isFinite(lo)) continue;
         let end = lo + width;
         if (kind === 'passage' && source.full) {
-          if (target || wall.roomIds.length === 2) { lo = data.lo; end = data.hi; }
+          if (target || authoredAdjacency(wall) === 2) { lo = data.lo; end = data.hi; }
           else if (room) {
             const moduleEdge = edgeData(room.module, edge);
             const passages = (plan.flexSpaces || []).filter(space =>
@@ -1039,8 +1225,12 @@
         if (inferredTarget) opening.targetRoomId = inferredTarget;
         if (source.label) opening.label = String(source.label);
         if (kind === 'hinged' || kind === 'sliding') {
+          const leafCount=edit.leafCount??source.leafCount??1;
+          if(![1,2].includes(leafCount)||kind==='sliding'&&leafCount!==1)
+            fail('Only hinged doors support one or two leaves.');
+          if(kind==='hinged')opening.leafCount=leafCount;
           opening.requestedClearWidthM = edit.widthM ?? source.requestedClearWidthM ?? source.widthM ?? source.width ?? widthM;
-          opening.nominalLeafWidthM = source.nominalLeafWidthM ?? widthM;
+          opening.nominalLeafWidthM = source.nominalLeafWidthM ?? widthM/leafCount;
           opening.dimensionConvention = 'schematic-proxy';
           opening.clearWidthVerified = false;
           opening.leafWidthAssumed = source.nominalLeafWidthM === undefined;
@@ -1048,7 +1238,7 @@
           opening.handingAssumed = (!own(edit, 'hinge') && !(source.wallId && own(source, 'hinge')))
             || (!own(edit, 'swing') && !(source.wallId && own(source, 'swing')));
           if (!positive(opening.requestedClearWidthM) || !positive(opening.nominalLeafWidthM)) continue;
-          if (kind === 'hinged' && opening.nominalLeafWidthM > opening.widthM + EPS)
+          if (kind === 'hinged' && opening.nominalLeafWidthM*leafCount > opening.widthM + EPS)
             diagnostic('warning', 'The supplied nominal hinged leaf exceeds the schematic aperture span; frame/leaf fit is unresolved.', [id]);
         }
         if (kind === 'window' && Number.isFinite(source.operability) && source.operability >= 0 && source.operability <= 1)
@@ -1179,15 +1369,22 @@
       const habitable = scene.rooms.filter(room => !room.service);
       const service = scene.rooms.filter(room => room.service);
       scene.metrics.roomCarpetM2 = regionUnionArea(scene.rooms.flatMap(room => room.usableRegions || [room.rect]), regions);
-      scene.metrics.grossHabitableCarpetM2 = regionUnionArea(habitable.map(room => room.rect), regions);
+      scene.metrics.grossHabitableCarpetM2 = regionUnionArea(habitable.flatMap(room =>
+        room.outline?regions.orthogonalOutline(room.outline).regions:room.derivedSpace?room.usableRegions:[room.rect]), regions);
       scene.metrics.habitableCarpetM2 = regionUnionArea(habitable.flatMap(room => room.usableRegions || [room.rect]), regions);
       scene.metrics.serviceCarpetM2 = regionUnionArea(service.map(room => room.rect), regions);
       scene.metrics.reservedHostAreaM2 = regionUnionArea(habitable.flatMap(room =>
-        reservations.map(reservation => regions.intersection(room.rect, reservation.reservationFootprint)).filter(Boolean)), regions);
+        (room.outline?regions.orthogonalOutline(room.outline).regions:room.derivedSpace?room.usableRegions:[room.rect]).flatMap(region=>
+          reservations.map(reservation => regions.intersection(region, reservation.reservationFootprint)).filter(Boolean))), regions);
       scene.metrics.reservedFootprintM2 = regionUnionArea(reservations.map(room => room.reservationFootprint), regions);
       if (Object.values(scene.metrics).some(value => !Number.isFinite(value) || value < 0))
         fail('Reserved floor quantities exceed the supported finite numerical range.');
-    } else scene.metrics.roomCarpetM2 = rectangleUnionArea(scene.rooms.map(room => room.rect));
+    } else scene.metrics.roomCarpetM2 = rectangleUnionArea(scene.rooms.flatMap(room=>room.usableRegions||[room.rect]));
+    if(residualRooms.length){
+      scene.metrics.residualCarpetM2=regions.area(residualRooms.flatMap(room=>room.usableRegions));
+      scene.metrics.passageCarpetM2=regions.area(residualRooms.filter(room=>room.type==='passage').flatMap(room=>room.usableRegions));
+      scene.metrics.livingExtensionCarpetM2=scene.metrics.residualCarpetM2-scene.metrics.passageCarpetM2;
+    }
 
     const furnitureIds = new Set();
     for (const source of plan.furniture || []) {
@@ -1244,11 +1441,11 @@
     const doc = copy(project), active = doc.floors.find(floor => floor.id === doc.activeFloorId);
     active.legacy = copy(doc.legacy);
     active.wallHeightM = doc.building.wallHeightM;
-    FLOOR_FIELDS.forEach(key => { active[key] = copy(doc[key]); });
+    FLOOR_FIELDS.forEach(key => { active[key] = copy(doc[key] ?? (key === 'electricalPlans' ? [] : doc[key])); });
     for (const floor of doc.floors) {
       floor.wallHeightM = floor.wallHeightM || floor.legacy?.context?.cfg?.ceilingHeight || 2.7432;
       FLOOR_FIELDS.forEach(key => {
-        if (!own(floor, key)) floor[key] = ['obstacles', 'electrical'].includes(key) ? [] : {};
+        if (!own(floor, key)) floor[key] = ['obstacles', 'electrical', 'electricalPlans'].includes(key) ? [] : {};
       });
       delete floor.legacy.controls.roomZoom;
     }

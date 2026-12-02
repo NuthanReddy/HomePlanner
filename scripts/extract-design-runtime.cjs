@@ -29,7 +29,7 @@ function findMethods(node) {
   ts.forEachChild(node, findMethods);
 }
 findMethods(bridgeAst);
-const adapterMethods = ['prepareOpeningDeletion', 'deleteOpening', 'deleteRoom', 'deleteBalcony', 'restoreWall', 'edit', 'addOpening']
+const adapterMethods = ['prepareOpeningDeletion', 'deleteOpening', 'deleteRoom', 'deleteBalcony', 'addFurniture', 'restoreWall', 'edit', 'addOpening']
   .map(name => methods.get(name)).join(',\n');
 const seeds = ['roomLayoutRuntimeAdapter', 'roomCommitManual', 'roomCommitFurniture',
   'roomRotateFurniture', 'roomPlanSignature', 'roomPointToEdge', 'roomPlannerConfig', 'roomPlateFor',

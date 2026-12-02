@@ -27,11 +27,12 @@ module.exports=async function programmeDrafts(browser,url){
     const draftState=()=>page.evaluate(()=>document.getElementById('roomProgrammeDrafts').homePlannerRoomInputs.getState());
     const action=name=>page.locator(`#roomProgrammeDrafts [data-room-programme-action="${name}"]`);
     const before=await state();
-    assert.equal(before.rooms.length,3);
+    assert.equal(before.rooms.filter(room=>!room.derivedSpace).length,3);
     await page.locator('#bedCount').fill('');
     await page.locator('#bedCount').press('Tab');
     assert.deepEqual(await state(),before,'Clearing a quantity or leaving the field must not erase rooms, identities or history');
     assert.equal((await draftState()).pending.find(item=>item.id==='bedCount').raw,'');
+    await page.locator('#roomProgrammeDrafts > details > summary').click();
     await action('apply').click();
     assert.deepEqual(await state(),before,'Invalid Apply must preserve the full project and geometry');
     assert.equal(await page.locator('#bedCount').inputValue(),'');
@@ -65,8 +66,8 @@ module.exports=async function programmeDrafts(browser,url){
     assert.equal(applied.project.revision,before.project.revision+1);
     assert.equal(applied.project.legacy.controls.bedCount.value,'4');
     assert.equal(applied.project.legacy.controls.bedMinW.value,'9.5');
-    assert.equal(applied.rooms.length,4);
-    for(const room of before.rooms){
+    assert.equal(applied.rooms.filter(room=>!room.derivedSpace).length,4);
+    for(const room of before.rooms.filter(room=>!room.derivedSpace)){
       const next=applied.rooms.find(item=>item.id===room.id);
       assert.deepEqual(next.rect,room.rect);assert.deepEqual(next.module,room.module);
     }
@@ -114,7 +115,7 @@ module.exports=async function programmeDrafts(browser,url){
     assert.equal(await page.locator('#bedCount').inputValue(),'2');
     assert.equal((await state()).project.legacy.controls.bedCount.value,'4');
     await page.locator('#bedCount').press('Enter');
-    assert.equal((await state()).rooms.length,2);
+    assert.equal((await state()).rooms.filter(room=>!room.derivedSpace).length,2);
     assert.equal((await state()).project.floors.find(floor=>floor.id===floorIds.first).legacy.controls.bedCount.value,'4');
     checks.push('floor drafts park and restore without crossing owner boundaries or committing on blur');
 
@@ -126,7 +127,7 @@ module.exports=async function programmeDrafts(browser,url){
     assert.equal(await action('apply').isDisabled(),true);
     await action('review').click();
     await action('apply').click();
-    assert.equal((await state()).rooms.length,3);
+    assert.equal((await state()).rooms.filter(room=>!room.derivedSpace).length,3);
     checks.push('same-owner Undo requires explicit review before applying a draft against changed saved values');
 
     await page.locator('#bedMinW').fill('');

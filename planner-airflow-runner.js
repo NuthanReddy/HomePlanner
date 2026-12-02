@@ -62,7 +62,18 @@
     finiteJSON(result,true);
     const resultFields=['version','kind','status','balanced','provenance','scenario','inventory','zones','links',
       'solverInput','solver','components','zoneResults','flowResults','findings','warnings'];
-    keys(result,[...resultFields,'planField'],resultFields);
+    keys(result,[...resultFields,'planField','metrics'],resultFields);
+    if(own(result,'metrics')){
+      const metrics=result.metrics;
+      if(!object(metrics)||metrics.version!==1||!['complete','partial','unavailable'].includes(metrics.status)||
+        !Array.isArray(metrics.rooms)||!Array.isArray(metrics.findings)||!Array.isArray(metrics.assumptions)||
+        metrics.rooms.length>128||metrics.horizonSeconds!==604800||metrics.resolutionSeconds!==1)
+        throw fail('malformed ventilation metrics.');
+      if(metrics.status!=='unavailable'&&(result.status!=='converged'||!result.balanced))
+        throw fail('ventilation metrics require a converged balanced network.');
+      if(metrics.rooms.some(room=>!result.zoneResults.some(zone=>zone.id===room.zoneId)))
+        throw fail('ventilation metric zone is not in the current result.');
+    }
     if(result.version!==VERSION||result.kind!=='AirflowResult'||
       !['blocked','converged','nonconverged','numerical-error'].includes(result.status)||typeof result.balanced!=='boolean')
       throw fail('malformed result header.');

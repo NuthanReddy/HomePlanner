@@ -33,7 +33,7 @@
       required: 'Plot lengths, units, road information and a supported site category. Get legal classifications and applicable rules from the relevant authority or a qualified local professional.',
       optional: 'Leave optional TDR/custom-setback scenarios off if you have no basis for them. Weather and specialist analyses can wait.',
       result: 'The plot is the land boundary; the buildable plate is the area remaining after the scenario deductions. Feasibility is not planning approval.',
-      sources: ['docs/plot-geometry.md', 'docs/regulatory-basis.md']
+      sources: ['docs/site/plot-geometry.md', 'docs/site/regulatory-basis.md']
     },
     'site/context': {
       title: 'Record the real site and its surroundings',
@@ -47,7 +47,7 @@
       required: 'Actual coordinates/time zone for site-based solar calculations; measured heights and obstacle dimensions for geometry you choose to model.',
       optional: 'Weather files and obstacles can be left unentered while planning rooms. Unentered surroundings remain unknown, not automatically clear. Detect current location is optional and identifies the device, not necessarily your site.',
       result: 'Saved inputs describe your stated site. Applying them does not independently verify a survey, weather record or building measurement.',
-      sources: ['docs/environment-analysis.md', 'docs/sun-path.md']
+      sources: ['docs/analysis/environment-analysis.md', 'docs/analysis/solar/sun-path.md']
     },
     'site/prohibited': {
       title: 'Look up property records deliberately',
@@ -60,7 +60,7 @@
       required: 'The local lookup backend and the correct property/location identifiers. Obtain identifiers from the deed and official records rather than guessing similar names.',
       optional: 'You can skip this entire lookup while working on a schematic. No connection is made merely by opening this section.',
       result: 'A match needs source review. No match, a failed connection or an unreadable report does not establish clear title or permission to build.',
-      sources: ['README-prohibited-properties.md', 'docs/workspace-navigation.md']
+      sources: ['README-prohibited-properties.md', 'docs/platform/workspace-navigation.md']
     },
     'site/references': {
       title: 'Check the basis of a planning scenario',
@@ -73,7 +73,7 @@
       required: 'Jurisdiction, building use and applicable publication/edition. A qualified local professional can resolve applicability and amendments.',
       optional: 'There are no study values to fill in on this reference page. Do not enable a scenario merely to remove a warning.',
       result: 'A source list explains implemented assumptions; it does not demonstrate that every current legal requirement has been assessed.',
-      sources: ['docs/regulatory-basis.md']
+      sources: ['docs/site/regulatory-basis.md']
     },
     'design/layout': {
       title: 'Arrange your rooms and openings',
@@ -87,7 +87,7 @@
       required: 'A usable floor plate and room dimensions from measurements or a clearly labelled proposal. Openings need compatible wall hosts.',
       optional: 'Material properties, pressure inputs, light-study settings and service sizes can wait. Optional 3D is not required for editing.',
       result: 'This is an editable schematic. A lift or stair reservation removes usable space from its host room; it is not a fully designed lift or staircase. Whole-plan regeneration is a deliberate replacement action, not a routine save.',
-      sources: ['docs/room-planner.md', 'docs/editor-workspace.md', 'docs/local-persistence.md']
+      sources: ['docs/design/room-planner.md', 'docs/design/editor-workspace.md', 'docs/model/local-persistence.md']
     },
     'design/ai-plan': {
       title: 'Review AI plan requirements',
@@ -101,7 +101,7 @@
       required: 'A current Plot Planner snapshot and the customer requirements you intend to review. Keep missing areas, dimensions and preferences unknown rather than inventing them.',
       optional: 'Vastu and detailed room ranges are optional preferences. They do not override statutory, structural, circulation, daylight or ventilation constraints.',
       result: 'The confirmed brief is immutable input provenance, not a generated, approved or buildable plan.',
-      sources: ['docs/plan/ai-floor-plan-generator.md', 'docs/room-planner.md']
+      sources: ['docs/plans/ai-floor-plan-generator.md', 'docs/design/room-planner.md']
     },
     'design/structure': {
       title: 'Record structural intent for review',
@@ -115,7 +115,7 @@
       required: 'The intended member kind and applicable anchors. Obtain construction sizes and specifications from the responsible structural engineer.',
       optional: 'Unknown sizes and materials may remain blank, so geometry may be unavailable. Grids require blank sizes/material; beams use depth, not a separate height.',
       result: 'Contacts and intersections are coordination findings, not proof of support, strength or a safe foundation. Engineering remains not assessed.',
-      sources: ['docs/structure-workbench.md', 'docs/conceptual-structure.md']
+      sources: ['docs/disciplines/structure/structure-workbench.md', 'docs/disciplines/structure/conceptual-structure.md']
     },
     'design/elevations': {
       title: 'Save an elevation or section view',
@@ -129,7 +129,7 @@
       required: 'A current model, an intended view direction or section endpoints, and any physical heights needed by the drawing. Use measured or professionally supplied geometry.',
       optional: 'You need not create every view. Missing roofs, stair details or facade dimensions remain missing rather than being completed by the view.',
       result: 'Elevations look from the named compass side; sections cut only along the finite A–B line. They are reference drawings, not construction certification.',
-      sources: ['docs/view-workbench.md', 'docs/elevations-sections.md']
+      sources: ['docs/drawings/view-workbench.md', 'docs/drawings/elevations-sections.md']
     },
     'design/plumbing': {
       title: 'Connect explicit water and waste intent',
@@ -143,7 +143,7 @@
       required: 'Explicit endpoints, system and physical locations from a coordinated layout. Use a plumbing professional for specified sizes and connection details.',
       optional: 'Unknown dimensions, material and circuit metadata may remain blank where the form permits; missing facts remain visible. You may skip plumbing entirely for a room layout.',
       result: 'The network shows authored connections and supported lengths, not computed flow, supply pressure or hydraulic capacity. Use Drainage for geometric invert profiles.',
-      sources: ['docs/plumbing-workbench.md', 'docs/plumbing-networks.md']
+      sources: ['docs/disciplines/plumbing/plumbing-workbench.md', 'docs/disciplines/plumbing/plumbing-networks.md']
     },
     'design/drainage': {
       title: 'Review a supplied drainage route and levels',
@@ -157,7 +157,7 @@
       required: 'Explicit connections and locations. A complete gravity profile also needs every endpoint and intermediate invert; obtain these and slope intent from survey/engineering evidence.',
       optional: 'Unknown inverts, nominal diameters, discharge evidence and slope intent may remain blank. Do not insert a typical slope merely to obtain a result.',
       result: 'A geometric fall compares supplied pipe-inside-bottom levels. It is not flow capacity, safe cover, permitted discharge or a verified sewer connection; vent routes do not acquire gravity results.',
-      sources: ['docs/drainage-workbench.md', 'docs/drainage-coordination.md']
+      sources: ['docs/disciplines/drainage/drainage-workbench.md', 'docs/disciplines/drainage/drainage-coordination.md']
     },
     'design/electrical': {
       title: 'Place a device-intent point',
@@ -171,7 +171,7 @@
       required: 'A compatible host and intended location. Obtain mounting/envelope dimensions from product drawings and the coordinated design, not a generic mounting-height guess.',
       optional: 'Unknown heights or device dimensions remain blank where permitted and keep the review incomplete. You need no electrical points to arrange rooms.',
       result: 'A symbol records spatial intent, not a circuit, wiring design or electrical safety assessment. Wet-area and high-load intent still need qualified electrical review.',
-      sources: ['docs/electrical-planning.md']
+      sources: ['docs/disciplines/electrical/electrical-planning.md']
     },
     'design/review': {
       title: 'Work through placement findings',
@@ -184,7 +184,7 @@
       required: 'The current layout and the dimensions relevant to the reported conflict. Measure actual clearances when checking use or access.',
       optional: 'You can defer optional preferences. Do not invent a clearance or accept a suggested fix solely to clear the list.',
       result: 'These are planning and placement checks. A connected room graph or schematic door sweep does not certify clear passage, accessibility or legal compliance.',
-      sources: ['docs/design-guidance.md', 'docs/circulation-and-components.md', 'docs/workspace-navigation.md']
+      sources: ['docs/design/design-guidance.md', 'docs/design/circulation-and-components.md', 'docs/platform/workspace-navigation.md']
     },
     'environment/sun': {
       title: 'Explore solar path, shading and exposure',
@@ -199,7 +199,7 @@
       required: 'Site/time-zone evidence and the chosen date/time. Neighbor geometry and physical storey data are needed for the shading scope you choose.',
       optional: 'Weather is not needed for astronomical paths. Pole shadows and whole-house exposure are separate optional tasks; unentered neighbors remain unknown.',
       result: 'Sun position and astronomical daylight are not measured sunshine. Neighbor-blocked sun hours are not energy, lux or guaranteed indoor cooling.',
-      sources: ['docs/sun-path.md', 'docs/environment-analysis.md', 'docs/building-physics.md', 'docs/workspace-navigation.md']
+      sources: ['docs/analysis/solar/sun-path.md', 'docs/analysis/environment-analysis.md', 'docs/analysis/building-physics.md', 'docs/platform/workspace-navigation.md']
     },
     'environment/airflow': {
       title: 'Build a deliberate airflow scenario',
@@ -213,7 +213,7 @@
       required: 'Review plan-volume estimates or supply clear-volume overrides. Enabled connections still need documented density, operating free areas, Cd and signed pressure from applicable technical evidence or a qualified ventilation specialist.',
       optional: 'Manual room selection and geometric opening-area proposals are optional. Saved weather is only a reference; it cannot replace missing forcing, Cd or density. Leave the study unrun if these are unavailable; floor planning does not require it.',
       result: 'Arrows show solved opening flow direction. A velocity field, when available, is a reduced depth-averaged estimate, not measured occupant airspeed or validated CFD. Failure or unknown is not zero flow.',
-      sources: ['docs/airflow-workbench.md', 'docs/airflow-field.md']
+      sources: ['docs/analysis/airflow/airflow-workbench.md', 'docs/analysis/airflow/airflow-field.md']
     },
     'environment/cfd': {
       title: 'Prepare a coupled thermal and airflow case',
@@ -228,7 +228,7 @@
       required: 'A supported rectangular enclosure, complete supplied physical boundaries and properties, and explicit acknowledgements. On Windows, execution additionally needs WSL2 and OpenCFD OpenFOAM v2606; preparation does not.',
       optional: 'CFD is not needed for floor planning. Unknown physical inputs may remain saved as null. Adjacent rooms, turbulence, radiation, HVAC, moisture and furniture are outside the first profile.',
       result: 'The generated profile has not yet passed real-engine or numerical verification. Only matching completed output can produce fields and integral balances. Comparisons report differences, not convergence certificates or measured accuracy.',
-      sources: ['docs/coupled-cfd.md', 'docs/airflow-workbench.md']
+      sources: ['docs/analysis/airflow/coupled-cfd.md', 'docs/analysis/airflow/airflow-workbench.md']
     },
     'environment/light': {
       title: 'See sky access across the whole house',
@@ -242,7 +242,7 @@
       required: 'For Analyze whole house: your current modeled rooms and geometry. Floor-level sampling is a stated measurement plane, not an inferred ceiling height. Existing modeled obstacles and roofs are retained.',
       optional: 'No room selection, date, time, location or near-horizon cutoff is needed for whole-house sky access. Custom workplanes and time-based sunlight are optional; use measured heights and sourced product VLT only when that custom question needs them.',
       result: 'Sky access is a dimensionless fraction from the supplied model, not lux or electric-light coverage. Unknown real neighbors and roofs remain unknown, not declared clear; they limit real-site interpretation without hiding the available modeled fractions.',
-      sources: ['docs/light-workbench.md', 'docs/light-visualizer.md']
+      sources: ['docs/analysis/daylight/light-workbench.md', 'docs/analysis/daylight/light-visualizer.md']
     },
     'environment/models': {
       title: 'Use expert reduced models only with stated inputs',
@@ -256,7 +256,7 @@
       required: 'Pressure experiments need density, Cd and signed forcing plus reviewed areas/volumes. Thermal experiments need heat capacity, conductance, initial/outdoor temperatures, gains and interval durations from a defensible scenario.',
       optional: 'Skip either model if you cannot supply its inputs. Saving an unevaluated draft is not running it; material choices alone do not complete a thermal experiment.',
       result: 'These are reduced pressure-network or hypothetical sensible-temperature calculations, not validated CFD, measured indoor temperature, comfort, humidity or mold predictions.',
-      sources: ['docs/environment-analysis.md', 'docs/building-physics.md']
+      sources: ['docs/analysis/environment-analysis.md', 'docs/analysis/building-physics.md']
     },
     'site/comparisons': {
       title: 'Compare plot size and shape scenarios',
@@ -269,7 +269,7 @@
       required: 'A meaningful base plot and consistent road/rule assumptions from the site evidence.',
       optional: 'No pressure, weather or material inputs are needed for this comparison. You do not have to apply a compared shape.',
       result: 'These are rectangular feasibility alternatives, not a survey, approval or automatic rearrangement of your manually edited rooms.',
-      sources: ['docs/plot-geometry.md', 'docs/workspace-navigation.md']
+      sources: ['docs/site/plot-geometry.md', 'docs/platform/workspace-navigation.md']
     },
     'environment/envelope': {
       title: 'Compare stated wall, roof and glazing properties',
@@ -283,7 +283,7 @@
       required: 'Layer thickness, conductivity, density and specific heat from applicable product or technical evidence. Glazing needs its own product/test source.',
       optional: 'Glazing can wait if you are only comparing opaque layers. Do not replace missing properties with guessed values to obtain a result.',
       result: 'U describes heat transfer, R resistance and capacity heat storage. These do not establish indoor degrees, energy savings or comfort; VLT and SHGC describe different window properties.',
-      sources: ['docs/environment-analysis.md', 'docs/building-physics.md']
+      sources: ['docs/analysis/environment-analysis.md', 'docs/analysis/building-physics.md']
     },
     'report/drawings': {
       title: 'Prepare a scaled reference drawing',
@@ -297,7 +297,7 @@
       required: 'Current model geometry and a supported sheet/view selection. Elevations, structural and services sheets need their corresponding authored intent.',
       optional: 'You can export a floor plan without running environmental studies or completing structural/services models. Select only the discipline you need.',
       result: 'These are fixed-scale reference sheets, not certified construction documents. Screen Fit to width does not change drawing scale; PDF font limits may require SVG/PNG instead.',
-      sources: ['docs/drawing-report.md', 'docs/drawing-export-formats.md']
+      sources: ['docs/drawings/drawing-report.md', 'docs/drawings/drawing-export-formats.md']
     },
     'report/package': {
       title: 'Assemble a coordinated document set',
@@ -311,7 +311,7 @@
       required: 'A current project and an explicit package scope. Resolve drawing prerequisites for the sheets you select.',
       optional: 'Unavailable light/airflow evidence can remain unavailable. Creating a package does not run those studies or fill engineering inputs.',
       result: 'The manifest records what was captured and included. Missing evidence and reference sheets do not become professional certification; a browser download request is not proof a file was saved.',
-      sources: ['docs/package-workbench.md', 'docs/coordinated-package.md']
+      sources: ['docs/drawings/package-workbench.md', 'docs/drawings/coordinated-package.md']
     },
     'report/schedules': {
       title: 'Read the current room schedule',
@@ -324,7 +324,7 @@
       required: 'Rooms on the selected floor. Use measured dimensions for an existing building or label proposal dimensions clearly.',
       optional: 'No weather, optical properties or engineering calculations are needed to read room quantities.',
       result: 'Usable/net area respects service reservations. A room’s enclosing rectangle is not necessarily its remaining usable floor, and schedule quantities are not a certified survey.',
-      sources: ['docs/room-planner.md', 'docs/workspace-navigation.md']
+      sources: ['docs/design/room-planner.md', 'docs/platform/workspace-navigation.md']
     },
     'report/electrical': {
       title: 'Review the point schedule',
@@ -337,7 +337,7 @@
       required: 'Saved electrical points on the selected floor. Product and coordinated-layout evidence is needed to resolve unknown device dimensions.',
       optional: 'An empty point schedule is valid if you have not planned electrical intent. Missing physical inputs should remain visible, not guessed.',
       result: 'The table counts intended points and records placement review. It is not a circuit schedule, load calculation or electrical safety certificate.',
-      sources: ['docs/electrical-planning.md', 'docs/workspace-navigation.md']
+      sources: ['docs/disciplines/electrical/electrical-planning.md', 'docs/platform/workspace-navigation.md']
     },
     'report/exports': {
       title: 'Back up the project and export existing evidence',
@@ -351,7 +351,7 @@
       required: 'A current project for backup; a matching evaluated result for any numerical export. Apply workbench drafts explicitly if you want their accepted inputs included in the project.',
       optional: 'You can export the project with unknown fields and without running an analysis. Session-only drafts/results are not automatically a durable project backup.',
       result: 'Project JSON is the editable backup format. Analytical files are scoped evidence, not a project replacement; neither a generated link nor a browser save guarantees a separate downloaded backup.',
-      sources: ['docs/local-persistence.md', 'docs/environment-analysis.md', 'docs/workspace-navigation.md']
+      sources: ['docs/model/local-persistence.md', 'docs/analysis/environment-analysis.md', 'docs/platform/workspace-navigation.md']
     }
   });
 

@@ -7,7 +7,7 @@ planning.
 The six project destinations are **Overview**, **Site · Plot Planner**,
 **Design**, **Environment**, **Compare**, and **Report**. Project/save context
 and the shared active-floor toolbar remain available throughout. See
-[workspace navigation](docs/workspace-navigation.md) for routes and state behavior.
+[workspace navigation](docs/platform/workspace-navigation.md) for routes and state behavior.
 
 | Tool (within its project destination) | Capabilities |
 |---|---|
@@ -35,7 +35,7 @@ database migration is pending. The UI follows
 the locked **Site / Design / Analyze / Compare** layout while keeping unavailable
 geometry, simulation and optimization controls explicit. This is an incremental
 foundation, not a completed production migration; the legacy planner below
-remains available. See [platform setup and migration boundaries](docs/python-react-platform.md).
+remains available. See [platform setup and migration boundaries](docs/platform/python-react-platform.md).
 For offline development, run `.\.venv-platform\Scripts\python.exe -m backend.local`
 and `npm run dev:platform` in separate terminals. The dedicated local SQLite
 database persists metadata, native Site/Costs documents, Undo/Redo and sessions; the clearly labelled development-only
@@ -126,7 +126,7 @@ At `http://127.0.0.1:8000/`, **Environment > Airflow** provides density from
 weather or familiar temperature/pressure/RH inputs; **Sun Path** includes the
 Python solar chart. **Get weather for this location** explicitly sends the
 saved coordinates to Open-Meteo; nothing fetches on page load. See
-[Python calculations](docs/python-analysis.md) for units, provenance and limits.
+[Python calculations](docs/analysis/python-analysis.md) for units, provenance and limits.
 Keep a project JSON backup before changing origin or browser profile.
 
 ### Coupled thermal / CFD preparation
@@ -135,7 +135,7 @@ The same Flask service exposes **Environment > Thermal / CFD**. Preparing and
 downloading a single-room case needs no virtualization or additional Python
 package. Actual runs need the separately installed OpenCFD OpenFOAM v2606
 runtime, explicit server opt-in and an available engine. See
-[coupled CFD](docs/coupled-cfd.md) for geometry gates, supplied inputs, local job
+[coupled CFD](docs/analysis/airflow/coupled-cfd.md) for geometry gates, supplied inputs, local job
 controls and the outstanding numerical-verification boundary.
 
 ### Prohibited-property reports
@@ -186,8 +186,8 @@ the project; use the shared project save or JSON backup to retain them outside
 the current session. It does not save a second editable drawing model.
 Missing views, levels or current analysis remain explicitly unavailable; a
 generated PDF is not proof of design completeness or construction approval.
-See [coordinated packages](docs/coordinated-package.md) and
-[the package workbench](docs/package-workbench.md).
+See [coordinated packages](docs/drawings/coordinated-package.md) and
+[the package workbench](docs/drawings/package-workbench.md).
 **Design → Structure** edits grid, column, beam, slab and footing intent with
 explicit dimensions/provenance, coordination findings and an opt-in layer in the
 shared 3D view. These are not engineered member designs or structural approvals.

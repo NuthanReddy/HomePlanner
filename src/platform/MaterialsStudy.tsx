@@ -102,14 +102,15 @@ export function MaterialsStudy({record,csrf,draft,onChange,onCommit,blocked}:{
     finally{if(token===generation.current)setBusy(false)}
   }
   const current=result?.project_id===record.project_id&&result.version===record.version&&!dirty&&!blocked?result:null
-  return <section className="materials-study" aria-label="Material assembly descriptors">
-    <h2>Materials & assemblies</h2>
+  return <section className="analysis-surface materials-study" aria-label="Material assembly descriptors">
+    <header className="study-heading"><h2>Materials & assemblies</h2>
     <p>Python calculates the existing homogeneous series-layer method: R = Rinside + Σ(d/k) + Routside,
       U = 1/R, areal heat capacity = Σ(ρ·c·d). Explicit SI properties only; blank means unknown.
-      No material-to-room assignment, indoor temperature, energy use or comfort prediction.</p>
+      No material-to-room assignment, indoor temperature, energy use or comfort prediction.</p></header>
     <p>Inputs below are {dirty?'unsaved drafts':'applied'}; workspace revision {record.version}.
       Saving is one Undoable workspace command, independent of Site and other drafts.</p>
     {blocked&&<p role="status">Resolve the workspace conflict or wait for the current save. Your material draft is retained.</p>}
+    <div className="study-layout study-layout-wide"><div className="study-setup" aria-label="Material inputs">
     <form onSubmit={save}><fieldset disabled={blocked||busy}><legend>Authored assembly and separate glazing inputs</legend>
       <div className="materials-actions">
         <button type="button" onClick={()=>addLayer()}>Add unknown layer</button>
@@ -123,7 +124,7 @@ export function MaterialsStudy({record,csrf,draft,onChange,onCommit,blocked}:{
           <button type="button" onClick={()=>addLayer(p)}>Add this example as a layer</button></div>)}
       </details>}
       {!draft.layers.length&&<p>No assembly layers specified. Add a layer or an explicitly selected sourced example.</p>}
-      {draft.layers.map((layer,index)=><fieldset key={layer.id} className="materials-layer"><legend>Layer {index+1} · stable ID {layer.id}</legend>
+      {draft.layers.map((layer,index)=><fieldset key={layer.id} className="materials-layer"><legend>Layer {index+1}{layer.label?`: ${layer.label}`:''}</legend>
         <div className="materials-fields">
           <label>Material / layer label<input value={layer.label} maxLength={200} onChange={e=>change({...draft,layers:draft.layers.map(l=>l.id===layer.id?{...l,label:e.target.value}:l)})}/></label>
           {materialNumbers.map(key=><label key={key}>{propertyLabels[key]}
@@ -166,6 +167,9 @@ export function MaterialsStudy({record,csrf,draft,onChange,onCommit,blocked}:{
       <button type="button" onClick={()=>{generation.current++;setBusy(false);setResult(null);setError('')}}>Clear result / ignore pending study</button></div>
     {dirty&&<p role="status">Apply materials before evaluating. Other tabs' unsaved drafts are not consumed.</p>}
     {error&&<p role="alert">{error}</p>}
+    </div><div className="study-result" aria-label="Material results">
+    {!current&&<div className="study-empty" role="status"><h3>Assembly descriptors</h3><p>Add layers and their sourced properties, apply the inputs, then evaluate resistance, transmittance and areal heat capacity.</p>
+      <p>Unknown properties stay unknown. These are not room temperatures or energy predictions.</p></div>}
     {current&&<div aria-live="polite"><h3>Applied assembly descriptors · revision {current.version}</h3>
       <AssemblyValues value={current.result.selected}/>
       <h3>Equal-thickness sourced example comparisons</h3>
@@ -177,6 +181,6 @@ export function MaterialsStudy({record,csrf,draft,onChange,onCommit,blocked}:{
         <ul>{current.result.glazing.messages.map((m,i)=><li key={i}>{m}</li>)}</ul>}
       <ul>{current.result.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>
       <details><summary>Method, exact applied inputs and fingerprint</summary><pre>{JSON.stringify(current.result,null,2)}</pre></details>
-    </div>}
+    </div>}</div></div>
   </section>
 }

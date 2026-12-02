@@ -11,15 +11,25 @@ material, not HomePlanner documentation or independently established evidence.
 The reviewed findings and implementation requirements take precedence over its
 claims.
 
-Related current documentation: [Sun Path](../sun-path.md),
-[Environment](../environment-analysis.md),
-[Building physics](../building-physics.md), and
-[Project model](../project-model.md).
+Related current documentation: [Sun Path](../analysis/solar/sun-path.md),
+[Environment](../analysis/environment-analysis.md),
+[Building physics](../analysis/building-physics.md), and
+[Project model](../model/project-model.md).
 
 Additional supplied calculators are tracked in the
 [building-performance research catalog](building-performance.md), covering HVAC,
-daylight, ventilation, humidity, exhaust and energy assessment. Those references
-are pending review and are not part of the live-tool findings below.
+daylight, ventilation, humidity, exhaust and energy assessment. Their
+[8 October expanded-source review](simulations4all-expanded-review.md) and
+dedicated integration notes are separate from the historical sun-tool findings
+below; they do not validate the solar methods or reported accuracy here.
+
+**Cross-domain review, 8 October 2026:** keep solar position, irradiance,
+transmitted heat gain, illuminance and annual electrical yield as distinct
+quantities. HVAC screens need design-condition gains and thermal boundaries;
+daylight factor needs a specified photometric overcast sky; a retrofit model
+needs schedules, weather and equipment behavior. None follows from a sun-path
+diagram alone. This update does not re-execute the historical solar calculator
+or claim completion of its proposed feature register.
 
 ## 1. Scope and evidence
 

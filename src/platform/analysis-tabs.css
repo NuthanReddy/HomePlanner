@@ -18,7 +18,51 @@
 .native-analysis details > summary { cursor: pointer; min-height: 44px; padding: .7rem 0; }
 .native-analysis .native-pressure-expert { margin-top: 1rem; border-top: 1px solid var(--line); }
 .native-analysis .hp-cfd-overview { grid-template-columns: minmax(0, 1.3fr) minmax(240px, 1fr); }
+.native-analysis .light-study-layout, .native-analysis .hp-airflow-study-layout {
+  display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr); gap: 24px; align-items: start;
+}
+.native-analysis .light-study-layout > *, .native-analysis .hp-airflow-study-layout > * { min-width: 0; }
+.native-analysis .light-study-layout:has(> .light-study-setup:empty) { grid-template-columns: minmax(0, 1fr); }
+.native-analysis .light-study-setup:empty { display: none; }
+.native-analysis .light-study-setup, .native-analysis .hp-airflow-study-setup {
+  padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f6f8fa;
+}
+.native-analysis .light-study-setup .light-fields, .native-analysis .hp-airflow-study-setup .hp-airflow-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.native-analysis .light-study-setup > details, .native-analysis .hp-airflow-study-setup > details { border-top: 0; margin: 0; }
+.native-analysis .light-study-map .light-fields { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.native-analysis .light-viewport, .native-analysis .hp-airflow-preview { height: clamp(360px, 56vh, 680px); border-radius: 8px; overflow: hidden; }
+.native-analysis .light-viewport:not(:has(img)), .native-analysis .hp-airflow-preview:not(:has(img)) {
+  min-height: 320px; padding: 24px; align-content: center;
+}
+.native-analysis .light-study-map .light-view-status, .native-analysis .hp-airflow-study-map .hp-airflow-view-status {
+  border: 0; border-radius: 5px; background: #eef2f6;
+}
+.native-analysis .light-warning, .native-analysis .hp-airflow-warning { max-width: 85ch; }
+.native-analysis .light-study-map .light-actions { margin-top: 0; }
+.native-analysis #light-whole-house { background: #0969da; border-color: #0969da; color: #fff; }
+.native-analysis .hp-airflow-study-map .hp-airflow-toolbar { margin-top: 0; }
+.native-analysis .hp-airflow-study-map .hp-airflow-toolbar button { font-size: .85rem; }
+.native-analysis .hp-airflow-study-map #hp-airflow-whole-house { background: #fff; color: #1f2937; border-color: #94a3b8; }
+.native-analysis .native-reduced-grid { grid-template-columns: minmax(300px, .9fr) minmax(0, 1.1fr); }
+.native-analysis .native-reduced-grid > form { grid-column: 1; grid-row: 1; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.native-analysis .native-reduced-grid > section { grid-column: 2; grid-row: 1; }
+.native-analysis .native-reduced-grid textarea { max-width: 100%; resize: vertical; }
+.native-analysis .native-reduced-grid [data-result]:empty::before { content: "Prepare the current-floor template, supply the required inputs and evaluate to see the result here."; display: block; padding: 32px; background: #fff; border: 1px solid var(--line); border-radius: 8px; color: #526071; }
+.native-analysis .hp-cfd-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
+.native-analysis .hp-cfd-inputs fieldset { margin-block: 0; background: #fff; }
+.native-analysis .hp-cfd-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.native-analysis .hp-cfd-fields label:has(textarea) { grid-column: 1 / -1; }
+.native-analysis .hp-cfd-table, .native-analysis pre { max-height: none; }
+.native-analysis .hp-cfd [data-cfd-action="run"], .native-analysis .native-reduced button[type="submit"] { background: #0969da; border-color: #0969da; color: #fff; }
+@media (max-width: 1050px) {
+  .native-analysis .light-study-layout, .native-analysis .hp-airflow-study-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .native-analysis .hp-cfd-inputs { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 760px) {
   .native-analysis .native-reduced-grid, .native-analysis .hp-cfd-overview { grid-template-columns: minmax(0, 1fr); }
   .native-analysis .light-viewport, .native-analysis .hp-airflow-preview { min-height: 240px; height: 38vh; }
+  .native-analysis .native-reduced-grid > form, .native-analysis .native-reduced-grid > section { grid-column: auto; grid-row: auto; }
+  .native-analysis .hp-cfd-fields { grid-template-columns: minmax(0, 1fr); }
 }

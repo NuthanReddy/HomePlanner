@@ -390,6 +390,42 @@ class CurrentWeatherDensityTests(unittest.TestCase):
         self.assertLess(result["output"]["densityKgM3"], 1.110051985167255)
         self.assertIn("not measured", " ".join(result["assumptions"]))
 
+    def test_airflow_weather_requests_wind_at_ten_metres_and_preserves_real_density(self):
+        self.raw["current_units"].update(wind_speed_10m="m/s", wind_direction_10m="°")
+        self.raw["current"].update(wind_speed_10m=4, wind_direction_10m=360)
+        self.response.iter_content.return_value = [json.dumps(self.raw).encode()]
+        result = analysis.calculate_current_weather_density(self.input, include_wind=True)
+        record = result["weather"]["records"][0]
+        self.assertEqual(record["windSpeedMps"], 4)
+        self.assertEqual(record["windFromDeg"], 0)
+        self.assertEqual(result["weather"]["source"]["windReferenceHeightM"], 10)
+        self.assertEqual(result["weather"]["units"]["windSpeedMps"], "m/s")
+        self.assertAlmostEqual(result["output"]["densityKgM3"], 1.110051985167255)
+        params = self.session.get.call_args.kwargs["params"]
+        self.assertEqual(params["wind_speed_unit"], "ms")
+        self.assertEqual(params["current"], "temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m")
+        self.assertEqual(set(params), {"latitude", "longitude", "current", "temperature_unit",
+                                     "timeformat", "timezone", "forecast_days", "wind_speed_unit"})
+
+    def test_airflow_missing_wind_is_not_calm_and_calm_needs_no_bearing(self):
+        self.raw["current_units"].update(wind_speed_10m="m/s", wind_direction_10m="°")
+        self.raw["current"].update(wind_speed_10m=0, wind_direction_10m=None)
+        self.response.iter_content.return_value = [json.dumps(self.raw).encode()]
+        calm = analysis.calculate_current_weather_density(self.input, include_wind=True)
+        self.assertEqual(calm["weather"]["records"][0]["windSpeedMps"], 0)
+        self.assertIsNone(calm["weather"]["records"][0]["windFromDeg"])
+        for field, value in (("wind_speed_10m", None), ("wind_speed_10m", -1),
+                             ("wind_speed_10m", 4), ("wind_direction_10m", 361)):
+            raw = copy.deepcopy(self.raw)
+            raw["current"][field] = value
+            self.response.iter_content.return_value = [json.dumps(raw).encode()]
+            with self.subTest(field=field, value=value), self.assertRaises(analysis.AnalysisError):
+                analysis.calculate_current_weather_density(self.input, include_wind=True)
+        self.raw["current_units"]["wind_speed_10m"] = "km/h"
+        self.response.iter_content.return_value = [json.dumps(self.raw).encode()]
+        with self.assertRaises(analysis.AnalysisError):
+            analysis.calculate_current_weather_density(self.input, include_wind=True)
+
     def test_incomplete_units_values_pressure_msl_and_stale_model_times_fail_without_fallback(self):
         invalid = []
         for key, value in (("surface_pressure", None), ("relative_humidity_2m", None), ("temperature_2m", "25"),

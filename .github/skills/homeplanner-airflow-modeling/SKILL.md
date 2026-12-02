@@ -27,28 +27,34 @@ description: "Use when implementing, debugging, reviewing, or explaining HomePla
 - `planner-airflow-display.js`: `HomePlannerAirflowDisplay.createView`,
   `createInventoryView`; `planner-airflow-ui.js`: `HomePlannerAirflowUI.createController`,
   `mount`; `planner-airflow-ui.css`: presentation only.
+- `planner-airflow.js`: `HomePlannerAirflow.metrics.run/coverage` calculates
+  ventilation diagnostics, explicitly selected area-weighted speed bands and a
+  source-free normalized ideal multizone dilution reference in the worker.
+  Read [metrics evidence](../../../docs/research/calculators/airflow-metrics.md).
+  `compareWindows` re-runs detached shared-command candidates; do not replace it
+  with area-only promises or treat same-facade moves as different Cp forcing.
 - `environment-data.js`: `EnvironmentData.windRose`; `environment-ui.js`:
   `EnvironmentUI.buildAirflowTemplate`, `validatePressureInput`.
 - `python_analysis.py`, `planner-python-analysis.js`: optional local PsychroLib
   density calculation and explicit location-weather retrieval. Read
-  [the live Python contract](../../../docs/python-analysis.md); this is a
+  [the live Python contract](../../../docs/analysis/python-analysis.md); this is a
   supplied/modelled-weather property estimate, not measured indoor density or
   a pressure-forcing value. Apply only to the matching current scenario draft.
 - `planner-cfd.js`, `planner-cfd-ui.js`, `cfd_case.py`, `cfd_runtime.py`: the
   separate single-room OpenCFD case/job adapter. Read
-  [coupled CFD](../../../docs/coupled-cfd.md) before changing it. Generated cases
+  [coupled CFD](../../../docs/analysis/airflow/coupled-cfd.md) before changing it. Generated cases
   and synthetic job/parser tests are not real-engine execution or numerical
   verification; preserve the pending verification state and explicit limitations.
   `cfd_conservation.py` supplies versioned every-step integral evidence: signed
   mass flux, pressure/gravity work and open-patch diffusion must not disappear
   from a coupled energy budget. Explicit comparisons require the same physical
   case/receivers; two runs are not a convergence order or error bound.
-- Read [foundation](../../../docs/airflow-visualizer.md),
-  [field](../../../docs/airflow-field.md), [display](../../../docs/airflow-display.md),
-  [worker](../../../docs/airflow-worker.md), and [workbench](../../../docs/airflow-workbench.md).
-  Also read [physics](../../../docs/building-physics.md),
-  [environment](../../../docs/environment-analysis.md), and
-  [project geometry](../../../docs/project-model.md).
+- Read [foundation](../../../docs/analysis/airflow/airflow-visualizer.md),
+  [field](../../../docs/analysis/airflow/airflow-field.md), [display](../../../docs/analysis/airflow/airflow-display.md),
+  [worker](../../../docs/analysis/airflow/airflow-worker.md), and [workbench](../../../docs/analysis/airflow/airflow-workbench.md).
+  Also read [physics](../../../docs/analysis/building-physics.md),
+  [environment](../../../docs/analysis/environment-analysis.md), and
+  [project geometry](../../../docs/model/project-model.md).
 
 ## Required inputs
 
@@ -133,6 +139,7 @@ Run the smallest applicable groups from the repository root; no install is neede
 ```powershell
 node --test tests\planner-airflow.test.cjs tests\planner-airflow-field.test.cjs tests\building-physics.test.cjs
 node --test tests\planner-airflow-runner.test.cjs tests\planner-airflow-display.test.cjs tests\planner-airflow-ui.test.cjs
+node --test tests\planner-airflow-metrics.test.cjs tests\planner-airflow-inputs.test.cjs
 node --test tests\environment-data.test.cjs tests\planner-reservations.test.cjs
 ```
 

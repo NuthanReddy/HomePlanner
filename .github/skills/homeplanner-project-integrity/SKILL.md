@@ -20,9 +20,9 @@ to open the web app or change unrelated prose.
 - `planner-projection.js`: site-coordinate projections and immutable snapshots.
 - `planner-regions.js`: wall-inclusive service reservations and usable regions.
 - `planner-storage.js`, `planner-persistence.js`: opt-in browser persistence.
-- Read [project model](../../../docs/project-model.md),
-  [drawing foundation](../../../docs/drawing-foundation.md), and
-  [local persistence](../../../docs/local-persistence.md) for the touched surface.
+- Read [project model](../../../docs/model/project-model.md),
+  [drawing foundation](../../../docs/drawings/drawing-foundation.md), and
+  [local persistence](../../../docs/model/local-persistence.md) for the touched surface.
 
 ## Required inputs
 

@@ -27,17 +27,17 @@ description: "Use when implementing, debugging, reviewing, or explaining HomePla
   `planner-regions.js`: `HomePlannerRegions.area`, `reservationBounds`.
 - `planner-cfd.js`, `planner-cfd-ui.js`, `cfd_case.py`, `cfd_runtime.py`: a
   separate bounded single-room conjugate heat-transfer adapter, not automatic
-  RC/weather coupling. Read [coupled CFD](../../../docs/coupled-cfd.md). Actual
+  RC/weather coupling. Read [coupled CFD](../../../docs/analysis/airflow/coupled-cfd.md). Actual
   engine execution, interface conservation and refinement verification remain
   pending; closed panels have prescribed temperatures, not inferred glazing
   constructions, and a homogeneous shell is an explicit scenario assumption.
   `cfd_conservation.py` reconstructs enthalpy/kinetic budgets from actual
   bracketed output rows; do not invent a time-zero state. Keep separate fluid,
   solid and interface residuals and retain pressure, gravity and inlet diffusion.
-- Read [physics](../../../docs/building-physics.md),
-  [environment](../../../docs/environment-analysis.md),
-  [project geometry](../../../docs/project-model.md), and
-  [limitations](../../../docs/validation-and-limitations.md).
+- Read [physics](../../../docs/analysis/building-physics.md),
+  [environment](../../../docs/analysis/environment-analysis.md),
+  [project geometry](../../../docs/model/project-model.md), and
+  [limitations](../../../docs/guides/validation-and-limitations.md).
   Re-read current APIs rather than assuming materials imply an indoor model.
 
 ## Required inputs

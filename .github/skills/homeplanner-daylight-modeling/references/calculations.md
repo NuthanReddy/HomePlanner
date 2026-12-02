@@ -1,8 +1,8 @@
 # Geometric sky access and transmitted hours
 
 Checked **17 Sep 2026**. Read [source/method limits](sources.md), the
-[current light foundation](../../../../docs/light-visualizer.md) and
-[daylight-calculator review](../../../../docs/research/daylight-factor-calculator.md).
+[current light foundation](../../../../docs/analysis/daylight/light-visualizer.md) and
+[daylight-calculator review](../../../../docs/research/calculators/daylight-factor-calculator.md).
 The historical calculator's lux, DF and certification labels do not redefine
 HomePlanner's implemented geometric quantities.
 

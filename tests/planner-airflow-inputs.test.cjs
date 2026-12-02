@@ -125,3 +125,197 @@ test('accepted geometric-area estimates refresh with the model, while supplied a
   assert.deepEqual(next.scenario.links.find(row => row.id === manual.id), manual);
   assert.ok(next.scenario.links.every(link => link.pressurePa === null && link.cd === null));
 });
+test('whole-house managed enabled states follow explicit physical opening edits while manual disables survive', () => {
+  const { project, scene } = fixture();
+  for (const floor of scene.scenes) for (const opening of floor.openings) opening.openFraction = 0;
+  const first = Inputs.useOpeningAreas(Inputs.build(Airflow.discover(scene), scene, project, draft()));
+  assert.ok(first.scenario.links.every(link => link.enabled === false && link.freeAreaM2 === 0));
+  for (const floor of scene.scenes) for (const opening of floor.openings) opening.openFraction = 1;
+  const second = Inputs.build(Airflow.discover(scene), scene, project, first.scenario, first);
+  assert.ok(second.scenario.links.every(link => link.enabled === true && link.freeAreaM2 > 0));
+  const manual = copy(second);
+  manual.scenario.links[0].enabled = false;
+  manual.openingStates = manual.openingStates.filter(row => row.linkId !== manual.scenario.links[0].id);
+  const next = Inputs.build(Airflow.discover(scene), scene, project, manual.scenario, manual);
+  assert.equal(next.scenario.links[0].enabled, false);
+});
+
+function weatherEstimate(overrides = {}) {
+  return { acknowledged: true, terrain: 'open', densityKgM3: 1.18, densitySource: 'PsychroLib fixture with supplied atmosphere',
+    weather: { id: 'fixture-weather', kind: 'current-model',
+      source: { label: 'Regional fixture', windReferenceHeightM: 10 },
+      units: { windSpeedMps: 'm/s', windFromDeg: 'deg', temperatureC: 'C', rhPct: '%', pressurePa: 'Pa' },
+      records: [{ timestamp: '2026-09-17T12:00:00Z', windSpeedMps: 4, windFromDeg: 0,
+        temperatureC: 25, rhPct: 60, pressurePa: 100000, missing: [] }] }, ...overrides };
+}
+function estimateFixture() {
+  const value = fixture();
+  for (const floor of value.scene.scenes) for (const opening of floor.openings) opening.openFraction = 1;
+  const inventory = Airflow.discover(value.scene);
+  return { ...value, inventory, prepared: Inputs.build(inventory, value.scene, value.project, draft()) };
+}
+test('weather-assisted whole house computes signed rectangular facade pressures and exact usable volumes without mutation', () => {
+  const { project, scene, inventory, prepared } = estimateFixture(), before = JSON.stringify({ project, scene, inventory });
+  const estimate = weatherEstimate(), value = Inputs.estimateWeather(prepared, inventory, scene, estimate);
+  assert.equal(value.weatherEstimate.applicable, true);
+  assert.equal(value.scenario.zones.length, inventory.rooms.length);
+  assert.equal(value.scenario.densityKgM3, 1.18);
+  assert.equal(JSON.stringify({ project, scene, inventory }), before);
+  assert.deepEqual(Airflow.normalizeScenario(value.scenario), value.scenario);
+  for (const link of value.scenario.links) {
+    assert.equal(link.cd, .65);
+    const evidence = value.weatherEstimate.links.find(row => row.id === link.id);
+    if (link.from !== 'outside' && link.to !== 'outside') assert.equal(link.pressurePa, 0);
+    else {
+      assert.ok(Number.isFinite(link.pressurePa));
+      assert.ok(Math.abs(evidence.localWindMps - 4 * (evidence.heightAboveGroundM / 10) ** .14) < 1e-12);
+      const signed = evidence.cp * 1.18 * evidence.localWindMps ** 2 / 2 * (link.from === 'outside' ? 1 : -1);
+      assert.ok(Math.abs(link.pressurePa - signed) < 1e-12);
+    }
+  }
+  const result = Airflow.run(scene, value.scenario);
+  assert.equal(result.status, 'converged');
+  assert.ok(result.flowResults.some(row => Math.abs(row.m3s) > 1e-5));
+  assert.ok(result.zoneResults.every(row => Math.abs(row.netOutflowM3s) <= result.solver.toleranceM3s));
+  assert.match(value.scenario.notes, /No local shielding, buoyancy, leakage/);
+  assert.match(value.scenario.sources.pressurePa, /fixture-weather/);
+});
+test('Cp interpolation respects windward/leeward bearings and rotation exactly once', () => {
+  assert.ok(Math.abs(Inputs.pressureCoefficient(0, 9, 7) - .6 * Math.log(2.734)) < 1e-12);
+  assert.ok(Inputs.pressureCoefficient(180, 9, 7) < 0);
+  assert.equal(Inputs.pressureCoefficient(90, 9, 7), Inputs.pressureCoefficient(270, 9, 7));
+  assert.ok(Math.abs(Inputs.pressureCoefficient(15, 9, 7) -
+    (Inputs.pressureCoefficient(0, 9, 7) + Inputs.pressureCoefficient(30, 9, 7)) / 2) < 1e-12);
+  const { project, scene, inventory, prepared } = estimateFixture(), estimate = weatherEstimate();
+  const first = Inputs.estimateWeather(prepared, inventory, scene, estimate);
+  for (const floor of scene.scenes) floor.headingDeg = 90;
+  estimate.weather.records[0].windFromDeg = 90;
+  const rotated = Inputs.estimateWeather(prepared, Airflow.discover(scene), scene, estimate);
+  assert.deepEqual(rotated.scenario.links.map(row => row.pressurePa), first.scenario.links.map(row => row.pressurePa));
+  const reversed = copy(first.scenario);
+  for (const link of reversed.links) [link.from, link.to] = [link.to, link.from];
+  const next = Inputs.estimateWeather(Inputs.build(inventory, scene, project, reversed, first),
+    inventory, scene, estimate, first.weatherEstimate);
+  assert.deepEqual(next.scenario.links.map(row => row.pressurePa), first.scenario.links.map(row =>
+    row.pressurePa === 0 ? 0 : -row.pressurePa));
+});
+test('calm is explicit zero; missing atmosphere, wind height and unreviewed assumptions remain failures', () => {
+  const { scene, inventory, prepared } = estimateFixture(), estimate = weatherEstimate();
+  estimate.weather.records[0].windSpeedMps = 0; estimate.weather.records[0].windFromDeg = null;
+  const calm = Inputs.estimateWeather(prepared, inventory, scene, estimate);
+  assert.ok(calm.scenario.links.every(row => row.pressurePa === 0));
+  estimate.weather.records[0].windSpeedMps = null;
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, estimate), /No complete weather record/);
+  estimate.weather.records[0].windSpeedMps = 4;
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, estimate), /No complete weather record/);
+  estimate.weather.records[0].windFromDeg = 0; estimate.weather.source.windReferenceHeightM = null;
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, estimate), /reference height is unknown/);
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate({ acknowledged: false })), /accept/);
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate({ densityKgM3: null })), /density/);
+});
+test('unsupported exterior envelopes and missing aperture heights never get guessed pressures', () => {
+  const { scene, project, prepared } = estimateFixture();
+  scene.scenes[1].walls.find(wall => wall.exterior).start.x -= .5;
+  const inventory = Airflow.discover(scene);
+  const result = Inputs.estimateWeather(Inputs.build(inventory, scene, project, prepared.scenario),
+    inventory, scene, weatherEstimate());
+  assert.equal(result.weatherEstimate.applicable, false);
+  assert.ok(result.scenario.links.filter(link => [link.from, link.to].includes('outside')).every(link => link.pressurePa === null));
+  assert.ok(result.issues.some(row => /no bounding-envelope fallback/.test(row.message)));
+  const tall = estimateFixture();
+  tall.scene.scenes[1].floorElevationM = 30;
+  const unsupported = Inputs.estimateWeather(tall.prepared, tall.inventory, tall.scene, weatherEstimate());
+  assert.equal(unsupported.weatherEstimate.applicable, false);
+});
+test('reviewed per-floor approximation fills stepped exterior pressures without changing scope or geometry', () => {
+  const { scene, project } = estimateFixture(), upper = scene.scenes[1];
+  upper.building.y += 1;
+  for (const wall of upper.walls) { wall.start.y += 1; wall.end.y += 1; }
+  for (const opening of upper.openings) { opening.segment.y1 += 1; opening.segment.y2 += 1; }
+  for (const room of upper.rooms) {
+    room.rect.y += 1;
+    for (const region of room.usableRegions || []) region.y += 1;
+  }
+  const wall = upper.walls.find(wall => wall.exterior && wall.roomIds.length &&
+    Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y) > 1);
+  const vertical = wall.start.x === wall.end.x;
+  upper.openings.push({ id: 'upper:stepped-window', wallId: wall.id, roomId: wall.roomIds[0],
+    kind: 'window', exterior: true, openFraction: 1, offsetM: 0, widthM: .8, heightM: 1.2, sillM: 1,
+    segment: { x1: wall.start.x, y1: wall.start.y,
+      x2: wall.start.x + (vertical ? 0 : .8), y2: wall.start.y + (vertical ? .8 : 0) } });
+  wall.openings.push(upper.openings.at(-1));
+  const inventory = Airflow.discover(scene), prepared = Inputs.build(inventory, scene, project, draft());
+  const before = JSON.stringify({ scene, project, inventory });
+  const strict = Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate());
+  assert.equal(strict.weatherEstimate.applicable, false);
+  const value = Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate({ envelopeMode: 'per-floor' }));
+  assert.equal(value.weatherEstimate.applicable, true);
+  assert.equal(value.weatherEstimate.envelopeMode, 'per-floor');
+  assert.equal(value.scenario.zones.length, inventory.rooms.length);
+  assert.ok(value.scenario.links.every(link => Number.isFinite(link.pressurePa)));
+  assert.ok(Number.isFinite(value.scenario.links.find(link => link.opening.entityId === 'upper:stepped-window').pressurePa));
+  assert.match(value.scenario.sources.pressurePa, /Per-floor rectangular approximation/);
+  assert.ok(value.issues.some(issue => /step shelter.*turbulence.*not resolved/.test(issue.message)));
+  assert.equal(JSON.stringify({ scene, project, inventory }), before);
+  const result = Airflow.run(scene, value.scenario);
+  assert.equal(result.status, 'converged');
+  assert.ok(result.zoneResults.every(row => Math.abs(row.netOutflowM3s) <= result.solver.toleranceM3s));
+  const back = Inputs.estimateWeather(Inputs.build(inventory, scene, project, value.scenario, value),
+    inventory, scene, weatherEstimate(), value.weatherEstimate);
+  assert.ok(back.scenario.links.filter(link => [link.from, link.to].includes('outside')).every(link => link.pressurePa === null));
+});
+test('per-floor approximation still rejects nonrectangular, incomplete, tall or missing-height exteriors', () => {
+  for (const damage of [
+    scene => { scene.scenes[1].walls.find(wall => wall.exterior).start.x -= .5; },
+    scene => { scene.scenes[1].walls = scene.scenes[1].walls.filter(wall => !wall.exterior); },
+    scene => { scene.scenes[1].floorElevationM = 30; },
+    scene => { scene.scenes[1].wallHeightM = null; }
+  ]) {
+    const { scene, project } = estimateFixture();
+    damage(scene);
+    const inventory = Airflow.discover(scene);
+    const value = Inputs.estimateWeather(Inputs.build(inventory, scene, project, draft()),
+      inventory, scene, weatherEstimate({ envelopeMode: 'per-floor' }));
+    assert.equal(value.weatherEstimate.applicable, false);
+    assert.ok(value.scenario.links.filter(link => [link.from, link.to].includes('outside')).every(link => link.pressurePa === null));
+  }
+  const { scene, inventory, prepared } = estimateFixture();
+  assert.throws(() => Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate({ envelopeMode: 'guess' })), /envelope/);
+});
+test('managed estimates refresh but manual density, area, Cd and pressure overrides survive', () => {
+  const { project, scene, inventory, prepared } = estimateFixture();
+  const first = Inputs.estimateWeather(prepared, inventory, scene, weatherEstimate());
+  const edited = copy(first.scenario);
+  edited.densityKgM3 = 1.1; edited.sources.densityKgM3 = 'Measured test state';
+  edited.links[0].cd = .44; edited.links[0].pressurePa = 2; edited.links[0].freeAreaM2 = .05;
+  const estimate = weatherEstimate({ densityKgM3: 1.22 });
+  estimate.weather.records[0].windSpeedMps = 6;
+  const next = Inputs.estimateWeather(Inputs.build(inventory, scene, project, edited, first),
+    inventory, scene, estimate, first.weatherEstimate);
+  assert.equal(next.scenario.densityKgM3, 1.1);
+  assert.equal(next.scenario.links[0].cd, .44);
+  assert.equal(next.scenario.links[0].pressurePa, 2);
+  assert.equal(next.scenario.links[0].freeAreaM2, .05);
+  const again = Inputs.estimateWeather(Inputs.build(inventory, scene, project, next.scenario, next),
+    inventory, scene, weatherEstimate(), next.weatherEstimate);
+  assert.equal(again.scenario.densityKgM3, 1.1);
+  assert.equal(again.scenario.links[0].cd, .44);
+});
+
+test('internal shaped and classified residual rooms retain exact usable regions while the actual exterior rectangle governs Cp', () => {
+  const { project, scene } = estimateFixture(), room = scene.scenes[0].rooms[0], { x, y, w, h } = room.rect;
+  room.usableRegions = [{ x, y, w, h: h / 2 }, { x, y: y + h / 2, w: w / 2, h: h / 2 }];
+  scene.scenes[0].rooms.push({ id: 'derived-passage', label: 'Authored residual circulation',
+    derivedSpace: true, type: 'passage', rect: { x: x + w / 2, y: y + h / 2, w: w / 2, h: h / 2 },
+    usableRegions: [{ x: x + w / 2, y: y + h / 2, w: w / 2, h: h / 2 }] });
+  const inventory = Airflow.discover(scene);
+  const value = Inputs.estimateWeather(Inputs.build(inventory, scene, project, draft()), inventory, scene, weatherEstimate());
+  assert.equal(value.weatherEstimate.applicable, true);
+  assert.equal(value.scenario.zones.length, 7);
+  assert.equal(value.scenario.zones.find(zone => zone.room.entityId === room.id).volumeM3, w * h * .75 * scene.scenes[0].wallHeightM);
+  assert.equal(value.scenario.zones.find(zone => zone.room.entityId === 'derived-passage').volumeM3, w * h * .25 * scene.scenes[0].wallHeightM);
+  assert.notDeepEqual(inventory.rooms.find(item => item.ref.entityId === room.id).geometry.usableRegions, [room.rect]);
+  const previous = inventory.physicalFingerprint;
+  scene.scenes[0].building.w += .5;
+  assert.notEqual(Airflow.discover(scene).physicalFingerprint, previous, 'envelope dimensions are pressure-estimate inputs');
+});

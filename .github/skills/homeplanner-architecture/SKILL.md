@@ -21,7 +21,7 @@ description: "Use for HomePlanner requests such as 'plan room adjacency', 'move 
 | `planner-editor.js` / `HomePlannerEditor` | `init`, `numberValue`, `rectCommand`, `openingCommand`, `wallOpeningCommand`, `floorPatchCommand`; inspector edits use the bridge, not renderer mutations. |
 | `planner-workspace.js` / `HomePlannerWorkspace` | `mount`, `navigate`, `getRoute`, `dockInspector`; move existing live controls, preserving selection and drafts. Navigation is not a project edit. |
 
-Read [Room Planner](../../../docs/room-planner.md), [project model](../../../docs/project-model.md), [plot geometry](../../../docs/plot-geometry.md), [editor](../../../docs/editor-workspace.md), [drawing foundation](../../../docs/drawing-foundation.md) and [workspace navigation](../../../docs/workspace-navigation.md) for the touched boundary.
+Read [Room Planner](../../../docs/design/room-planner.md), [project model](../../../docs/model/project-model.md), [plot geometry](../../../docs/site/plot-geometry.md), [editor](../../../docs/design/editor-workspace.md), [drawing foundation](../../../docs/drawings/drawing-foundation.md) and [workspace navigation](../../../docs/platform/workspace-navigation.md) for the touched boundary.
 
 ## Required inputs
 - Current project ID/revision, active floor, existing manual edits, requested change and what must remain fixed. Identify new-layout work versus modification of an occupied/saved plan.
@@ -44,7 +44,7 @@ Read [Room Planner](../../../docs/room-planner.md), [project model](../../../doc
    - Check gross habitable area = net habitable area + reserved host area; total usable room area = net habitable area + service clear carpet. Do not count the service floor twice. Full reservation area need not equal host deduction where walls/unassigned space are intersected.
    - Old unflagged services are not silently upgraded; `service:true` alone does not enable reservations. Preserve their source records and explicit diagnostics.
 5. **Validate destinations, not drag travel paths.** Use the existing move/resize candidates and `roomEditableError`/`roomModuleClear`. A kitchen can jump past a bedroom into a valid destination. Intermediate collision previews do not commit; a valid release commits once, invalid release/Escape preserves the old layout.
-   - Lifts/stairs have free X/Y placement: no forced corners, corridor ends or corridor anchoring.
+   - Lifts and legacy unflagged stairs retain free X/Y placement. New stairs explicitly require an optional corridor addon: use `HomePlannerCorridors` for full entry-approach attachment. Moving that corridor carries connected stairs in one transaction; deletion retains stairs with missing-access diagnostics.
    - Evaluate access separately: retain the internal access graph, common-bathroom/ensuite relationships and prohibited pooja/bathroom adjacency. A missing connection during a multi-step edit is an explicit issue, not grounds to snap the service elsewhere.
 6. **Preserve intent while regenerating.** Reuse `roomPackProgram` and the manual-layout adapter. Explicitly list unmet requests and invalid saved placements. A named starter is an opt-in proposal, not permission to reset manual layouts, pins, openings or all floors; show changed constraints before applying.
    - New stair requests use an explicit open enclosure profile and a schematic flight/landing/UP symbol; they must not acquire automatic room doors or masonry. Preserve old/missing enclosure intent until explicitly edited. Protect the bounded entry approach, not an entire generic flex-space; the selected-only side guide is advisory.
@@ -54,13 +54,16 @@ Read [Room Planner](../../../docs/room-planner.md), [project model](../../../doc
    - Keep stable source IDs and floor namespaces; surviving rooms are not renumbered and deleted identities are not reused. Use commands/Undo for accepted edits.
    - Rebuild through `buildScene` and existing topology/host resolution. Missing/split wall hosts remain repairable and unresolved, not rebound to the nearest wall. Retain furniture covered by reservations for relocation; do not silently delete it.
 7. **Check downstream and persistence boundaries.** Reconcile net schedules, derived wall/opening geometry and current analysis input fingerprints. Keep saved edits on untouched floors. Saving is explicit/opt-in; browser storage is not a backup and navigation does not save or run analyses.
+   - Ordinary rooms may now supply one simple orthogonal `outline`. Rectangle/L/T proposals and numeric corner edits use `update-room`; consume exact `usableRegions`, never concave bounding rectangles. Movement snaps actual opposing segments; shaped bounding-edge resize currently scales without snapping.
+   - Connected residual clear-floor portions are derived `scene.rooms` with default passage classification. `classify-space` can assign a portion to an adjoining living room without removing walls or merging pressure zones. Geometry changes retain stale assignments for review; do not move/delete derived zones as authored rooms.
+   - Hinged doors retain `kind:'hinged'` and optional `leafCount:1|2`. Double doors have opposite endpoint pivots and one aperture; review/render both `doorGeometry().leaves`, not twice the opening area.
    - Distinguish legacy room-edge palette rules from canonical wall-hosted commands. The latter supports eligible internal or exterior windows; do not silently restrict the shared 2D/3D inspector to the older palette's exterior-only rule.
    - Generated and added openings use shared source-preserving suppression for deletion. Merged `sourceIds` are raw input IDs; namespace them by floor rather than treating a rendered fragment ID as the source authority.
 
 ## Do not do
-- Do not introduce a second wall graph or topology engine to repair a renderer. Arbitrary wall-graph editing, nonrectangular authored rooms, general polygon/CSG and engineered stair/shaft geometry are **new capabilities**, not current editor features.
+- Do not introduce a second wall graph or topology engine to repair a renderer. Arbitrary wall-graph editing, angled/holed room polygons, general polygon/CSG and engineered stair/shaft geometry are **unsupported capabilities**, not substitutes for the bounded orthogonal outline contract.
 - Do not equate geometric fit with legal approval, accessible circulation or structural feasibility. An unknown wall role is not permission to remove it.
-- Do not fill unknown dimensions from an unrelated default, force corridor-based service placement, overwrite saved layouts or drop unmet rooms to make a proposal appear successful.
+- Do not fill unknown dimensions from an unrelated default, retrofit corridor requirements onto legacy stairs or lifts, overwrite saved layouts or drop unmet rooms to make a proposal appear successful.
 - Do not copy another product's designs/source, or send project snapshots, coordinates or user data to public research tools.
 
 ## Validation
@@ -101,4 +104,4 @@ Expect a 1.74 × 1.74 m reservation and approximately 26.9724 m² net host area,
 - [Equations, frames and worked calculations](references/calculations.md).
 - [Optional Python APIs and prerequisites](references/python-tools.md).
 - [Executable stdlib reference and computed SVG](scripts/example.py).
-- [Circulation and components](../../../docs/circulation-and-components.md), [local persistence](../../../docs/local-persistence.md), [architectural drawings](../../../docs/architectural-drawings.md).
+- [Circulation and components](../../../docs/design/circulation-and-components.md), [local persistence](../../../docs/model/local-persistence.md), [architectural drawings](../../../docs/drawings/architectural-drawings.md).

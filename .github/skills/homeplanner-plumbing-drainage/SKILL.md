@@ -29,14 +29,14 @@ Do not infer an installed hydraulic solver from the references below.
 - `planner-services-drawing.js`, `planner-drainage-drawing.js`,
   `planner-drawing-ui.js`, `planner-drawing-export.js`, `planner-3d.js`:
   disposable representations and the existing Report/export pipeline.
-- [Networks](../../../docs/plumbing-networks.md),
-  [drainage contract](../../../docs/drainage-coordination.md),
-  [plumbing workbench](../../../docs/plumbing-workbench.md),
-  [drainage workbench](../../../docs/drainage-workbench.md),
-  [drainage sheets](../../../docs/drainage-sheets.md),
-  [Report](../../../docs/drawing-report.md),
-  [plumbing 3D](../../../docs/plumbing-3d.md),
-  [drainage 3D](../../../docs/drainage-3d.md).
+- [Networks](../../../docs/disciplines/plumbing/plumbing-networks.md),
+  [drainage contract](../../../docs/disciplines/drainage/drainage-coordination.md),
+  [plumbing workbench](../../../docs/disciplines/plumbing/plumbing-workbench.md),
+  [drainage workbench](../../../docs/disciplines/drainage/drainage-workbench.md),
+  [drainage sheets](../../../docs/disciplines/drainage/drainage-sheets.md),
+  [Report](../../../docs/drawings/drawing-report.md),
+  [plumbing 3D](../../../docs/disciplines/plumbing/plumbing-3d.md),
+  [drainage 3D](../../../docs/disciplines/drainage/drainage-3d.md).
 
 ## Required inputs
 

@@ -49,14 +49,19 @@
   function verifyResult(result, captured) {
     return CFD.validateResult(result, captured);
   }
-  function createController(planner, runtime = root) {
+  function createController(planner, runtime = root, options = {}) {
     if (!planner?.getDrawingScene || !planner?.getProject || !Drafts?.createStore)
       throw new Error('CFD needs the shared project, DrawingScene and pending-input registry.');
+    const transport = options.transport;
+    if (transport && (typeof transport.request !== 'function' || typeof transport.getContextKey !== 'function'))
+      throw new Error('An explicit CFD service transport needs request and context identity functions.');
     const store = Drafts.createStore(planner, 'Coupled thermal / CFD inputs'), entries = new Map();
     const selection = new Map(), listeners = new Set();
     let inventory = null, entry = null, currentScope = null, disposed = false, saving = false;
     let operation = 0, activeRun = null, pollTimer = null, globalError = '', cancellationWarning = '';
-    let engine = { available: false, status: 'unchecked', message: 'Engine not checked. Prepare a case without an engine, or explicitly check the local OpenFOAM runtime.' };
+    let engine = transport?.initialExecution ? copy(transport.initialExecution) :
+      { available: false, status: 'unchecked', message: 'Engine not checked. Prepare a case without an engine, or explicitly check the local OpenFOAM runtime.' };
+    let serviceContext = transport?.getContextKey() ?? null;
     const schedule = runtime.setTimeout?.bind(runtime) || setTimeout;
     const unschedule = runtime.clearTimeout?.bind(runtime) || clearTimeout;
     function announce() { if (!disposed) for (const listener of listeners) listener(getState()); }
@@ -65,6 +70,7 @@
       store.put(currentScope, { scenario: entry.form, base: entry.base, geometryFingerprint: inventory?.geometryFingerprint });
     }
     async function service(path, body, blob = false) {
+      if (transport) return transport.request(path, body, blob);
       if (!local(runtime) || typeof runtime.fetch !== 'function') throw new Error(LOCAL_HELP);
       const response = await runtime.fetch(`/api/cfd/${path}`, { method: body === undefined ? 'GET' : 'POST',
         headers: { Accept: blob ? 'application/zip' : 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -115,6 +121,12 @@
     function sync() {
       if (disposed || saving) return;
       try {
+        const context = transport?.getContextKey() ?? null;
+        if (context !== serviceContext) {
+          invalidate('Account or saved Design context changed. Your input drafts are retained; prepare a current case again.');
+          serviceContext = context;
+          if (transport?.initialExecution) engine = copy(transport.initialExecution);
+        }
         const { project, floorId, roomId, next } = readInventory();
         const scope = { projectId: project.id, floorId, collection: 'coupledCfd', entityId: roomId };
         const scopeKey = Drafts.key(scope), saved = savedRecord(project, floorId, roomId);
@@ -155,7 +167,8 @@
         roomId: currentScope?.entityId || null, inventory, form: entry?.form || null, pending: entry?.pending || false,
         conflict: entry?.conflict || false, status: entry?.status || 'unavailable',
         message: globalError || entry?.message || '', cancellationWarning, engine,
-        manifest: entry?.prepared?.manifest || null, job: entry?.job || null, result: entry?.result || null,
+        manifest: entry?.prepared?.manifest || null, nativeContext: entry?.prepared?.nativeContext || null,
+        job: entry?.job || null, result: entry?.result || null,
         history: (entry?.history || []).map(run => ({
           id: run.id, caseHash: run.manifest.caseHash, cells: run.manifest.mesh.cells,
           spacingM: run.manifest.scenario.numerics.spacingM, deltaTSeconds: run.manifest.scenario.numerics.deltaTSeconds,
@@ -231,13 +244,14 @@
       const input = CFD.request(inventory, entry.form);
       if (new TextEncoder().encode(JSON.stringify(input)).length > 262144)
         throw new Error('This captured case exceeds the 256 KiB local API budget. No project data is truncated.');
-      return { request: input, key: CFD.currentKey(inventory, entry.form), owner: entry };
+      return { request: input, key: CFD.currentKey(inventory, entry.form), owner: entry, serviceContext };
     }
     function current(captured) {
       if (disposed || entry !== captured.owner || captured.operation !== operation) return false;
       sync();
       return !disposed && entry === captured.owner && inventory &&
-        captured.key === CFD.currentKey(inventory, entry.form) && captured.operation === operation;
+        captured.key === CFD.currentKey(inventory, entry.form) && captured.operation === operation &&
+        captured.serviceContext === serviceContext;
     }
     async function prepare() {
       const captured = capture(); invalidate();
@@ -256,8 +270,12 @@
             data.manifest.probeLocations.length > 512 ||
             data.manifest.probeLocations.some(point => !['x', 'y', 'z'].every(axis => finite(point[axis]))))
           throw new Error('Prepared-case evidence does not match the requested snapshot and inputs.');
-        captured.manifest = copy(data.manifest); entry.prepared = captured;
-        entry.status = 'prepared'; entry.message = 'Case prepared, not simulated. Download the OpenFOAM package or run it once the local engine is ready.';
+        captured.manifest = copy(data.manifest);
+        if (data.native_context) captured.nativeContext = copy(data.native_context);
+        entry.prepared = captured;
+        entry.status = 'prepared'; entry.message = transport ?
+          'Working-copy case prepared, not simulated. Download the OpenFOAM package; native solver jobs remain unavailable.' :
+          'Case prepared, not simulated. Download the OpenFOAM package or run it once the local engine is ready.';
         announce(); return true;
       } catch (error) {
         if (current(captured)) { entry.status = 'failed'; entry.message = error.message; announce(); }
@@ -265,13 +283,16 @@
       }
     }
     async function download() {
+      sync();
       if (!entry?.prepared) throw new Error('Prepare the current case before downloading it.');
       const captured = entry.prepared, blob = await service('package', captured.request, true);
       if (!current(captured)) throw new Error('Inputs changed while preparing the download. The stale package was not offered.');
       return blob;
     }
     async function checkEngine() {
-      engine = { available: false, status: 'checking', message: 'Checking the explicitly configured local OpenFOAM runtime.' }; announce();
+      engine = { available: false, status: 'checking', message: transport ?
+        'Checking authenticated CFD case-preparation availability. No runtime probe is started.' :
+        'Checking the explicitly configured local OpenFOAM runtime.' }; announce();
       try {
         const data = await service('runtime', {});
         if (disposed) return;
@@ -487,17 +508,19 @@
       <p class="hp-cfd-help">No extrapolated solution, convergence order or Grid Convergence Index is inferred from two runs.
       Changes to both mesh and timestep cannot be attributed to one alone.</p>`;
   }
-  function mount(document = root.document, runtime = root, planner = runtime.HomePlanner) {
+  function mount(document = root.document, runtime = root, planner = runtime.HomePlanner, options = {}) {
     const host = document?.getElementById('workspaceCfd');
     if (!host || host.homePlannerCFD) return host?.homePlannerCFD || null;
     let controller;
-    try { controller = createController(planner, runtime); }
+    try { controller = createController(planner, runtime, options); }
     catch (error) { host.textContent = `Coupled CFD unavailable: ${error.message}`; return null; }
     host.classList.add('hp-cfd');
     const groups = [...new Set(CFD.FIELDS.map(field => field.group))];
-    host.innerHTML = `<header><h2>Coupled thermal / CFD</h2><p>One current room. Prepare an OpenFOAM case now; solve locally when the engine is installed.</p></header>
+    host.innerHTML = `<header><h2>Coupled thermal / CFD</h2><p>${options.transport ?
+      'One current Design room. Prepare and download an account-scoped OpenFOAM case; native solver jobs are unavailable.' :
+      'One current room. Prepare an OpenFOAM case now; solve locally when the engine is installed.'}</p></header>
       <div class="hp-cfd-toolbar"><label>Room on the active floor<select data-cfd-room aria-label="CFD room"></select></label>
-      <button type="button" data-cfd-action="checkEngine">Check local engine</button></div>
+      <button type="button" data-cfd-action="checkEngine">${esc(options.transport?.checkLabel || 'Check local engine')}</button></div>
       <p data-cfd-engine class="hp-cfd-help"></p><p data-cfd-status role="status" aria-live="polite"></p>
       <p data-cfd-cancel-warning role="alert" hidden></p>
       <div class="hp-cfd-overview"><div data-cfd-plot></div><div><p data-cfd-dimensions></p>
@@ -526,7 +549,7 @@
       <button type="button" data-cfd-action="run">Run OpenFOAM</button><button type="button" data-cfd-action="cancel">Cancel run</button>
       <button type="button" data-cfd-action="save">Save inputs to project</button>
       <button type="button" data-cfd-action="discard">Reload saved inputs</button><button type="button" data-cfd-action="clear">Clear current result</button></div>
-      <p data-cfd-pending class="hp-cfd-help"></p><p data-cfd-prepared></p>
+      <p data-cfd-pending class="hp-cfd-help"></p><p data-cfd-prepared></p><p data-cfd-binding class="hp-cfd-help"></p>
       <div data-cfd-output hidden><label>Computed quantity<select data-cfd-metric><option value="temperature">Temperature (C)</option>
       <option value="speed">Speed (m/s)</option></select></label><div data-cfd-results></div>
       <h3>Conservation diagnostics</h3><div data-cfd-balances></div>
@@ -628,7 +651,9 @@
       }
       by('pending').textContent = state.pending ? 'Unsaved CFD inputs are tracked as project-owned drafts. Save inputs explicitly to include them in project JSON and Undo/Redo.' :
         'Typing, preparing and running do not change room geometry. CFD cases/results are separate from the project JSON.';
+      if (options.transport) by('pending').textContent += ' Save inputs changes only the Design working copy; use Save Design separately for account persistence.';
       by('prepared').textContent = state.manifest ? `${state.manifest.mesh.cells.toLocaleString()} planned cells; ${state.manifest.probeLocations.length} receiver samples. Case ${state.manifest.caseHash.slice(0, 12)}. Engine verification pending.` : '';
+      by('binding').textContent = state.nativeContext ? `Captured working-copy case for account project ${state.nativeContext.project_id}, checked against saved Design version ${state.nativeContext.design_version}. Preparation does not save or replace the Design.` : '';
       by('output').hidden = !state.result;
       by('results').innerHTML = state.result ? plotSvg(geometry, state.result, metric) : '';
       by('balances').innerHTML = state.result ? conservationMarkup(state.result.diagnostics) : '';

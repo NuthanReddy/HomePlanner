@@ -89,5 +89,94 @@
       fail('Reservation wall allowance is below the supported numerical resolution.');
     return result;
   }
-  return Object.freeze({ intersection, subtractRectangle, area, reservationBounds });
+  function union(values) {
+    const result = [];
+    for (const item of rectangles(values, 'Union rectangles').sort(order))
+      result.push(...subtractRectangle(item, result));
+    return Object.freeze(result.sort(order).map(frozen));
+  }
+  function orthogonalOutline(value) {
+    if (!Array.isArray(value) || value.length < 4 || value.length > 128)
+      fail('Room outline needs 4 to 128 right-angle corners.');
+    const points = value.map((point, index) => {
+      if (!point || Object.keys(point).some(key => !['x', 'y'].includes(key)) ||
+          !Number.isFinite(point.x) || !Number.isFinite(point.y))
+        fail(`Corner ${index + 1} needs finite x/y coordinates.`);
+      return { x: point.x, y: point.y };
+    });
+    let signed = 0;
+    const segments = points.map((a, i) => {
+      const b = points[(i + 1) % points.length], dx = b.x - a.x, dy = b.y - a.y;
+      if ((dx === 0) === (dy === 0)) fail(`Edge ${i + 1} must have positive length and be horizontal or vertical.`);
+      const c = points[(i + 2) % points.length];
+      if ((dx === 0 && b.x === c.x) || (dy === 0 && b.y === c.y))
+        fail('Each corner must turn a right angle; remove duplicate or collinear corners.');
+      signed += a.x * b.y - b.x * a.y;
+      return { a, b, vertical: dx === 0 };
+    });
+    for (let i = 0; i < segments.length; i++) for (let j = i + 1; j < segments.length; j++) {
+      if (j === i + 1 || i === 0 && j === segments.length - 1) continue;
+      const a = segments[i], b = segments[j];
+      if (Math.max(Math.min(a.a.x, a.b.x), Math.min(b.a.x, b.b.x)) <=
+          Math.min(Math.max(a.a.x, a.b.x), Math.max(b.a.x, b.b.x)) &&
+          Math.max(Math.min(a.a.y, a.b.y), Math.min(b.a.y, b.b.y)) <=
+          Math.min(Math.max(a.a.y, a.b.y), Math.max(b.a.y, b.b.y)))
+        fail('Room outline cannot cross or touch itself.');
+    }
+    if (!Number.isFinite(signed) || signed === 0) fail('Room outline must enclose positive finite area.');
+    const xs = [...new Set(points.map(p => p.x))].sort((a, b) => a - b);
+    const ys = [...new Set(points.map(p => p.y))].sort((a, b) => a - b);
+    const regions = [];
+    for (let y = 1; y < ys.length; y++) {
+      const middle = (ys[y - 1] + ys[y]) / 2;
+      const crossings = segments.filter(edge => edge.vertical &&
+        middle > Math.min(edge.a.y, edge.b.y) && middle < Math.max(edge.a.y, edge.b.y))
+        .map(edge => edge.a.x).sort((a, b) => a - b);
+      if (crossings.length % 2) fail('Room outline has an unresolved interior.');
+      for (let x = 0; x < crossings.length; x += 2)
+        regions.push(frozen({ x: crossings[x], y: ys[y - 1], w: crossings[x + 1] - crossings[x], h: ys[y] - ys[y - 1] }));
+    }
+    const bounds = frozen({ x: xs[0], y: ys[0], w: xs[xs.length - 1] - xs[0], h: ys[ys.length - 1] - ys[0] });
+    const actualArea = area(regions);
+    if (Math.abs(actualArea - Math.abs(signed) / 2) > 1e-7 * Math.max(1, actualArea))
+      fail('Room outline decomposition does not conserve area.');
+    return Object.freeze({ outline: Object.freeze(points.map(Object.freeze)),
+      regions: Object.freeze(regions), bounds, areaM2: actualArea, clockwise: signed > 0 });
+  }
+  function offsetOutline(value, distance) {
+    if (!Number.isFinite(distance) || distance < 0) fail('Wall allowance must be finite and nonnegative.');
+    const shape = orthogonalOutline(value), points = shape.outline, sign = shape.clockwise ? 1 : -1;
+    const shifted = points.map((point, i) => {
+      const previous = points[(i + points.length - 1) % points.length], next = points[(i + 1) % points.length];
+      const incoming = { x: point.x - previous.x, y: point.y - previous.y };
+      const outgoing = { x: next.x - point.x, y: next.y - point.y };
+      const normal = vector => ({ x: sign * Math.sign(vector.y), y: -sign * Math.sign(vector.x) });
+      const a = normal(incoming), b = normal(outgoing);
+      return { x: point.x + distance * (a.x + b.x), y: point.y + distance * (a.y + b.y) };
+    });
+    const result = orthogonalOutline(shifted);
+    if (shape.regions.some(region => subtractRectangle(region, result.regions).length))
+      fail('The supplied wall allowance cannot surround this outline without collapsing a notch.');
+    return result;
+  }
+  function containsRectangle(values, candidate) {
+    return subtractRectangle(candidate, union(values)).length === 0;
+  }
+  function connectedComponents(values) {
+    const pending=union(values).slice(),components=[];
+    const adjacent=(a,b)=>intersection(a,b)||
+      ((Math.abs(a.x+a.w-b.x)<1e-7||Math.abs(b.x+b.w-a.x)<1e-7)&&
+        Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y)>1e-7)||
+      ((Math.abs(a.y+a.h-b.y)<1e-7||Math.abs(b.y+b.h-a.y)<1e-7)&&
+        Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)>1e-7);
+    while(pending.length){
+      const component=[pending.shift()];
+      for(let i=0;i<component.length;i++)for(let j=pending.length-1;j>=0;j--)
+        if(adjacent(component[i],pending[j]))component.push(...pending.splice(j,1));
+      components.push(union(component));
+    }
+    return components;
+  }
+  return Object.freeze({ intersection, subtractRectangle, area, reservationBounds,
+    union, orthogonalOutline, offsetOutline, containsRectangle, connectedComponents });
 });

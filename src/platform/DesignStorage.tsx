@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { WorkspaceAction } from './WorkspaceAction'
 import { ApiError, request, errorMessage } from './api'
 import { loadDesignRuntime, type DesignDocument } from './design-runtime'
 import type { NativeDesignCache } from './NativeDesign'
 import type { PlannerApi } from '../domain/project/planner-api'
 
 type SavedDesign={project_id:string;version:number;document:DesignDocument|null}
+export type DesignStorageState=Readonly<{projectId:string;version:number|null;blocked:boolean}>
 function draftToken(planner:PlannerApi|null) {
   if(!planner)return null
   const drafts=(window as Window & {HomePlannerDrafts?:{token(owner:PlannerApi):number}}).HomePlannerDrafts
@@ -19,8 +22,11 @@ async function readRecord(value:unknown,id:string):Promise<SavedDesign> {
   return {project_id:id,version:value.version,document}
 }
 
-export function DesignStorage({id,csrf,cache,planner,children}:{
+export function DesignStorage({id,csrf,cache,planner,children,onStateChange,secondaryControls=false,actionHost}:{
   id:string;csrf:string;cache:NativeDesignCache;planner:PlannerApi|null;children:(savedDocumentText:string|null)=>ReactNode
+  onStateChange?:(state:DesignStorageState)=>void
+  secondaryControls?:boolean
+  actionHost?:HTMLElement|null
 }) {
   const [saved,setSaved]=useState<SavedDesign|null>(null)
   const [ready,setReady]=useState(false)
@@ -53,6 +59,10 @@ export function DesignStorage({id,csrf,cache,planner,children}:{
     update()
     return planner.subscribe(update)
   },[planner,saved])
+  useEffect(()=>{
+    onStateChange?.({projectId:id,version:saved?.version??null,blocked:!ready||busy||conflict})
+    return ()=>onStateChange?.({projectId:id,version:null,blocked:true})
+  },[id,saved?.version,ready,busy,conflict,onStateChange])
   async function save() {
     if(!planner||!saved||lock.current)return
     lock.current=true;setBusy(true);setError('')
@@ -84,7 +94,7 @@ export function DesignStorage({id,csrf,cache,planner,children}:{
     } catch(failure) {if(mounted.current)setError(errorMessage(failure))}
     finally {lock.current=false;if(mounted.current)setBusy(false)}
   }
-  return <>
+  const saveControls=<>
     <div className="design-save-bar">
       <button type="button" disabled={!planner||!saved||busy||!dirty} onClick={save}>{busy?'Saving Design...':'Save Design'}</button>
       <span role="status">{dirty?'Unsaved Design edits. ':''}{status}</span>
@@ -92,6 +102,23 @@ export function DesignStorage({id,csrf,cache,planner,children}:{
     </div>
     {error&&<p role="alert" className="error">{error}</p>}
     {!ready&&error&&<button type="button" onClick={()=>{setError('');setLoadAttempt(value=>value+1)}}>Retry loading saved Design</button>}
+  </>
+  const compactControls=<div className="workspace-action-group" role="group" aria-label="Design save">
+    <WorkspaceAction action="save" label={busy?'Saving Design...':'Save Design'} disabled={!planner||!saved||busy||!dirty} onClick={save}/>
+    <span className="workspace-action-status" role="status" title={`${dirty?'Unsaved Design edits. ':''}${status}`}>
+      Design {saved?`v${saved.version}`:''}{busy?' · Saving':dirty?' · Unsaved':''}{conflict?' · Conflict':''}
+      <span className="visually-hidden"> · {status}</span>
+    </span>
+  </div>
+  return <>
     {ready&&<div key={mountVersion}>{children(savedText.current)}</div>}
+    {actionHost?<>
+      {createPortal(compactControls,actionHost)}
+      {error&&<p role="alert" className="error">{error}</p>}
+      {conflict&&<button type="button" disabled={busy} onClick={openSaved}>Open saved Design; discard working copy</button>}
+      {!ready&&error&&<button type="button" onClick={()=>{setError('');setLoadAttempt(value=>value+1)}}>Retry loading saved Design</button>}
+    </>:secondaryControls?<details className="workspace-history" open={error||conflict?true:undefined}>
+      <summary>Design Save &amp; Version{dirty?' · Unsaved edits':''}</summary>{saveControls}
+    </details>:saveControls}
   </>
 }

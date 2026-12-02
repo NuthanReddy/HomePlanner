@@ -17,8 +17,8 @@
   const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
   const copy=value=>JSON.parse(JSON.stringify(value));
   const documents=new WeakMap(),bindings=new WeakMap();
-  const COUNT_TYPES=Object.freeze({livingCount:'living',bedCount:'bedroom',kitchenCount:'kitchen',
-    bathCount:'bathroom',poojaCount:'pooja',liftCount:'lift',stairCount:'staircase',balconyCount:'balcony'});
+  const COUNT_TYPES=Object.freeze({livingCount:'living',diningCount:'dining',bedCount:'bedroom',kitchenCount:'kitchen',
+    bathCount:'bathroom',poojaCount:'pooja',liftCount:'lift',stairCount:'staircase',balconyCount:'balcony',corridorCount:'corridor'});
   const RANGE_PAIRS=Object.freeze([
     ['bedMinW','bedMaxW'],['bedMinD','bedMaxD'],['kitMinW','kitMaxW'],['kitMinD','kitMaxD'],
     ['poojaMinW','poojaMaxW'],['poojaMinD','poojaMaxD'],['windowHeadHeight','ceilingHeight']
@@ -340,7 +340,8 @@
       if(text!==undefined)result.textContent=text;
       return result;
     };
-    const heading=node('h3','Room quantities and defaults');
+    const details=node('details'),summary=node('summary','Room defaults & drafts');
+    details.className='room-programme-disclosure';details.appendChild(summary);
     const help=node('p','Typing stays a draft. Apply or Enter validates all pending room inputs together; leaving a field does not apply it.');
     help.className='mini';
     const status=node('p');status.id='roomProgrammeStatus';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -353,7 +354,8 @@
     }
     const list=node('ul');list.className='mini';
     host.classList.add('card');
-    host.replaceChildren(heading,help,status,alert,actions,list);
+    details.append(help,status,alert,actions,list);
+    host.replaceChildren(details);
     let latest;
     const render=snapshot=>{
       latest=snapshot;
@@ -368,6 +370,8 @@
         else binding.input.removeAttribute('aria-invalid');
       }
       status.textContent=snapshot.notice||`${snapshot.pending.length} pending room input(s). Saved and exported projects include committed values only.`;
+      summary.textContent='Room defaults & drafts'+(snapshot.pending.length?` (${snapshot.pending.length} pending)`:'');
+      if(snapshot.error)details.open=true;
       alert.textContent=snapshot.error;alert.hidden=!snapshot.error;
       const conflicts=snapshot.pending.some(item=>item.conflict||item.unavailable);
       apply.disabled=snapshot.applying||!snapshot.pending.length||conflicts;

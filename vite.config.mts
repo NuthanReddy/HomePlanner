@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 const require = createRequire(import.meta.url)
 const classicAssetsPath = require.resolve('./planner-classic-assets.cjs')
-// Refresh classic editor, discipline and study assets on config reload.
+// Refresh classic editor, corridor, discipline and study assets on config reload.
 delete require.cache[classicAssetsPath]
 const classicPlannerAssets = require(classicAssetsPath)
 

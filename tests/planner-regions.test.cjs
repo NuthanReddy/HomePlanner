@@ -10,7 +10,8 @@ const freeze = value => {
 };
 
 test('rectangle kernel is frozen, dependency-free and identical in browser and CommonJS', () => {
-  assert.deepEqual(Object.keys(Regions), ['intersection', 'subtractRectangle', 'area', 'reservationBounds']);
+  assert.deepEqual(Object.keys(Regions),['intersection','subtractRectangle','area','reservationBounds',
+    'union','orthogonalOutline','offsetOutline','containsRectangle','connectedComponents']);
   assert.ok(Object.isFrozen(Regions));
   const sandbox = {};
   vm.runInNewContext(fs.readFileSync(require.resolve('../planner-regions.js'), 'utf8'), sandbox);

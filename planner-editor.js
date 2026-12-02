@@ -1,6 +1,7 @@
 (function (root, factory) {
   'use strict';
-  const editor = factory(typeof module === 'object' && module.exports ? require('./planner-drafts.js') : root?.HomePlannerDrafts);
+  const editor = factory(typeof module === 'object' && module.exports ? require('./planner-drafts.js') : root?.HomePlannerDrafts,
+    typeof module === 'object' && module.exports ? require('./planner-component-icons.js') : root?.HomePlannerComponentIcons);
   if (typeof module === 'object' && module.exports) module.exports = editor;
   if (!root || !root.document) return;
   root.HomePlannerEditor = editor;
@@ -13,7 +14,7 @@
   if (root.document.readyState === 'loading' && !root.document.getElementById('plannerInspector')) {
     root.document.addEventListener('DOMContentLoaded', start, { once: true });
   } else start();
-})(typeof window === 'object' ? window : null, function (Drafts) {
+})(typeof window === 'object' ? window : null, function (Drafts, ComponentIcons) {
   'use strict';
 
   const DIRECTIONS = { N: 0, E: 90, S: 180, W: 270 };
@@ -435,6 +436,16 @@
         if (!entity) throw new Error('The draft object is unavailable. Its pending inputs are retained.');
         value = ['x', 'y', 'w', 'h'].includes(name) ? entity.rect?.[name]
           : name === 'headM' ? entity.sillM + entity.heightM : entity[name];
+        const corner=/^corner-(\d+)-(x|y)$/.exec(name);
+        if(kind==='room'&&corner){
+         value=entity.outline?.[Number(corner[1])]?.[corner[2]];
+         host={outline:entity.outline||null};
+        }
+        if(name==='space-classification'){
+         value=entity.livingRoomId||'passage';
+         host={spaceKey:entity.spaceKey,regions:entity.usableRegions};
+        }
+        if(name==='leafCount'&&kind==='door')value=entity.leafCount||1;
         if (kind === 'door' || kind === 'window') host = {
           wall: wallDraftBase(state.scene.walls.find(wall => wall.id === entity.wallId)),
           wallId: entity.wallId, kind: entity.kind, ...(name === 'headM' ? { sillM: entity.sillM } : {})
@@ -547,7 +558,7 @@
       cancelConfirmation(owner, false);
       const state = snapshot();
       const container = options.modal ? element('div', 'hp-editor-modal', undefined,
-        document.body || owner.root.parentElement || owner.root) : null;
+        document.fullscreenElement || document.body || owner.root.parentElement || owner.root) : null;
       const group = element('section', options.modal ? 'hp-editor-confirm hp-editor-modal-dialog' : 'hp-editor-confirm',
         undefined, container || owner.confirmation);
       group.setAttribute('role', options.modal ? 'dialog' : 'group');
@@ -824,11 +835,15 @@
       control.value = value || '';
     }
 
-    let objectSelect, identityType, identityId, selectionNote, selectionFields, diagnosticList, floorSelectionHint;
+    let objectSelect, objectGallery, identityType, identityId, selectionNote, selectionFields, diagnosticList, floorSelectionHint;
     if (inspector) {
       const label = element('label', 'hp-editor-label', 'Choose an object on the active floor', inspector.body);
       objectSelect = element('select', 'hp-editor-input hp-editor-object-select', undefined, inspector.body);
       objectSelect.id = 'hp-editor-object-select';
+      objectSelect.classList.add('hp-editor-compat-select');label.classList.add('hp-editor-compat-select');
+      objectSelect.setAttribute('aria-hidden','true');objectSelect.tabIndex=-1;
+      objectGallery = element('div', 'hp-editor-object-gallery', undefined, inspector.body);
+      objectGallery.setAttribute('aria-label','Saved objects on the active floor');
       label.htmlFor = objectSelect.id;
       objectSelect.addEventListener('change', () => {
         if (!objectSelect.value) return;
@@ -916,6 +931,41 @@
       fields.push(ctx => enclosure.update(ctx.entity.stairEnclosure === undefined ? 'enclosed' : ctx.entity.stairEnclosure, ctx));
     }
 
+    function roomOutlineFields(parent,key,fields,firstContext){
+      if(firstContext.entity.reservesSpace||['staircase','lift','corridor'].includes(firstContext.entity.type))return;
+      const section=group(parent,'Right-angle room shape');
+      element('p','hp-editor-help','Corners are building-local metres. Moving a corner carries its two adjoining edge coordinates to keep right angles. Cutouts are excluded from usable area and placement. Existing furniture must fit; unresolved wall hosts remain saved for review.',section);
+      const actions=element('div','hp-editor-actions',undefined,section);
+      for(const name of ['Rectangle','L shape','T shape']){
+        button(actions,name,`shape-${name[0].toLowerCase()}`,()=>run(inspector,()=>{
+          const current=selectedContext(key),r=current.entity.rect;
+          const point=(x,y)=>({x:r.x+x*r.w,y:r.y+y*r.h});
+          const outline=name==='Rectangle'?null:name==='L shape'
+            ? [[0,0],[1,0],[1,.5],[.5,.5],[.5,1],[0,1]].map(([x,y])=>point(x,y))
+            : [[0,0],[1,0],[1,.4],[.7,.4],[.7,1],[.3,1],[.3,.4],[0,.4]].map(([x,y])=>point(x,y));
+          planner.execute({type:'update-room',id:current.entity.id,outline});
+        },'Room shape updated. Review its actual walls and opening hosts; use Undo to restore it.'));
+      }
+      const shape=firstContext.entity.outline;
+      if(!shape)return;
+      const grid=element('div','hp-editor-grid',undefined,section);
+      for(let i=0;i<shape.length;i++)for(const axis of ['x','y']){
+        const control=field(inspector,grid,{
+          id:`hp-editor-corner-${i}-${axis}`,key:`corner-${i}-${axis}`,label:`Corner ${i+1} ${axis.toUpperCase()} (m)`,
+          commit:value=>{
+            const current=selectedContext(key),outline=current.entity.outline.map(point=>({...point}));
+            if(outline.length!==shape.length)throw new Error('The corner count changed. Review the current shape.');
+            const previous=(i+outline.length-1)%outline.length,next=(i+1)%outline.length;
+            const neighbor=outline[previous][axis]===outline[i][axis]?previous:next;
+            const coordinate=numberValue(value,{label:`Corner ${i+1} ${axis.toUpperCase()}`});
+            outline[i][axis]=coordinate;outline[neighbor][axis]=coordinate;
+            planner.execute({type:'update-room',id:current.entity.id,outline});
+          }
+        });
+        fields.push(ctx=>control.update(ctx.entity.outline?.[i]?.[axis],ctx));
+      }
+    }
+
     function openingFields(parent, kind, key, fields, firstContext) {
       const opening = group(parent, kind === 'window' ? 'Window aperture' : 'Door aperture');
       const host = readout(opening, 'Host wall ID');
@@ -945,6 +995,16 @@
           : ctx.entity[name], ctx));
       }
       if (kind === 'door' && firstContext.entity.kind === 'hinged') {
+        const leaves=field(inspector,opening,{
+          id:'hp-editor-door-leafCount',key:'leafCount',label:'Hinged door type',
+          options:[{value:'1',label:'Single leaf · one hinge'},{value:'2',label:'Double leaf · opens at the centre'}],
+          help:'Double doors have two equal schematic leaves hinged at opposite aperture ends. Clear passage remains unverified.',
+          commit:value=>{
+            const current=selectedContext(key);
+            planner.execute({type:'update-door',id:current.entity.id,leafCount:Number(value)});
+          }
+        });
+        fields.push(ctx=>leaves.update(String(ctx.entity.leafCount||1),ctx));
         let swingControl;
         for (const [name, label, choices] of [
           ['hinge', 'Hinge endpoint', [{ value: 'start', label: 'Opening start endpoint' }, { value: 'end', label: 'Opening end endpoint' }]],
@@ -960,7 +1020,10 @@
           });
           inputs.push(control);
           if (name === 'swing') swingControl = control;
-          fields.push(ctx => control.update(ctx.entity[name], ctx));
+          fields.push(ctx => {
+            control.update(ctx.entity[name], ctx);
+            if(name==='hinge')control.input.disabled=ctx.entity.leafCount===2;
+          });
         }
         const svgNamespace = 'http://www.w3.org/2000/svg';
         const sketch = document.createElementNS(svgNamespace, 'svg');
@@ -978,6 +1041,7 @@
         const swingArc = sketchElement('path', 'hp-editor-sketch-arc');
         const openLine = sketchElement('line', 'hp-editor-sketch-leaf');
         const hingeDot = sketchElement('circle', 'hp-editor-sketch-hinge');
+        const secondLeaf=sketchElement('g','hp-editor-sketch-second-leaf');
         const preview = element('p', 'hp-editor-help hp-editor-hinge-preview', '', opening);
         fields.push(ctx => {
           if (!ctx.wall || !model || typeof model.doorGeometry !== 'function') {
@@ -986,8 +1050,9 @@
             return;
           }
           try {
-            const geometry = model.doorGeometry({ ...ctx.entity, openFraction: 1 }, ctx.wall);
-            const points = [geometry.hinge, geometry.closedEnd, geometry.openEnd];
+            const door = model.doorGeometry({ ...ctx.entity, openFraction: 1 }, ctx.wall);
+            const geometry=door.leaves?.[0]||door;
+            const points = (door.leaves||[door]).flatMap(leaf=>[leaf.hinge,leaf.closedEnd,leaf.openEnd]);
             if (points.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))
               || !Number.isFinite(geometry.radiusM) || geometry.radiusM <= 0 || ![0, 1].includes(geometry.arcSweep)) {
               throw new Error('The shared model did not return valid hinge geometry.');
@@ -1010,7 +1075,23 @@
             hingeDot.setAttribute('r', geometry.radiusM * .045);
             swingArc.setAttribute('d', `M ${geometry.closedEnd.x} ${geometry.closedEnd.y} A ${geometry.radiusM} `
               + `${geometry.radiusM} 0 0 ${geometry.arcSweep} ${geometry.openEnd.x} ${geometry.openEnd.y}`);
-            text(preview, `Hinge: X ${metreText(geometry.hinge.x)}, Y ${metreText(geometry.hinge.y)}. `
+            secondLeaf.replaceChildren();
+            if(door.leaves){
+              const other=door.leaves[1];
+              for(const [tag,reference] of [['line',closedLine],['line',openLine],['path',swingArc],['circle',hingeDot]]){
+                const node=document.createElementNS(svgNamespace,tag);
+                node.setAttribute('class',reference.getAttribute('class'));
+                if(tag==='line'){
+                  const end=reference===closedLine?other.closedEnd:other.openEnd;
+                  for(const [key,value] of Object.entries({x1:other.hinge.x,y1:other.hinge.y,x2:end.x,y2:end.y}))node.setAttribute(key,value);
+                }else if(tag==='circle'){
+                  for(const [key,value] of Object.entries({cx:other.hinge.x,cy:other.hinge.y,r:other.radiusM*.045}))node.setAttribute(key,value);
+                }else node.setAttribute('d',`M ${other.closedEnd.x} ${other.closedEnd.y} A ${other.radiusM} ${other.radiusM} 0 0 ${other.arcSweep} ${other.openEnd.x} ${other.openEnd.y}`);
+                secondLeaf.appendChild(node);
+              }
+            }
+            text(preview, (door.leaves?'Two equal leaves, hinged at opposite ends and meeting at the centre. ':
+              `Hinge: X ${metreText(geometry.hinge.x)}, Y ${metreText(geometry.hinge.y)}. `)
               + 'Fully open diagram from the shared door geometry; dashed line is closed position. '
               + 'This preview does not set the operating open fraction.');
             if (document.activeElement !== swingControl.input) {
@@ -1052,7 +1133,8 @@
           ? metreText(ctx.entity.sillM + ctx.entity.heightM) : 'Not available');
         if (requestedWidth) text(requestedWidth, metreText(ctx.entity.requestedClearWidthM));
         if (nominalLeaf) text(nominalLeaf, metreText(ctx.entity.nominalLeafWidthM));
-        for (const control of inputs) control.input.disabled = !ctx.wall;
+        for (const control of inputs) control.input.disabled = !ctx.wall||
+          control.input.dataset.hpEditorField==='hinge'&&ctx.entity.leafCount===2;
       });
       selectionRequests.delete = () => run(inspector, () => {
         const ctx = selectedContext(key);
@@ -1490,8 +1572,28 @@
       selectionRequests = {};
       const updates = [];
       const kind = ctx.selection.kind;
-      if (kind === 'room' || kind === 'furniture') rectFields(selectionFields, kind, key, updates);
-      if (kind === 'room') {
+      if ((kind === 'room'&&!ctx.entity.derivedSpace) || kind === 'furniture') rectFields(selectionFields, kind, key, updates);
+      if(kind==='room'&&ctx.entity.derivedSpace){
+        const section=group(selectionFields,'Connected leftover floor');
+        const assignment=field(inspector,section,{
+          id:'hp-editor-space-classification',key:'space-classification',label:'Count this space as',
+          options:[{value:'passage',label:'Passage (default)'},...ctx.scene.rooms.filter(room=>room.type==='living'&&!room.derivedSpace&&
+            ctx.scene.walls.some(wall=>wall.roomIds.includes(room.id)&&wall.roomIds.includes(ctx.entity.id)))
+            .map(room=>({value:room.id,label:`Part of ${room.label}`}))],
+          commit:value=>{
+            const current=selectedContext(key);
+            planner.execute({type:'classify-space',id:current.entity.id,classification:value==='passage'?'passage':'living',
+              ...(value==='passage'?{}:{livingRoomId:value})});
+          }
+        });
+        const area=readout(section,'Exact usable floor area');
+        updates.push(current=>{
+          assignment.update(current.entity.livingRoomId||'passage',current);
+          text(area,`${Number(current.entity.usableAreaM2).toFixed(2)} m²`);
+        });
+        element('p','hp-editor-help','All connected portions count in whole-house studies. Living assignment is an area classification, not wall demolition or proof of airflow/circulation. Edit neighbouring rooms to change these boundaries. Changed topology retains saved assignments for explicit review.',section);
+      }else if (kind === 'room') {
+        roomOutlineFields(selectionFields,key,updates,ctx);
         if (ctx.entity.type === 'staircase') staircaseFields(selectionFields, key, updates);
         const roomType = readout(selectionFields, 'Room type');
         updates.push(state => text(roomType, state.entity.type || 'Not recorded'));
@@ -1665,8 +1767,54 @@
       const otherFloor = otherFloorId ? state.project.floors.find(floor => floor.id === otherFloorId) : null;
       floorSelectionHint.hidden = !otherFloorId || !tools;
       selectOptions(objectSelect, options, entity ? JSON.stringify({ kind: state.selection.kind, id: state.selection.id }) : '');
+      const galleryKey=JSON.stringify(options.map(option=>{
+        if(!option.value)return option;
+        const item=selectionEntity(state.scene,JSON.parse(option.value));
+        const wall=(state.scene.walls||[]).find(wall=>wall.id===item.wallId);
+        return [option,item.roomId,item.roomIds,wall?.roomIds];
+      }));
+      if(objectGallery.dataset.objects!==galleryKey){
+        const focused=document.activeElement?.dataset?.objectRef;
+        objectGallery.replaceChildren();
+        const grouped=new Map();
+        for(const option of options.slice(1)){
+          const ref=JSON.parse(option.value),item=selectionEntity(state.scene,ref);
+          const wall=(state.scene.walls||[]).find(wall=>wall.id===item.wallId);
+          const roomId=item.roomId||item.roomIds?.[0]||wall?.roomIds?.[0];
+          const room=(state.scene.rooms||[]).find(room=>room.id===roomId);
+          const label=ref.kind==='room'?'Rooms & spaces':room?.label||room?.type||
+            (ref.kind==='balcony'?'Balconies':ref.kind==='wall'?'Walls':ref.kind==='electrical'?'Electrical':'Unassigned components & openings');
+          if(!grouped.has(label))grouped.set(label,[]);
+          grouped.get(label).push({ref,item,value:option.value});
+        }
+        for(const [label,items] of grouped){
+          const section=element('section','hp-editor-object-group',undefined,objectGallery);
+          element('h3','hp-editor-object-group-title',label,section);
+          const grid=element('div','hp-editor-object-grid',undefined,section);
+          for(const {ref,item,value} of items){
+            const name=item.label||item.type||KIND_LABELS[ref.kind];
+            const tile=button(grid,name,'choose-object',()=>run(inspector,()=>{
+              if(!selectionEntity(planner.getScene(),ref))throw new Error('This object is no longer on the active floor.');
+              planner.select(ref);
+            }));
+            tile.classList.add('hp-editor-object-tile');tile.dataset.objectRef=value;
+            tile.setAttribute('aria-label',`Select ${name} · ${KIND_LABELS[ref.kind]}`);
+            tile.title=`${name} · ${KIND_LABELS[ref.kind]} · ${ref.id}`;
+            ComponentIcons?.appendIcon(document,tile,ref.kind==='furniture'?item.type:ref.kind);
+          }
+        }
+        if(options.length===1)element('p','hp-editor-note','No saved objects on this floor.',objectGallery);
+        objectGallery.dataset.objects=galleryKey;
+        if(focused){
+          const replacement=Array.from(objectGallery.querySelectorAll('[data-object-ref]')).find(node=>node.dataset.objectRef===focused);
+          focus(replacement||inspector.heading);
+        }
+      }
+      for(const tile of objectGallery.querySelectorAll('[data-object-ref]')){
+        tile.setAttribute('aria-pressed',String(tile.dataset.objectRef===objectSelect.value));
+      }
       const key = keyFor(state);
-      const shape = entity ? `${key}:${state.selection.kind}:${entity.type || entity.kind || ''}` : `${key}:unavailable`;
+      const shape = entity ? `${key}:${state.selection.kind}:${entity.type || entity.kind || ''}:${entity.outline?.length||0}` : `${key}:unavailable`;
       if (entity) {
         if (selectionKey !== shape) buildSelection({ ...state, entity,
           wall: (state.scene.walls || []).find(wall => wall.id === entity.wallId) }, key);
@@ -1885,7 +2033,99 @@
         reportError(inspector || tools, error);
       }
     }
-    const unsubscribe = planner.subscribe(() => render());
+    const planSvg=document.getElementById('roomPlan');
+    const shortcutRoot=planSvg?.closest('.native-design-workbench')||planSvg;
+    let copied=null,placement=null;
+    const placementStatus=message=>{
+      const status=document.getElementById('componentStatus');
+      if(status)text(status,message);
+      else if(inspector)text(inspector.status,message);
+    };
+    const cancelPlacement=message=>{
+      placement=null;planSvg?.removeAttribute('data-paste-kind');
+      if(message)placementStatus(message);
+    };
+    function copySelection(){
+      const state=snapshot(),entity=selectionEntity(state.scene,state.selection);
+      if(!entity)throw new Error('Select an existing component, hinged door or window to copy.');
+      const kind=state.selection.kind;
+      const plan=state.project.legacy.context?.plan;
+      if(kind==='furniture'){
+        if(!['bed','cupboard','sofa','dining-table','study-table','chair','kitchen-counter',
+          'fan','refrigerator','washing-machine','dishwasher','cooker','microwave','tv','ac',
+          'workstation','office-chair','projector','table-rack','stool','sink','wash-basin','commode','shower'].includes(entity.type))
+          throw new Error('This furniture type has no duplication contract. Use its library tile to add a new item.');
+        const source=plan?.furniture?.find(item=>item.id===entity.sourceId);
+        const properties={type:entity.type,label:entity.label,w:entity.rect.w,h:entity.rect.h};
+        for(const key of ['headLocal','pinned','metadata'])
+          if(source&&Object.prototype.hasOwnProperty.call(source,key))properties[key]=source[key];
+        copied=JSON.parse(JSON.stringify({projectId:state.project.id,kind,properties}));
+      }else if(kind==='window'||kind==='door'&&entity.kind==='hinged'){
+        const source=[...(plan?.customOpenings||[]),...(plan?.openings?.windows||[]),...(plan?.openings?.doors||[])]
+          .find(item=>item.id===entity.sourceId);
+        const properties={widthM:entity.widthM,heightM:entity.heightM,sillM:entity.sillM,
+          openFraction:entity.openFraction,...(kind==='door'?{hinge:entity.hinge,swing:entity.swing,leafCount:entity.leafCount||1}:{})};
+        const metadata={};
+        for(const key of ['label','metadata','optics','operability','windowType','visibleTransmittance',
+          'requestedClearWidthM','nominalLeafWidthM','dimensionConvention','clearWidthVerified','leafWidthAssumed','handingAssumed'])
+          if(source&&Object.prototype.hasOwnProperty.call(source,key))metadata[key]=source[key];
+        properties.copiedProperties=metadata;
+        copied=JSON.parse(JSON.stringify({projectId:state.project.id,kind,properties}));
+      }else throw new Error('Copy supports furniture, hinged doors and windows. Room, balcony, wall, passage and sliding-door clones are not supported; use the library or independent floor duplication instead.');
+      cancelPlacement();
+      placementStatus(`Copied ${entity.label||kind}. Press Ctrl/Cmd+V, then click a compatible room or wall. The source is unchanged.`);
+    }
+    function startPlacement(){
+      const project=planner.getProject();
+      if(!copied||copied.projectId!==project.id)
+        throw new Error('Copy a supported object from this project before pasting. Native text clipboard contents are not imported.');
+      if(!planSvg)throw new Error('The active layout canvas is unavailable.');
+      placement={copy:JSON.parse(JSON.stringify(copied)),projectId:project.id,
+        floorId:project.activeFloorId,revision:project.revision};
+      planSvg.setAttribute('data-paste-kind',copied.kind);
+      const EventClass=document.defaultView?.CustomEvent;
+      if(EventClass)planSvg.dispatchEvent(new EventClass('homeplanner:placement-mode',{bubbles:true}));
+      placementStatus(`Paste ${copied.kind}: click ${copied.kind==='furniture'?'inside a compatible room':'a surviving wall'} at the intended location. Invalid targets are not moved or snapped elsewhere. Escape cancels.`);
+      focus(planSvg);
+    }
+    const unsubscribe = planner.subscribe(()=>{
+      const project=planner.getProject();
+      if(copied&&copied.projectId!==project.id)copied=null;
+      if(placement&&(placement.projectId!==project.id||placement.floorId!==project.activeFloorId||placement.revision!==project.revision))
+        cancelPlacement('Paste cancelled because the project, floor or revision changed. Paste again to review a new target.');
+      render();
+    });
+    const placementPointer=event=>{
+      if(!placement||event.button!==0)return;
+      event.preventDefault();event.stopPropagation();focus(planSvg);
+    };
+    const placementClick=event=>{
+      if(!placement||event.button!==0)return;
+      event.preventDefault();event.stopPropagation();
+      try{
+        const matrix=planSvg.getScreenCTM()?.inverse();
+        if(!matrix)throw new Error('The layout coordinate mapping is unavailable.');
+        const svgPoint=planSvg.createSVGPoint();svgPoint.x=event.clientX;svgPoint.y=event.clientY;
+        const rendered=svgPoint.matrixTransform(matrix),point=planner.layoutPoint({x:rendered.x,y:rendered.y});
+        const project=planner.getProject();
+        if(project.id!==placement.projectId||project.activeFloorId!==placement.floorId||project.revision!==placement.revision)
+          throw new Error('The paste source or target changed. Start placement again.');
+        const {kind,properties}=placement.copy;
+        if(kind==='furniture'){
+          planner.execute({type:'paste-furniture',floorId:placement.floorId,properties,point});
+        }else{
+          const node=event.target.closest?.('[data-planner-kind="wall"][data-planner-id]');
+          const wall=planner.getScene()?.walls.find(item=>item.id===node?.dataset.plannerId);
+          if(!wall)throw new Error('Click the actual surviving wall, not empty space or an existing opening.');
+          const length=wallLength(wall),dx=(wall.end.x-wall.start.x)/length,dy=(wall.end.y-wall.start.y)/length;
+          const offsetM=(point.x-wall.start.x)*dx+(point.y-wall.start.y)*dy-properties.widthM/2;
+          planner.execute({type:kind==='window'?'add-window':'add-door',wallId:wall.id,offsetM,...properties});
+        }
+        cancelPlacement('Copied object placed with a new identity. Use Undo to remove this placement.');
+      }catch(error){placementStatus(`Paste not placed: ${error.message} Choose another target or press Escape.`);}
+    };
+    planSvg?.addEventListener('pointerdown',placementPointer,true);
+    planSvg?.addEventListener('click',placementClick,true);
     const pointerdown = event => {
       pointerNavigation = false;
       for (let node = event.target; node; node = node.parentElement) {
@@ -1898,13 +2138,32 @@
     };
     const clearPointer = () => { pointerNavigation = false; };
     const keydown = event => {
+      const inScope=shortcutRoot?.contains(event.target)||inspector?.root.contains(event.target)||tools?.root.contains(event.target);
+      if(!inScope||event.defaultPrevented||event.isComposing||event.altKey||
+        (event.composedPath?.()||[event.target]).some(isTextEntry))return;
+      const key=String(event.key||'').toLowerCase();
+      if(placement&&key==='escape'){
+        event.preventDefault();event.stopPropagation();cancelPlacement('Paste cancelled. No project edit was made.');return;
+      }
+      if(!(event.ctrlKey||event.metaKey)&&!event.shiftKey&&key==='delete'){
+        event.preventDefault();event.stopPropagation();requestDeleteSelection();return;
+      }
+      if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&['c','v'].includes(key)){
+        event.preventDefault();event.stopPropagation();
+        try{key==='c'?copySelection():startPlacement();}
+        catch(error){
+          if(key==='c'){copied=null;cancelPlacement();}
+          placementStatus(error.message);
+        }
+        return;
+      }
       const action = historyShortcut(event);
       if (!action || !planner[action === 'undo' ? 'canUndo' : 'canRedo']()) return;
       event.preventDefault();
       const owner = inspector && inspector.root.contains(event.target) ? inspector : tools || inspector;
       run(owner, () => planner[action](), `${action === 'undo' ? 'Undo' : 'Redo'} applied.`);
     };
-    document.addEventListener('keydown', keydown);
+    document.addEventListener('keydown', keydown, true);
     document.addEventListener('pointerdown', pointerdown, true);
     document.addEventListener('pointerup', clearPointer, true);
     document.addEventListener('pointercancel', clearPointer, true);
@@ -1920,7 +2179,10 @@
       destroy() {
         destroyed = true;
         unsubscribe();
-        document.removeEventListener('keydown', keydown);
+        document.removeEventListener('keydown', keydown, true);
+        planSvg?.removeEventListener('pointerdown',placementPointer,true);
+        planSvg?.removeEventListener('click',placementClick,true);
+        cancelPlacement();copied=null;
         document.removeEventListener('pointerdown', pointerdown, true);
         document.removeEventListener('pointerup', clearPointer, true);
         document.removeEventListener('pointercancel', clearPointer, true);

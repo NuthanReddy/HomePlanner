@@ -1,0 +1,14 @@
+.ergonomics-study { padding: 0 20px 24px; min-width: 0; }
+.ergonomics-study .study-setup label { margin-bottom: 12px; }
+.ergonomics-study .table-scroll { overflow-x: auto; }
+.ergonomics-study table { width: 100%; border-collapse: collapse; min-width: 660px; }
+.ergonomics-study th, .ergonomics-study td { padding: 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--study-line); }
+.ergonomics-study td:last-child { max-width: 420px; overflow-wrap: anywhere; }
+.ergonomics-map { width: 100%; max-height: 520px; margin: 12px 0; background: #fff; border: 1px solid var(--study-line); }
+.ergo-region { fill: #eff5f5; stroke: #b5c5c5; stroke-width: .012; }
+.ergo-reservation { fill: #eadbc3; stroke: #bba77e; stroke-width: .02; }
+.ergo-furniture { fill: #c7cdd3; stroke: #7c8792; stroke-width: .015; }
+.ergo-wall { stroke: #344351; }
+.ergo-aperture { stroke: #fff; }
+.ergo-route { fill: none; stroke: #0969da; stroke-width: .055; stroke-linejoin: round; }
+@media (max-width: 600px) { .ergonomics-study { padding: 0 12px 20px; } }

@@ -1,8 +1,8 @@
 # Continuity, levels and separate hydraulic reference laws
 
 Checked **17 Sep 2026**. Read [EPA source applicability](sources.md),
-[service networks](../../../../docs/plumbing-networks.md) and
-[drainage coordination](../../../../docs/drainage-coordination.md).
+[service networks](../../../../docs/disciplines/plumbing/plumbing-networks.md) and
+[drainage coordination](../../../../docs/disciplines/drainage/drainage-coordination.md).
 The app currently evaluates topology/geometry and invert intent, **not**
 hydraulic flow, pipe capacity, receiving capacity or permitted discharge.
 

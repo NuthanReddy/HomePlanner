@@ -61,7 +61,7 @@ integrates a finite-reveal vertical aperture independently and checks successive
 refined directional and spatial grids. Full/blocked/half-sky fixtures test the
 normalization; they do not calibrate indoor illuminance.
 
-The current `docs\light-visualizer.md`, `docs\light-display.md` and named tests
+The current `docs\analysis\daylight\light-visualizer.md`, `docs\analysis\daylight\light-display.md` and named tests
 define masks, committed intervals, usable-region fragments and primary versus
 supplied-model evidence. Discontinuous visibility can alias under midpoint
 sampling; report convergence experiments rather than universal accuracy or

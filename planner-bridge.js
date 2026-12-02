@@ -1,10 +1,11 @@
 (function(root){
   'use strict';
   const clone=value=>JSON.parse(JSON.stringify(value));
-  const FLOOR_FIELDS=['wallEdits','doorEdits','windowEdits','furnitureEdits','obstacles','electrical'];
+  const FLOOR_FIELDS=['wallEdits','doorEdits','windowEdits','furnitureEdits','obstacles','electrical','electricalPlans'];
   const SharedModel=typeof module==='object'&&module.exports?require('./planner-model.js'):root.HomePlannerModel;
   const RoomInputs=typeof module==='object'&&module.exports?require('./planner-room-inputs.js'):root.HomePlannerRoomInputs;
   const Projection=typeof module==='object'&&module.exports?require('./planner-projection.js'):root.HomePlannerProjection;
+  const CandidateGenerator=typeof module==='object'&&module.exports?require('./planner-layout-generator.js'):null;
   const freshId=prefix=>`${prefix}-${root.crypto?.randomUUID?.()||`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;
   function freeze(value){
     if(value&&typeof value==='object'&&!Object.isFrozen(value)){
@@ -16,7 +17,7 @@
     if(!Number.isFinite(value)||(positive&&value<=0))throw new Error(`${label} must be ${positive?'positive and ':''}finite.`);
     return value;
   }
-  function preserveLegacyMetadata(previous,captured){
+  function preserveLegacyMetadata(previous,captured,optionalControlDefaults={}){
     const merge=(before,after)=>({...clone(before||{}),...clone(after)});
     const mergeRecord=(before,after)=>{
       const result=merge(before,after);
@@ -28,11 +29,18 @@
     };
     const records=(before,after,id)=>after.map(item=>{
       const key=id(item),prior=typeof key==='string'?(before||[]).find(value=>id(value)===key):null;
-      return prior?mergeRecord(prior,item):clone(item);
+      const result=prior?mergeRecord(prior,item):clone(item);
+      if(item.req&&Object.prototype.hasOwnProperty.call(prior||{},'outline')&&!Object.prototype.hasOwnProperty.call(item,'outline'))
+        delete result.outline;
+      return result;
     });
     const result=merge(previous,captured);
-    result.controls=merge(previous?.controls,captured.controls);
-    for(const [id,value] of Object.entries(captured.controls))
+    // Restoring an older backup must not author newly introduced UI defaults.
+    const capturedControls=Object.fromEntries(Object.entries(captured.controls).filter(([id,state])=>
+      Object.prototype.hasOwnProperty.call(previous?.controls||{},id)||
+      !Object.prototype.hasOwnProperty.call(optionalControlDefaults,id)||state.value!==optionalControlDefaults[id]));
+    result.controls=merge(previous?.controls,capturedControls);
+    for(const [id,value] of Object.entries(capturedControls))
       result.controls[id]=mergeRecord(previous?.controls?.[id],value);
     if(captured.roads){
       result.roads=merge(previous?.roads,captured.roads);
@@ -49,7 +57,11 @@
       const prior=previous?.manualLayouts?.find(([key])=>key===signature)?.[1];
       const merged=merge(prior,layout);
       for(const key of ['rooms','furniture','balconies'])if(layout[key]&&!Array.isArray(layout[key])&&typeof layout[key]==='object')
-        merged[key]=Object.fromEntries(Object.entries(layout[key]).map(([id,value])=>[id,mergeRecord(prior?.[key]?.[id],value)]));
+        merged[key]=Object.fromEntries(Object.entries(layout[key]).map(([id,value])=>{
+          const record=mergeRecord(prior?.[key]?.[id],value);
+          if(key==='rooms'&&!Object.prototype.hasOwnProperty.call(value,'outline'))delete record.outline;
+          return [id,record];
+        }));
       for(const key of ['openings','wallOpenings'])if(Array.isArray(layout[key]))
         merged[key]=records(prior?.[key],layout[key],item=>item.id);
       return [signature,merged];
@@ -86,7 +98,7 @@
       if(typeof value==='string'){
         // Legacy source identities are opaque. The compiler adds the floor
         // namespace, including when the source already looks floor-scoped.
-        if(mode==='legacy'&&(key==='id'||/^sourceIds?$/.test(key)||
+        if(mode==='legacy'&&(key==='id'||key==='corridorId'||/^sourceIds?$/.test(key)||
           (/^(roomIds?|targetRoomId|attachedRoomId)$/.test(key)&&roomSources.has(value))||
           (key==='balconyId'&&balconySources.has(value))))return value;
         if(mode==='obstacles'&&key==='id'&&!value.startsWith(oldId+':'))return value;
@@ -126,7 +138,7 @@
       doc.floors=doc.floors?.length?doc.floors:[{id:freshId('floor'),name:'Ground floor',heightM:3}];
       doc.activeFloorId=doc.activeFloorId||doc.floors[0].id;
       doc.legacy=doc.legacy?.controls?doc.legacy:clone(initialLegacy);
-      FLOOR_FIELDS.forEach(key=>{if(!doc[key])doc[key]=['obstacles','electrical'].includes(key)?[]:{};});
+      FLOOR_FIELDS.forEach(key=>{if(!doc[key])doc[key]=['obstacles','electrical','electricalPlans'].includes(key)?[]:{};});
       return doc;
     }
     normalize(project);
@@ -137,11 +149,17 @@
       if(!floor)throw new Error('The selected floor no longer exists.');
       floor.legacy=clone(doc.legacy);
       floor.wallHeightM=doc.building.wallHeightM;
-      FLOOR_FIELDS.forEach(key=>{floor[key]=clone(doc[key]);});
+      FLOOR_FIELDS.forEach(key=>{
+        if(key==='electricalPlans'&&!Object.prototype.hasOwnProperty.call(doc,key))delete floor[key];
+        else floor[key]=clone(doc[key]);
+      });
     }
     function loadFloor(doc,floor){
       doc.activeFloorId=floor.id;doc.legacy=clone(floor.legacy||initialLegacy);
-      FLOOR_FIELDS.forEach(key=>{doc[key]=clone(floor[key]||(['obstacles','electrical'].includes(key)?[]:{}));});
+      FLOOR_FIELDS.forEach(key=>{
+        if(key==='electricalPlans'&&!Object.prototype.hasOwnProperty.call(floor,key))delete doc[key];
+        else doc[key]=clone(floor[key]||(['obstacles','electrical','electricalPlans'].includes(key)?[]:{}));
+      });
       doc.building.wallHeightM=floor.wallHeightM||floor.legacy?.context?.cfg?.ceilingHeight||2.7432;
     }
     syncActive(project);
@@ -172,16 +190,34 @@
     const sameRect=(a,b)=>a===b||a&&b&&['x','y','w','h'].every(key=>sameNumber(a[key],b[key]));
     function assertRoomLayout(before,after,{changedId=null,removedId=null}={}){
       if(!before)return;
-      const expected=(before.rooms||[]).filter(room=>room.id!==removedId),actual=after?.rooms||[];
+      const expected=(before.rooms||[]).filter(room=>!room.derivedSpace&&room.id!==removedId),
+        actual=(after?.rooms||[]).filter(room=>!room.derivedSpace);
+      const corridor=before.rooms?.find(room=>room.id===changedId&&room.type==='corridor');
+      const movedCorridor=corridor&&actual.find(room=>room.id===changedId);
+      const carried=room=>{
+        if(!movedCorridor||room.type!=='staircase'||room.corridorId!==changedId||room.corridorAccess!=='connected')return null;
+        const dx=movedCorridor.rect.x-corridor.rect.x,dy=movedCorridor.rect.y-corridor.rect.y;
+        return {rect:{...room.rect,x:room.rect.x+dx,y:room.rect.y+dy},
+          module:{...room.module,x:room.module.x+dx,y:room.module.y+dy}};
+      };
       if(!after||before.floorId!==after.floorId||expected.length!==actual.length||
         expected.some(room=>{
           const next=actual.find(item=>item.id===room.id);
-          return !next||room.id!==changedId&&(!sameRect(room.rect,next.rect)||!sameRect(room.module,next.module));
+          const attached=carried(room);
+          if(!next)return true;
+          if(attached)return !sameRect(attached.rect,next.rect)||!sameRect(attached.module,next.module)||
+            next.corridorId!==changedId||next.corridorAccess!=='connected';
+          return room.id!==changedId&&(!sameRect(room.rect,next.rect)||!sameRect(room.module,next.module)||
+            JSON.stringify(room.outline||null)!==JSON.stringify(next.outline||null));
         }))throw new Error('This action would re-layout unrelated rooms. The edit was rolled back; the existing room footprints must be preserved.');
     }
     function assertHistoryLayout(expected,actual){
       assertRoomLayout(expected,actual);
       if(!expected)return;
+      const geometry=scene=>(scene.rooms||[]).map(room=>({id:room.id,outline:room.outline||null,
+        ...(room.derivedSpace?{regions:room.usableRegions,type:room.type,livingRoomId:room.livingRoomId||null}:{})}));
+      if(JSON.stringify(geometry(expected))!==JSON.stringify(geometry(actual)))
+        throw new Error('History could not restore the exact room shapes and connected space classifications.');
       for(const key of ['balconies','furniture']){
         const prior=expected[key]||[],next=actual[key]||[];
         if(prior.length!==next.length||prior.some(item=>{
@@ -193,7 +229,8 @@
       const prior=expected.openings||[],next=actual.openings||[];
       if(prior.length!==next.length||prior.some(item=>{
         const restored=next.find(value=>value.id===item.id);
-        return !restored||['wallId','kind','hinge','swing'].some(field=>item[field]!==restored[field])||
+        return !restored||(item.leafCount||1)!==(restored.leafCount||1)||
+          ['wallId','kind','hinge','swing'].some(field=>item[field]!==restored[field])||
           ['offsetM','widthM','sillM','heightM','openFraction'].some(field=>!sameNumber(item[field],restored[field]));
       }))throw new Error('History could not restore the exact opening layout. Its saved attachments were not replaced.');
     }
@@ -380,12 +417,15 @@
         for(const [id,value] of Object.entries(changes))
           if(RoomInputs.numeric(project.legacy.controls[id]?.value,id)!==value)
             throw new Error('The layout adapter did not retain the exact applied room values. The edit was rolled back.');
-        if(!beforeScene||Object.keys(changes).some(id=>physicalBounds.includes(id)))return;
+        const reducingPerimeterBands=Object.entries(changes).every(([id,value])=>
+          ['frontCorr','backCorr','sideCorr'].includes(id)&&value<=RoomInputs.numeric(before.legacy.controls[id].value,id));
+        if(!beforeScene||Object.keys(changes).some(id=>physicalBounds.includes(id))&&!reducingPerimeterBands)return;
         const after=getScene(),decreased=new Set(Object.entries(changes)
           .filter(([id,value])=>RoomInputs.COUNT_TYPES[id]&&value<RoomInputs.numeric(before.legacy.controls[id].value,id))
           .map(([id])=>RoomInputs.COUNT_TYPES[id]));
         if(!after)throw new Error('Applying room inputs lost the active layout. The previous project was kept.');
         for(const room of beforeScene.rooms){
+          if(room.derivedSpace)continue;
           const next=after.rooms.find(item=>item.id===room.id);
           if(!next&&!decreased.has(room.type)||next&&(!sameRect(room.rect,next.rect)||!sameRect(room.module,next.module)))
             throw new Error('Applying room inputs would re-layout existing rooms. The edit was rolled back; retain the incremental programme-preservation hook.');
@@ -410,6 +450,38 @@
       if(!command||typeof command.type!=='string')throw new Error('Choose a valid editor action.');
       assertJSON(command);
       if(command.type==='update-room-controls')return updateRoomControls(command);
+      if(command.type==='use-ai-plan'){
+        if(command.confirmReplacement!==true)throw new Error('Select and explicitly confirm Use plan before replacing the current floor.');
+        if(busy||gesture)throw new Error('Finish the current edit before using an AI plan.');
+        if(root.HomePlannerDrafts?.hasPending?.(api))throw new Error('Apply or discard pending Design drafts before using a plan.');
+        if(command.sourceKey!==api.exportProject()||command.floorId!==project.activeFloorId)
+          throw new Error('Design changed since generation. Generate fresh alternatives; the current plan was kept.');
+        if(!command.legacy?.context)throw new Error('The selected AI plan has no validated floor layout.');
+        const expected=clone(command.legacy);
+        const generator=CandidateGenerator||root.HomePlannerLayoutGenerator;
+        if(!generator?.validateCandidate||!Array.isArray(command.requests)||!command.requests.length)
+          throw new Error('AI adoption requires the independently validated room requests.');
+        if(typeof command.allowRotation!=='boolean'||typeof command.requireAccess!=='boolean')
+          throw new Error('AI adoption requires explicit rotation and access constraints.');
+        const originalContext=project.legacy.context,geometry=originalContext.g;
+        const core=geometry.core||{x:geometry.coreX,y:geometry.coreY,w:geometry.coreW,h:geometry.coreD};
+        if(JSON.stringify(expected.context.plate)!==JSON.stringify(originalContext.plate)||
+          JSON.stringify(expected.context.cfg.walls)!==JSON.stringify(originalContext.cfg.walls)||
+          ['coreX','coreY','coreW','coreD','outerX','outerY','outerW','outerD'].some(key=>expected.context.g[key]!==geometry[key]))
+          throw new Error('AI adoption cannot change the source plate or building envelope.');
+        const staged=clone(project);staged.legacy=clone(expected);
+        ['wallEdits','doorEdits','windowEdits','furnitureEdits'].forEach(key=>{staged[key]={};});
+        syncActive(staged);Model.validateProject(staged);
+        const expectedScene=Model.buildScene(expected.context,staged);
+        const failures=generator.validateCandidate(expected.context.plan,command.requests,core,expectedScene,
+          {...command,internalWallM:originalContext.cfg.walls.internal});
+        if(failures.length)throw new Error(`AI adoption failed validation: ${failures.join(' ')}`);
+        return commit('Use AI plan',doc=>{
+          doc.legacy=clone(expected);
+          ['wallEdits','doorEdits','windowEdits','furnitureEdits'].forEach(key=>{doc[key]={};});
+          selection=null;
+        },{restore:true,verify:()=>assertHistoryLayout(expectedScene,getScene())});
+      }
       acceptLegacy();
       const type=command.type;
       const patch=(value,label)=>{
@@ -423,14 +495,42 @@
         environmentPatch=patch(command.environmentPatch,'environment provenance');
       }
       if(type==='select-floor')return navigateFloor(command.id);
+      if(type==='set-opening-operations'){
+        if(!Array.isArray(command.openings)||!command.openings.length||command.openings.length>512)
+          throw new Error('Supply between 1 and 512 exact opening references.');
+        const fraction=finite(command.openFraction,'Opening fraction');
+        if(fraction<0||fraction>1)throw new Error('Opening fraction must be between zero and one.');
+        const scenes=getScenes(),seen=new Set();
+        const changes=command.openings.map(ref=>{
+          if(!ref||typeof ref.floorId!=='string'||typeof ref.entityId!=='string')
+            throw new Error('Supply exact floor and opening identities.');
+          const key=JSON.stringify([ref.floorId,ref.entityId]);
+          if(seen.has(key))throw new Error('Duplicate opening operation reference.');
+          seen.add(key);
+          const scene=scenes.find(scene=>scene.floorId===ref.floorId);
+          const opening=scene?.openings.find(opening=>opening.id===ref.entityId);
+          if(!opening||!['window','hinged','sliding'].includes(opening.kind)||
+            !scene.walls.some(wall=>wall.id===opening.wallId&&!wall.removed&&wall.openings.some(item=>item.id===opening.id)))
+            throw new Error('An opening host is missing or its operation is unsupported. Repair it in Design.');
+          return {...ref,field:opening.kind==='window'?'windowEdits':'doorEdits'};
+        });
+        return commit(type,doc=>{
+          for(const change of changes){
+            const owner=change.floorId===doc.activeFloorId?doc:doc.floors.find(floor=>floor.id===change.floorId);
+            owner[change.field][change.entityId]={...(owner[change.field][change.entityId]||{}),openFraction:fraction};
+          }
+        });
+      }
       const featureCommand=['set-authored','upsert-authored','delete-authored','set-documentation','set-site-datum'].includes(type);
       if(featureCommand)Model.assertJSON(command);
       const render=!featureCommand&&!['update-site','update-solar-inputs','set-environment','rename-project'].includes(type);
       const restore=['add-floor','delete-floor'].includes(type);
       const entityTypes={'update-room':'room','delete-room':'room','delete-balcony':'balcony','update-furniture':'furniture','rotate-furniture':'furniture',
         'delete-furniture':'furniture','update-door':'door','update-window':'window','delete-opening':'opening',
-        'open-wall':'wall','restore-wall':'wall','trim-wall':'wall'};
+        'open-wall':'wall','restore-wall':'wall','trim-wall':'wall','classify-space':'room'};
       const entity=entityTypes[type]?find(entityTypes[type],command.id):null;
+      if(entity?.derivedSpace&&['update-room','delete-room'].includes(type))
+        throw new Error('This passage is derived from the surrounding rooms. Edit those boundaries, or assign the space to a living room in Properties.');
       const stairEnclosure=Object.prototype.hasOwnProperty.call(command,'stairEnclosure');
       if(stairEnclosure){
         if(type!=='update-room'||entity?.type!=='staircase')
@@ -441,8 +541,8 @@
           (command.rect===undefined||['x','y','w','h'].every(key=>command.rect?.[key]===entity.rect[key])))
           return getProject();
       }
-      const beforeLayout=entity||type==='add-window'||type==='add-door'?getScene():null;
-      let added=null,deletedBalcony=null,deletedOpening=null;
+      const beforeLayout=entity||['add-window','add-door','paste-furniture'].includes(type)?getScene():null;
+      let added=null,addedFurniture=null,deletedBalcony=null,deletedOpening=null;
       return commit(type,doc=>{
         if(type==='link-native-site'){
           if(typeof adapter.applyNativeSite!=='function')throw new Error('The current Design cannot apply saved Site inputs.');
@@ -483,11 +583,27 @@
           Object.assign(doc.building,patch(command.patch,'building input'));
           if(environmentPatch)doc.environment={...doc.environment,...environmentPatch};
           if(command.patch.wallHeightM!==undefined)adapter.setCeiling(command.patch.wallHeightM);
-        }else if(type==='set-obstacles'||type==='set-electrical'){
+        }else if(type==='set-obstacles'||type==='set-electrical'||type==='set-electrical-plans'){
           if(!Array.isArray(command.value))throw new Error('The item list must be an array.');
-          doc[type==='set-obstacles'?'obstacles':'electrical']=clone(command.value);
+          doc[type==='set-obstacles'?'obstacles':type==='set-electrical'?'electrical':'electricalPlans']=clone(command.value);
         }else if(type==='set-environment'){
           doc.environment={...doc.environment,...patch(command.patch,'analysis configuration')};
+        }else if(type==='classify-space'){
+          if(!entity.derivedSpace)throw new Error('Choose a connected leftover floor space.');
+          if(!['passage','living'].includes(command.classification))throw new Error('Choose passage or a living-room assignment.');
+          const floor=active(doc),list=floor.spaceAssignments||(floor.spaceAssignments=[]);
+          const index=list.findIndex(item=>item.spaceKey===entity.spaceKey);
+          if(command.classification==='passage'){
+            if(index>=0)list.splice(index,1);
+          }else{
+            const scene=getScene(),living=scene.rooms.find(room=>room.id===command.livingRoomId&&room.type==='living'&&!room.derivedSpace);
+            if(!living)throw new Error('Choose an existing living room on this floor.');
+            if(!scene.walls.some(wall=>wall.roomIds.includes(living.id)&&wall.roomIds.includes(entity.id)))
+              throw new Error('Assign this connected space to an adjoining living room. No wall is removed automatically.');
+            const record={id:index>=0?list[index].id:freshId('space-assignment'),spaceKey:entity.spaceKey,
+              classification:'living',livingRoomId:living.id,regions:clone(entity.usableRegions)};
+            if(index>=0)list[index]=record;else list.push(record);
+          }
         }else if(type==='delete-room'){
           if(command.confirmRemoval!==true)throw new Error('Confirm removal of the selected room and its room-owned components.');
           if(typeof adapter.deleteRoom!=='function')throw new Error('Room removal is unavailable in this layout adapter.');
@@ -521,9 +637,9 @@
           floor.id=id;floor.name=typeof command.name==='string'&&command.name.trim()?command.name.trim():`Floor ${doc.floors.length}`;
           if(!source){
             floor.legacy.manualLayouts=[];floor.legacy.context=null;delete floor.legacy.roomIdentities;
-            Object.keys(floor.legacy.controls).filter(key=>/^(living|bed|kitchen|bath|pooja|balcony|lift|stair)Count$/.test(key))
+            Object.keys(floor.legacy.controls).filter(key=>/^(living|dining|bed|kitchen|bath|pooja|balcony|lift|stair|corridor)Count$/.test(key))
               .forEach(key=>{floor.legacy.controls[key]={value:'0'};});
-            FLOOR_FIELDS.forEach(key=>{floor[key]=['obstacles','electrical'].includes(key)?[]:{};});
+            FLOOR_FIELDS.forEach(key=>{floor[key]=['obstacles','electrical','electricalPlans'].includes(key)?[]:{};});
           }
           doc.floors.push(floor);loadFloor(doc,floor);selection=null;
         }else if(type==='update-floor'){
@@ -542,7 +658,7 @@
           loadFloor(doc,doc.floors[Math.min(index,doc.floors.length-1)]);selection=null;
         }else if(type==='update-door'||type==='update-window'){
           const record={...(doc[type==='update-door'?'doorEdits':'windowEdits'][entity.id]||{})};
-          const keys=type==='update-door'?['hinge','swing','offsetM','widthM','heightM','openFraction']:['offsetM','widthM','sillM','heightM','openFraction'];
+          const keys=type==='update-door'?['hinge','swing','leafCount','offsetM','widthM','heightM','openFraction']:['offsetM','widthM','sillM','heightM','openFraction'];
           keys.forEach(key=>{if(command[key]!==undefined)record[key]=command[key];});
           if(record.widthM!==undefined)finite(record.widthM,'Opening width',true);
           if(record.widthM!==undefined&&record.widthM<(type==='update-door'?.68:.3))
@@ -553,6 +669,8 @@
             throw new Error('Opening fraction must be between zero and one.');
           if(record.hinge!==undefined&&!['start','end'].includes(record.hinge))throw new Error('Choose a valid hinge end.');
           if(record.swing!==undefined&&!['left','right'].includes(record.swing))throw new Error('Choose a valid swing side.');
+          if(record.leafCount!==undefined&&(![1,2].includes(record.leafCount)||entity.kind!=='hinged'))
+            throw new Error('Choose one or two leaves for a hinged door.');
           const wall=find('wall',entity.wallId);
           checkOpening(wall,{...entity,...record},entity.kind,entity.id);
           if(!entity.hosted&&command.widthM!==undefined&&Math.abs(command.widthM-entity.widthM)>1e-7){
@@ -614,6 +732,11 @@
           delete doc.wallEdits[entity.id];
           const restored=adapter.restoreWall(entity);
           if(!authored&&!restored)throw new Error('There is no removed partition to restore. Edit or remove the hosted opening instead.');
+        }else if(type==='paste-furniture'){
+          if(command.floorId!==doc.activeFloorId)throw new Error('The paste target floor changed. Start placement again.');
+          if(typeof adapter.addFurniture!=='function')throw new Error('Furniture duplication is unavailable in this layout adapter.');
+          const sourceId=adapter.addFurniture(command.properties,command.point);
+          addedFurniture={sourceId,before:beforeLayout};
         }else if(type==='add-window'||type==='add-door'){
           const wall=find('wall',command.wallId),kind=type==='add-window'?'window':'hinged';
           if(command.kind!==undefined&&command.kind!==kind)throw new Error('The opening kind must match the requested door or window action.');
@@ -630,6 +753,12 @@
           adapter.edit(command,entity,doc);
         }else throw new Error('This editor action is not supported.');
       },{restore,render,verify:()=>{
+        if(addedFurniture){
+          const scene=getScene(),item=scene?.furniture.find(item=>item.sourceId===addedFurniture.sourceId);
+          if(!item)throw new Error('The copied component was not retained. Placement was rolled back.');
+          assertHistoryLayout(addedFurniture.before,{...scene,furniture:scene.furniture.filter(value=>value.id!==item.id)});
+          selection=Object.freeze({kind:'furniture',id:item.id});
+        }
         if(stairEnclosure){
           const stair=getScene()?.rooms.find(room=>room.id===entity.id);
           if(!stair||stair.stairEnclosure!==command.stairEnclosure)
@@ -750,6 +879,10 @@
     }
     const api={
       getProject,getScene,getScenes,getSelection:()=>selection,execute,
+      layoutPoint(point){
+        if(typeof adapter.layoutPoint!=='function')throw new Error('The layout coordinate mapping is unavailable.');
+        return freeze(adapter.layoutPoint({x:finite(point?.x,'Canvas X'),y:finite(point?.y,'Canvas Y')}));
+      },
       getRoomControlSpecifications,
       isApplyingRoomControls:()=>busy&&roomControlsForward,
       getObserverErrors:()=>Object.freeze(observerErrors.slice()),
@@ -858,7 +991,9 @@
       }));
       return preserveLegacyMetadata(controller?.getProject().legacy,{controls:readControls(),roads,
         splitAxis:splitAxisEdge()||null,roomIdentities:clone(roomIdentityState),
-        manualLayouts:clone([...roomManualLayouts.entries()]),context:contextSnapshot()});
+        manualLayouts:clone([...roomManualLayouts.entries()]),context:contextSnapshot()},
+        {...Object.fromEntries(['corridorCount','corridorW','corridorD'].map(id=>[id,document.getElementById(id)?.defaultValue])),
+          manualDoorLeaves:'1'});
     },
     restore(legacy){
       roomIdentityState=clone(legacy.roomIdentities||{});
@@ -962,11 +1097,40 @@
       if(!ctx)throw new Error('Generate a valid floor layout before removing rooms.');
       roomRemoveFromPlan(ctx,entity.sourceId);
     },
+    layoutPoint(point){
+      if(!root.__roomView?.toLocal)throw new Error('The active layout has no coordinate mapping.');
+      return root.__roomView.toLocal(point.x,point.y);
+    },
+    addFurniture(properties,point){
+      const ctx=root.__roomPlanner;
+      if(!ctx)throw new Error('Generate a valid floor plate before pasting a component.');
+      if(!properties||!Object.prototype.hasOwnProperty.call(ROOM_COMPONENTS,properties.type)||
+        typeof properties.label!=='string')throw new Error('This copied component type is unsupported.');
+      const x=finite(point?.x,'Component X'),y=finite(point?.y,'Component Y');
+      const w=finite(properties.w,'Component width',true),h=finite(properties.h,'Component depth',true);
+      const parent=ctx.plan.placed.find(p=>(p.usableRegions||roomPlacementRegions(p))
+        .some(region=>roomRectInside({x,y,w:0,h:0},region)));
+      if(!parent||!ROOM_COMPONENTS[properties.type].rooms.includes(parent.req.type))
+        throw new Error('Click inside a compatible room. The copied component was not placed.');
+      const candidate={id:freshId('furniture'),type:properties.type,label:properties.label,
+        roomId:parent.req.id,custom:true,x:x-w/2,y:y-h/2,w,h,
+        ...(Object.prototype.hasOwnProperty.call(properties,'headLocal')?{headLocal:properties.headLocal}:{}),
+        ...(Object.prototype.hasOwnProperty.call(properties,'pinned')?{pinned:properties.pinned}:{}),
+        ...(Object.prototype.hasOwnProperty.call(properties,'metadata')?{metadata:clone(properties.metadata)}:{})};
+      if(candidate.headLocal!==undefined&&(candidate.type!=='bed'||!['N','E','S','W'].includes(candidate.headLocal)))
+        throw new Error('The copied bed head direction is invalid.');
+      if(candidate.pinned!==undefined&&typeof candidate.pinned!=='boolean')
+        throw new Error('The copied placement pin is invalid.');
+      const problem=roomEditableError(ctx,{kind:'furniture',furniture:candidate,parent},candidate);
+      if(problem)throw new Error(problem);
+      ctx.plan.furniture.push(candidate);roomSaveManualLayout(ctx);
+      return candidate.id;
+    },
     deleteBalcony(entity){
-      const ctx=root.__roomPlanner,input=document.getElementById('balconyCount');
+      const ctx=root.__roomPlanner,input=$('balconyCount');
       if(!ctx||!ctx.g.balconies.some(item=>item.id===entity.sourceId))
         throw new Error('The selected balcony is no longer on this floor.');
-      const count=setting(input)?numericInputs().readNumber(input):input?.valueAsNumber;
+      const count=HomePlannerRoomInputs.readCount(input,Number(input?.max));
       if(!Number.isSafeInteger(count)||count<1)throw new Error('The balcony quantity is inconsistent. Reopen this floor before deleting.');
       roomStableIds('balcony',count);
       const identities=roomIdentityState.balcony,index=identities.ids.indexOf(entity.sourceId);
@@ -978,8 +1142,7 @@
       saved.wallOpenings=saved.wallOpenings.filter(item=>item.balconyId!==entity.sourceId);
       saved.preserveRooms=true;
       identities.ids.splice(index,1);
-      if(setting(input))numericInputs().writeCommitted(input,count-1);
-      else input.value=String(count-1);
+      HomePlannerRoomInputs.writeCommitted(input,count-1);
       const cfg=roomPlannerConfig();
       makeRoomRequests(cfg);
       roomManualLayouts.set(roomPlanSignature(ctx.plate,cfg),saved);
@@ -1008,10 +1171,16 @@
         const enclosure=Object.prototype.hasOwnProperty.call(command,'stairEnclosure');
         if(enclosure&&(room.req.type!=='staircase'||!['open','enclosed'].includes(command.stairEnclosure)))
           throw new Error('Choose an open or enclosed style for a staircase only.');
-        const rect=command.rect===undefined&&enclosure?entity.rect:command.rect;
+        const hasOutline=Object.prototype.hasOwnProperty.call(command,'outline');
+        if(hasOutline&&(room.req.reserveFootprint||['lift','staircase','corridor'].includes(room.req.type)))
+          throw new Error('Right-angle shapes apply to ordinary rooms, not service reservations or corridors.');
+        const shape=hasOutline&&command.outline!==null?RoomRegions.orthogonalOutline(command.outline):null;
+        const rect=hasOutline?{...(shape?shape.bounds:entity.rect),
+          ...(shape?{outline:shape.outline}:{resetOutline:true})}:
+          command.rect===undefined&&enclosure?entity.rect:command.rect;
         for(const key of ['x','y','w','h'])finite(rect?.[key],key,key==='w'||key==='h');
         if(enclosure)room.req={...room.req,stairEnclosure:command.stairEnclosure};
-        if(!enclosure||['x','y','w','h'].some(key=>rect[key]!==entity.rect[key])){
+        if(hasOutline||!enclosure||['x','y','w','h'].some(key=>rect[key]!==entity.rect[key])){
           if(!roomCommitManual(ctx,room,rect,false,false))throw new Error(ctx.editError);
         }
       }else{
@@ -1050,8 +1219,19 @@
         offsetM:command.offsetM,widthM:command.widthM,heightM:command.heightM,sillM:command.sillM,
         width:command.widthM,height:command.heightM,openFraction:command.openFraction,custom:true,
         label:`${room?.label||'Wall'} ${type}`};
-      if(type==='door'){record.hinge=command.hinge;record.swing=command.swing;}
-      else if(Number.isFinite(ctx.cfg.window?.operability))record.operability=ctx.cfg.window.operability;
+      if(command.copiedProperties){
+        for(const key of ['label','metadata','optics','operability','windowType','visibleTransmittance',
+          'requestedClearWidthM','nominalLeafWidthM','dimensionConvention','clearWidthVerified','leafWidthAssumed','handingAssumed'])
+          if(Object.prototype.hasOwnProperty.call(command.copiedProperties,key))
+            record[key]=clone(command.copiedProperties[key]);
+      }
+      if(type==='door'){record.hinge=command.hinge;record.swing=command.swing;
+        if(command.leafCount!==undefined){
+          if(![1,2].includes(command.leafCount))throw new Error('Choose one or two door leaves.');
+          record.leafCount=command.leafCount;
+        }}
+      else if(!Object.prototype.hasOwnProperty.call(record,'operability')&&Number.isFinite(ctx.cfg.window?.operability))
+        record.operability=ctx.cfg.window.operability;
       ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),record];
       roomSaveManualLayout(ctx);
       return record.id;
@@ -1218,12 +1398,14 @@
         out+=`<line x1="${a.x+nx}" y1="${a.y+ny}" x2="${mx+nx+4*tx}" y2="${my+ny+4*ty}" stroke="var(--warn)" stroke-width="3"/>`+
           `<line x1="${mx-nx-4*tx}" y1="${my-ny-4*ty}" x2="${b.x-nx}" y2="${b.y-ny}" stroke="var(--warn)" stroke-width="3"/>`;
       }else{
-        const geometry=Model.doorGeometry(opening,wall);
+        const door=Model.doorGeometry(opening,wall);
+        for(const geometry of door.leaves||[door]){
         const hinge=point(geometry.hinge.x,geometry.hinge.y);
         const closed=point(geometry.closedEnd.x,geometry.closedEnd.y),open=point(geometry.openEnd.x,geometry.openEnd.y);
         const radius=geometry.radiusM*scale;
         out+=`<path d="M${closed.x} ${closed.y} A${radius} ${radius} 0 0 ${geometry.arcSweep} ${open.x} ${open.y}" fill="none" stroke="var(--warn)" stroke-width="1.2" pointer-events="none"/>`+
           `<line x1="${hinge.x}" y1="${hinge.y}" x2="${open.x}" y2="${open.y}" stroke="var(--warn)" stroke-width="2"/>`;
+        }
       }
       out+=line(opening.segment,isSelected?'var(--acc)':'transparent',12,
         isSelected?'opacity=".2"':'pointer-events="stroke"');

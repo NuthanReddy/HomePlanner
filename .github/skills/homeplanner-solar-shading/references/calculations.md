@@ -1,7 +1,7 @@
 # Solar directions, shadows and interval totals
 
 Checked **17 Sep 2026**. Preserve the [local source conventions](sources.md),
-[sun-path contract](../../../../docs/sun-path.md) and the corrections in the
+[sun-path contract](../../../../docs/analysis/solar/sun-path.md) and the corrections in the
 [existing sunpath research](../../../../docs/research/sunpath.md). That older
 research is a historical gap list, not authority over newer implementation.
 No reference here implements a second production ephemeris.

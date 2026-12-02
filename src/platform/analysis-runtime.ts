@@ -1,16 +1,23 @@
 import type { PlannerApi } from '../domain/project/planner-api'
 import type { NativeSolarSelection } from './analysis-solar'
+import type { CfdTransport } from './cfd-api'
+import type { AirflowWeatherEstimate, AirflowWeatherRecord } from './analysis-airflow'
 
-export interface AnalysisController { dispose(): void }
+export interface AnalysisController { dispose(): void; sync?(): void }
 type StudyMount = (document: Document, runtime: Window, planner: PlannerApi, options?: {
   navigate?: (route: string) => void
   sunPathSelectionsAvailable?: boolean
   getSolarSelection?: () => NativeSolarSelection
+  wholeHouseOnly?: boolean
+  getWeatherContextKey?: () => string
+  getWeatherEstimate?: (mode: 'current' | 'saved', sample?: AirflowWeatherRecord) => Promise<AirflowWeatherEstimate>
 }) => AnalysisController | null
 export interface AnalysisRuntime {
   HomePlannerLightUI: { mount: StudyMount }
   HomePlannerAirflowUI: { mount: StudyMount }
-  HomePlannerCFDUI: { mount: StudyMount }
+  HomePlannerCFDUI: {
+    mount(document: Document, runtime: Window, planner: PlannerApi, options?: { transport?: CfdTransport }): AnalysisController | null
+  }
   HomePlannerReducedUI: {
     mount(host: HTMLElement, planner: PlannerApi, kind: 'pressure' | 'thermal', runtime: Window): AnalysisController
   }

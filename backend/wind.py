@@ -1,4 +1,4 @@
-"""Offline weather import and retained EnvironmentData record-count wind method."""
+"""Weather import, explicit historical retrieval and retained record-count wind method."""
 
 import csv
 import hashlib
@@ -9,7 +9,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+import python_analysis
 
 MAX_TEXT = 6 * 1024 * 1024
 MAX_RECORDS = 200000
@@ -34,6 +35,78 @@ PROVIDER_FIELDS = dict(zip(FIELDS, (
 
 class WeatherError(ValueError):
     pass
+
+
+class WindFetchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: StrictInt = Field(ge=0, le=2147483646)
+    year: StrictInt = Field(ge=1940, le=9998)
+    acknowledge_open_meteo: Literal[True]
+
+    @field_validator("acknowledge_open_meteo", mode="before")
+    @classmethod
+    def explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Explicitly acknowledge sending the applied Site coordinates to Open-Meteo.")
+        return value
+
+
+def fetch_wind_weather(site, inputs):
+    now = datetime.now(timezone.utc)
+    if inputs.year >= now.year:
+        raise WeatherError("Choose a completed historical year, not current or forecast weather.")
+    if site.weather_source != "location":
+        raise WeatherError("Select and apply location-based weather in Site first.")
+    if site.latitude is None or site.longitude is None:
+        raise WeatherError("Apply Site latitude and longitude before fetching historical wind.")
+    params = {
+        "latitude": site.latitude, "longitude": site.longitude,
+        "start_date": f"{inputs.year}-01-01", "end_date": f"{inputs.year}-12-31",
+        "models": "era5", "hourly": ",".join(PROVIDER_FIELDS.values()),
+        "wind_speed_unit": "ms", "temperature_unit": "celsius",
+        "timeformat": "unixtime", "timezone": "GMT",
+    }
+    raw = python_analysis.read_open_meteo(
+        "https://archive-api.open-meteo.com/v1/archive", params,
+        max_bytes=MAX_TEXT, budget_seconds=30, chunk_size=8192)
+    if not isinstance(raw, dict) or raw.get("error") or not isinstance(raw.get("hourly"), dict):
+        raise WeatherError("Open-Meteo did not return an hourly historical weather series.")
+    hourly, units = raw["hourly"], raw.get("hourly_units", {})
+    start = datetime(inputs.year, 1, 1, tzinfo=timezone.utc)
+    end = datetime(inputs.year + 1, 1, 1, tzinfo=timezone.utc)
+    hours = int((end - start).total_seconds() / 3600)
+    times = hourly.get("time")
+    if (not isinstance(units, dict) or units.get("time") != "unixtime"
+            or units.get("wind_speed_10m") != "m/s" or units.get("wind_direction_10m") != "°"
+            or raw.get("utc_offset_seconds") != 0 or raw.get("timezone") not in {"GMT", "UTC"}
+            or not isinstance(times, list) or len(times) != hours
+            or any(not finite(value) or value != start.timestamp() + index * 3600
+                   for index, value in enumerate(times))
+            or any(not isinstance(hourly.get(key), list) or len(hourly[key]) != hours
+                   for key in ("wind_speed_10m", "wind_direction_10m"))):
+        raise WeatherError("Open-Meteo returned unexpected wind units, clock or incomplete year coverage. Previous weather was kept.")
+    dataset = from_open_meteo({**raw, "kind": "reanalysis", "model": "ERA5 (explicit models=era5)"})
+    if not any(row["windSpeedMps"] is not None for row in dataset["records"]):
+        raise WeatherError("The retrieved year has no usable wind speeds. Previous weather was kept.")
+    dataset["source"].update({
+        "label": f"Open-Meteo / ECMWF ERA5 hourly reanalysis ({inputs.year})",
+        "requestedSite": {"latitude": site.latitude, "longitude": site.longitude},
+        "requestedYear": inputs.year, "fetchedAtUTC": iso(datetime.now(timezone.utc)),
+        "requestedLocation": f"{site.latitude}, {site.longitude}",
+        "elevationM": raw.get("elevation") if finite(raw.get("elevation")) else None,
+        "documentation": "https://open-meteo.com/en/docs/historical-weather-api",
+        "termsURL": "https://open-meteo.com/en/terms",
+        "attribution": "Open-Meteo.com; ECMWF ERA5 (Hersbach et al., doi:10.24381/cds.adbb2d47)",
+        "license": "CC BY 4.0 data attribution. Free API is non-commercial, subject to quotas and provider terms.",
+        "spatialMeaning": "ERA5 regional model grid, not on-site measurement or building-resolved surroundings.",
+        "otherVariableTiming": "Instantaneous hourly model samples; durationSeconds is record spacing, not a wind averaging interval.",
+    })
+    warn(dataset["warnings"], "Saved surroundings, facade pressure coefficients and window operation are not inferred or applied to regional wind statistics.")
+    warn(dataset["warnings"], "One historical year is not a multi-year climate normal, a forecast or current weather.")
+    text = json.dumps(dataset, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    if len(text.encode()) > MAX_TEXT:
+        raise WeatherError("Normalized weather exceeds the 6 MiB session budget. Previous weather was kept.")
+    return {"format": "json", "text": text, "filename": f"open-meteo-era5-{inputs.year}.json"}
 
 
 class WindInput(BaseModel):
@@ -443,6 +516,10 @@ def calculate_wind(site, inputs):
         dataset = parse_epw(inputs.text) if inputs.format == "epw" else parse_json(inputs.text)
     except (OverflowError, RecursionError):
         raise WeatherError("Weather data exceeds supported date or nesting bounds.") from None
+    requested_site = dataset["source"].get("requestedSite")
+    if isinstance(requested_site, dict) and (
+            requested_site.get("latitude") != site.latitude or requested_site.get("longitude") != site.longitude):
+        warn(dataset["warnings"], "This retained fetched series was requested for different Site coordinates. Fetch again to study the current location; these statistics still describe the retained source.")
     if inputs.clock == "site":
         if not site.time_zone:
             raise WeatherError("Apply a Site IANA time zone before choosing the Site filter clock.")

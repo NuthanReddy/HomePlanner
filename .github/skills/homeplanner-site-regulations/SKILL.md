@@ -20,8 +20,8 @@ and `homeplanner-project-integrity` for shared state or import/persistence chang
 - `planner-location.js`: opt-in device location.
 - `app.py`, `prohibited-properties.js`, `prohibited_properties`: explicitly
   connected property lookup, parsing/OCR and local report caching.
-- Read [regulatory basis](../../../docs/regulatory-basis.md),
-  [plot geometry](../../../docs/plot-geometry.md), and
+- Read [regulatory basis](../../../docs/site/regulatory-basis.md),
+  [plot geometry](../../../docs/site/plot-geometry.md), and
   [property reports](../../../README-prohibited-properties.md).
 
 ## Required inputs

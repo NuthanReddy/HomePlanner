@@ -52,6 +52,8 @@ export function validateAIPlanningPreferences(input: Pick<AIPlanInput, 'counts' 
       throw new Error('Required kitchen/bathroom adjacency conflicts with mandatory kitchen/bathroom separation.')
   }
 }
+export type AIStairPlacement = 'external' | 'internal'
+export type AICorridorMode = 'auto' | 'none' | 'edge' | 'internal'
 export interface AIPlanInput {
   sourceKey: string
   counts: Record<AIRoomType, number>
@@ -60,6 +62,9 @@ export interface AIPlanInput {
   allowRotation: boolean
   requireAccess: boolean
   passageWidthM?: number
+  stairPlacement?: AIStairPlacement
+  corridorMode?: AICorridorMode
+  fillCore?: boolean
   objectives?: AIObjective[]
   adjacency?: AIAdjacency[]
   baseline?: boolean
@@ -72,10 +77,11 @@ export interface AIPlan {
   seed: number
   core: AIRect
   directions?: Record<'N' | 'E' | 'S' | 'W', 'N' | 'E' | 'S' | 'W'>
+  corridorRole?: 'none' | 'edge' | 'internal'
   passageRegions?: AIRect[]
   doors?: { id: string; roomId: string; targetRoomId: string | null; start: { x: number; y: number }; end: { x: number; y: number } }[]
-  rooms: { id: string; label: string; type: AIRoomType; rect: AIRect; areaM2: number }[]
-  metrics: { usableAreaM2: number; unassignedAreaM2: number; exteriorExposureM: number; plumbingDistanceM: number | null; vastuPenalty?: number; exteriorRoomCount?: number }
+  rooms: { id: string; label: string; type: AIRoomType; rect: AIRect; areaM2: number; stairEntryEdge?: 'N' | 'E' | 'S' | 'W'; liftEnclosure?: 'open' | 'enclosed' }[]
+  metrics: { usableAreaM2: number; unassignedAreaM2: number; fillRatio?: number; exteriorExposureM: number; plumbingDistanceM: number | null; vastuPenalty?: number; exteriorRoomCount?: number }
   warnings: string[]
   accessChecked: boolean
   paretoRank?: number
@@ -89,7 +95,7 @@ export interface AIPlanOwner {
   clear(): void
   use(id: string): ProjectSnapshot
 }
-export type AISolution = { placements: { id: string; rotated: boolean; carpet: AIRect }[]; passage?: AIRect }
+export type AISolution = { placements: { id: string; rotated: boolean; carpet: AIRect; stairEntryEdge?: 'N' | 'E' | 'S' | 'W' }[]; passage?: AIRect }
 export interface AISolveRequest {
   requestId: string
   core: AIRect
@@ -101,7 +107,9 @@ export interface AISolveRequest {
   balconies: { roomId: string; edge: 'N' | 'S' | 'E' | 'W'; coordinate: number; lo: number; hi: number }[]
   allowRotation: boolean
   requireAccess: boolean
-  passageWidthM?: number
+  passageWidthM?: number | null
+  stairPlacement?: AIStairPlacement
+  corridorMode?: AICorridorMode
   seed: number
   maxCandidates: number
   adjacency?: AIAdjacency[]
@@ -143,9 +151,12 @@ export function parseAISolveResult(value: unknown, requestId: string): AISolveRe
       if (typeof room.id !== 'string' || typeof room.rotated !== 'boolean' ||
           !['x', 'y', 'w', 'h'].every(key => typeof carpet[key] === 'number' && Number.isFinite(carpet[key])) ||
           Number(carpet.w) <= 0 || Number(carpet.h) <= 0) throw new Error('Invalid CP-SAT room geometry.')
+      const edge = room.stairEntryEdge
+      if (edge !== undefined && edge !== 'N' && edge !== 'E' && edge !== 'S' && edge !== 'W')
+        throw new Error('Invalid CP-SAT stair entry edge.')
       return { id: room.id, rotated: room.rotated, carpet: {
         x: Number(carpet.x), y: Number(carpet.y), w: Number(carpet.w), h: Number(carpet.h),
-      } }
+      }, ...(edge ? { stairEntryEdge: edge as 'N' | 'E' | 'S' | 'W' } : {}) }
     })
     const passage = item.passage === undefined ? undefined : record(item.passage)
     if (passage && (!['x', 'y', 'w', 'h'].every(key => typeof passage[key] === 'number' && Number.isFinite(passage[key]))

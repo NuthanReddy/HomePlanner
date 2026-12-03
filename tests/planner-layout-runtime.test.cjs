@@ -83,9 +83,9 @@ function fixture(editing=true){
 }
 
 test('incumbent renderer and stair glyph preserve their reviewed extraction baseline',()=>{
-  // Reviewed renderer includes exact shape/residual fills and screen-sized resize bands; stair glyph is unchanged.
+  // Reviewed renderer includes exact shape/residual fills, open-lift/corridor styling and screen-sized resize bands; stair glyph is unchanged.
   for(const [name,digest] of [
-    ['roomSvgPlan','3ec56d52e199f9e12c86d20e8919a2314950d73659543653cc25029f0b680dd8'],
+    ['roomSvgPlan','20e759567cdfc7f1c7d36dc4658f32abe044cb8f90e9ffb91f634e10fc0e0cc2'],
     ['roomStairGlyph','b5ba2ead21df6b6f6f951e514a69e17361da0bf8cdd0b13e87e47922c753a40b']
   ]){
     const extracted=source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0]

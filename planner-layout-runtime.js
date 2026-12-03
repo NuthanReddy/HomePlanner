@@ -532,10 +532,22 @@ function roomSvgPlan(plate,g,plan){
   });
   plan.placed.slice().sort((a,b)=>Number(!!a.req.reserveFootprint)-Number(!!b.req.reserveFootprint)).forEach(p=>{
     out+=`<g data-room-id="${p.req.id}" tabindex="0" role="group" aria-label="${p.req.label}, draggable and resizable">`;
-    if(!effective&&p.req.stairEnclosure!=='open'&&p.req.type!=='corridor')out+=rect(p.module,'var(--svg-deep)','var(--svg-line-strong)',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
+    if(!effective&&p.req.stairEnclosure!=='open'&&p.req.liftEnclosure!=='open'&&p.req.type!=='corridor')out+=rect(p.module,'var(--svg-deep)','var(--svg-line-strong)',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
     (p.usableRegions||[p.carpet]).forEach(region=>{
-      out+=rect(region,ROOM_COLORS[p.req.type],'none',`class="room-draggable" data-room-id="${p.req.id}" data-action="move"`);
+      const stroke=p.req.type==='corridor'||(p.req.type==='lift'&&p.req.liftEnclosure==='open')?'var(--svg-line-strong)':'none';
+      const extra=p.req.type==='corridor'
+        ? `class="room-draggable" data-room-id="${p.req.id}" data-action="move" stroke-dasharray="4 3" fill-opacity=".35"`
+        : p.req.type==='lift'&&p.req.liftEnclosure==='open'
+          ? `class="room-draggable" data-room-id="${p.req.id}" data-action="move" stroke-dasharray="3 2" fill-opacity=".55"`
+          : `class="room-draggable" data-room-id="${p.req.id}" data-action="move"`;
+      out+=rect(region,ROOM_COLORS[p.req.type],stroke,extra);
     });
+    if(p.req.type==='lift'&&p.req.liftEnclosure==='open'){
+      const lb=box(p.carpet);
+      out+=`<g data-lift-symbol="${roomEscapeMarkup(p.req.id)}" pointer-events="none" aria-hidden="true" stroke="var(--svg-on-color)" stroke-width="1" stroke-dasharray="4 3" opacity=".75">`+
+        `<line x1="${lb.x}" y1="${lb.y}" x2="${lb.x+lb.w}" y2="${lb.y+lb.h}"/>`+
+        `<line x1="${lb.x+lb.w}" y1="${lb.y}" x2="${lb.x}" y2="${lb.y+lb.h}"/></g>`;
+    }
     out+=`<title>${p.req.label}: ${f1(p.carpet.w/FT)} by ${f1(p.carpet.h/FT)} ft. Drag to move.</title>`;
     const labelRegion=(p.usableRegions||[p.carpet]).slice().sort((a,b)=>b.w*b.h-a.w*a.h)[0];
     if(p.req.type==='staircase')out+=roomStairGlyph(p,g,point);

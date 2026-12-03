@@ -8,7 +8,12 @@ or other remote services are requested.
 
 The normal 2D application remains available when 3D is closed, unsupported or
 fails. Edits still go through the one shared inspector and project commands;
-native 3D action buttons reveal that inspector without closing 3D.
+native 3D action buttons reveal that inspector without closing 3D. Staircases
+render as schematic two-flight dog-leg steps and landings (rising to the next
+linked floor elevation when present, or illustrative ceiling height otherwise);
+open lifts (`liftEnclosure: 'open'`) render as corner guide posts and a
+translucent cab frame without enclosing masonry walls. These are schematic
+inspection solids, not engineered stair, shaft or slab-opening construction.
 
 ### Model layer controls
 

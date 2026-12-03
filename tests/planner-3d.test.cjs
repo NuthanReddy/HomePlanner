@@ -410,3 +410,25 @@ test('disposal releases shared geometries, materials and textures exactly once',
   View.disposeObject(group);
   counts.forEach(count => assert.equal(count, 1));
 });
+
+test('3D builds schematic two-flight staircases and open lift frames as pickable room meshes', async () => {
+  const THREE = await import('../vendor/three/three.module.min.js');
+  const { scene } = fixture();
+  const project = freeze({ activeFloorId: 'ground', building: { roofThicknessM: .15 }, floors: [{ id: 'ground', name: 'Ground' }] });
+  const floor = freeze({ ...scene, rooms: [
+    { id: 'ground:stair-1', label: 'Staircase 1', type: 'staircase', stairEntryEdge: 'W', rect: { x: 1.5, y: 1.5, w: 3, h: 1.6 } },
+    { id: 'ground:lift-1', label: 'Lift 1', type: 'lift', liftEnclosure: 'open', rect: { x: 1.5, y: 3.5, w: 1.6, h: 1.6 } }
+  ] });
+  const content = View.buildContent(THREE, [floor], project, Model, { cutaway: true });
+  try {
+    const stair = content.refs.get('room\0ground:stair-1');
+    const lift = content.refs.get('room\0ground:lift-1');
+    assert.ok(stair && stair.objects.length >= 16, 'Staircase should include floor, lower/upper steps, landing and divider.');
+    assert.ok(stair.objects.some(mesh => mesh.position.y > 1.2 && mesh.position.y < 3), 'Upper stair flight must rise above mid-height.');
+    assert.match(stair.note, /Schematic two-flight staircase/);
+    assert.ok(lift && lift.objects.length >= 6, 'Open lift should include floor, 4 corner guide posts and translucent cab.');
+    assert.ok(lift.objects.some(mesh => mesh.material.transparent), 'Open lift cab should remain translucent, not opaque masonry.');
+    assert.ok(stair.objects.every(mesh => content.pickables.includes(mesh)));
+    assert.ok(lift.objects.every(mesh => content.pickables.includes(mesh)));
+  } finally { View.disposeObject(content.group); }
+});

@@ -110,17 +110,21 @@ export function NativeDesign({ cache, onDocumentChange, onPlannerChange, record,
     const svg = host.current?.querySelector<SVGSVGElement>('#roomPlan')
     if (!ready || !svg) return
     const measure = () => {
-      const next = measurePlanBounds(svg) ?? DEFAULT_PLAN_BOUNDS
       setPlanCaption(svg.querySelector(':scope > text:last-of-type')?.textContent ?? '')
-      setBounds(previous => Object.keys(next).every(key => next[key as keyof typeof next] === previous[key as keyof typeof next])
-        ? previous : next)
       const planner = mount.current?.planner
       if (planner) markPlanSelection(svg, planner.getScene(), planner.getSelection())
+      const rect = svg.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const next = measurePlanBounds(svg) ?? DEFAULT_PLAN_BOUNDS
+      setBounds(previous => Object.keys(next).every(key => next[key as keyof typeof next] === previous[key as keyof typeof next])
+        ? previous : next)
     }
     const observer = new MutationObserver(measure)
     observer.observe(svg, { childList: true })
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    resize?.observe(svg)
     measure()
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); resize?.disconnect() }
   }, [ready])
   useEffect(() => {
     const svg = host.current?.querySelector<SVGSVGElement>('#roomPlan')
@@ -216,6 +220,7 @@ export function NativeDesign({ cache, onDocumentChange, onPlannerChange, record,
       const three = runtime.Three.mount(root.querySelector('[data-native-three]')!, mounted.planner, runtime.Model, { editor: visibleEditor })
       const unsubscribe = mounted.planner.subscribe(event => {
         if (event.type !== 'selection') setDirty(true)
+        if (event.type === 'restore') { setZoom(1); setOffset({ x: 0, y: 0 }); setPanning(false) }
         if (event.type !== 'selection' || event.selection) {
           setPerimeterBand(null); setBandRemoval(null)
         }

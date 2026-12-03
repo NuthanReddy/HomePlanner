@@ -670,31 +670,46 @@ does not hide the fixed space available.
 **Local CP-SAT is the native default.** The authenticated project-owned API
 uses real OR-Tools 9.14.6206, mandatory wall-inclusive intervals,
 containment/non-overlap, supplied clear-dimension/rotation domains, fixed
-balcony hosts and a reserved 3 ft clear front-to-rear internal passage spine.
-Living contacts the passage; common rooms contact passage or Living, Kitchen
-may instead contact Dining, and Dining contacts passage or Living. Shared access excludes
+balcony hosts and three circulation topologies:
+- **Direct Living entry** (default when no staircase or lift is requested): main
+  entrance opens directly on the frontage wall into Living, with no unnecessary
+  middle corridor.
+- **External staircase + open front-edge corridor**: open verandah corridor
+  along the front edge (`y = 0`) connecting an exterior-perimeter staircase
+  (`entry=N`), an adjacent open lift (`liftEnclosure: 'open'`, no freestanding
+  masonry box walls) and the Living main entrance.
+- **Internal staircase + compact interior passage**: interior passage
+  terminating cleanly inside the plan, connecting the internal staircase,
+  adjacent open lift and Living/rooms.
+
+Staircases and lifts always use dedicated non-overlapping enclosures in AI
+proposals — never carved inside ordinary rooms. Shared access excludes
 private-room transit; ensuites reference the actual stable requested bedroom,
 not its numeric ID suffix. Bathrooms have a hard exterior-edge condition,
 checked again against actual compiled outer walls. Selected Vastu enforces a
 hard geographic southeast-corner Kitchen; other directional preferences supply
 soft hints and a separate geographic-direction penalty for candidate ranking.
-The finite lattice is 0.0001 m (approximately 0.000328084 ft); internal
-SI transport does not change feet inputs/results. Minimums round inward up,
-maxima/core extents down; wall thickness and fixed balcony attachment
-boundaries must be representable without rounding. No supplied constraint is
-relaxed, room omitted or invalid physical doorway accepted.
+Pooja/bathroom and kitchen/bathroom separation forbid shared physical walls
+(and wall-band overlaps) while permitting corner-only contact.
+The finite lattice is 0.0001 m (approximately 0.000328084 ft, with exact
+half-wall internal ticks); internal SI transport does not change feet
+inputs/results. Minimums round inward up, maxima/core extents down; wall
+thickness and fixed balcony attachment boundaries must be representable without
+rounding. When the UI's **Expand flexible rooms to fill buildup area** option
+is checked, upper bounds widen cleanly above entered minimums and CP-SAT
+optimizes room area plus flush wall alignment (followed by deterministic
+post-solve gap closure) to minimize unused voids; unchecking it locks exact
+displayed maxima and fixed bathroom dimensions.
 
 At most 20 rooms and 12 solver candidates are supported. Search attempts caps
-CP-SAT candidates at 12; one worker has 3 seconds per solve and a 12-second
-campaign solver budget. First-feasible solutions are separated by at least
-0.04 normalized mean layout distance before the existing ranking filter.
-This is bounded feasibility sampling, not global architectural optimization.
-`FEASIBLE`, `INFEASIBLE`, `UNKNOWN`, `OPTIMAL` and `MODEL_INVALID` retain real
-solver semantics; a zero/timeout is not an unrestricted architectural
-infeasibility proof. Later diversity-excluded domain status is shown separately.
-The single straight-spine topology and conservative pooja/bath gap exclude some
-valid continuous or alternative-passage configurations. Every returned packing
-still passes the physical compiler/validator below.
+CP-SAT candidates at 12 (up to 6 optimization runs per campaign); one worker
+has 2.5 seconds per solve and a 12-second campaign solver budget. Solutions are
+separated by at least 0.04 normalized mean layout distance and deduplicated
+after gap closure before the existing ranking filter. This is bounded
+optimization, not global architectural optimality. `FEASIBLE`, `INFEASIBLE`,
+`UNKNOWN`, `OPTIMAL` and `MODEL_INVALID` retain real solver semantics; a
+zero/timeout is not an unrestricted architectural infeasibility proof. Every
+returned packing still passes the physical compiler/validator below.
 
 The solve route only authorizes project ownership and computes a detached
 brief; it writes no project, version, history or saved Design. Exact source
@@ -748,21 +763,19 @@ policy, not hydraulic or drainage validation. Other room exterior contact is
 always a built-in ranking preference, not an optional checkbox or an additional
 hard rule. Clearing all additional objectives does not turn it off.
 
-Lift and Staircase counts/dimensions are supplied alongside ordinary rooms.
-Ordinary rooms are solved first; the existing reservation-aware packer then
-places the requested services within the union of Living, Dining and Bedroom
-host footprints, holding the ordinary layout fixed. This staged, bounded
-placement is not joint global service optimization. Open stairs require an
-authored internal corridor, short-end attachment and a fully contained supplied
-entry approach; lifts require actual access doors. Full service footprints
-cannot overlap each other or the clear passage. Ordinary host/service overlap
-is intentional: exact host `usableRegions` and net areas subtract reservations,
-and minimum-area checks do not count the same service floor twice. Unfit
-services reject the candidate rather than disappearing or moving solved rooms.
-Rotation settings remain binding in this second stage. Service-only, access-disabled
+Lift and Staircase counts and dimensions are solved directly alongside ordinary
+rooms in CP-SAT as **dedicated, non-overlapping footprints** — never placed
+inside ordinary rooms. External staircases sit on an outer perimeter edge and
+open their short end onto an open front-edge corridor (`y = 0`); internal
+staircases open onto a compact interior passage. Open lifts (`liftEnclosure: 'open'`)
+omit freestanding masonry box walls, sit beside the staircase when both are
+requested, and maintain continuous flush access onto the designated corridor.
+Full service footprints cannot overlap ordinary rooms, each other, or the clear
+corridor. Unfit services reject the candidate rather than disappearing or moving
+solved rooms. Rotation settings remain binding. Service-only, access-disabled,
 or unsupported wall-adjacency requests report their missing prerequisites.
-Lift adjacency is checked on the final physical scene; open stairs have no
-enclosing shared walls and therefore use corridor access, not wall-adjacency rules.
+Open-lift adjacency is checked on flush footprint boundaries; open stairs have
+no enclosing shared walls and therefore use corridor access, not wall-adjacency rules.
 
 Existing combined Living rooms keep their Living type, exact geometry and IDs.
 No saved room is automatically split or resized. Dining is a new explicit type

@@ -878,3 +878,20 @@ test('legacy role/axis annotations cannot manufacture structural certainty or ro
   assert.equal(scene.headingDeg, 90);
   assert.ok(scene.diagnostics.some(item => /unverified/.test(item.message)));
 });
+
+test('open lift reservations omit freestanding enclosing walls while preserving footprint and validation', () => {
+  const data = fixture('N', false);
+  const lift = {
+    req: { id: 'lift-1', type: 'lift', label: 'Lift 1', reserveFootprint: true, liftEnclosure: 'open' },
+    carpet: { x: 2.2, y: 2.2, w: 1.5, h: 1.5 },
+    module: { x: 2.15, y: 2.15, w: 1.6, h: 1.6 }
+  };
+  data.context.plan.placed.push(lift);
+  const scene = data.scene();
+  const compiled = scene.rooms.find(room => room.sourceId === 'lift-1');
+  assert.equal(compiled.liftEnclosure, 'open');
+  assert.ok(compiled.reservationFootprint);
+  assert.equal(scene.walls.filter(wall => wall.id.includes('room:lift-1:')).length, 0);
+  data.context.plan.placed[0].req.liftEnclosure = 'open';
+  assert.throws(() => data.scene(), /Only a lift can specify its enclosure/);
+});

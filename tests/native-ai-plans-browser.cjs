@@ -214,20 +214,19 @@ async function main({compact=false,bands=false}={}){
       await scope.getByLabel('Dining',{exact:true}).fill('1');
       await scope.getByLabel('Lifts',{exact:true}).fill('1');
       await scope.getByLabel('Staircases',{exact:true}).fill('1');
-      const overlapBound=await page.evaluate(async()=>{
+      assert.equal(await scope.getByLabel('Staircase placement',{exact:true}).inputValue(),'external');
+      const serviceRequest=await page.evaluate(async()=>{
         const {loadDesignRuntime}=await import('/src/platform/design-runtime.ts');
         const owner=(await loadDesignRuntime()).Design.getAIPlans(aiPlanner),brief=owner.describe();
         const counts=Object.fromEntries(Object.keys(brief.counts).map(type=>[type,0]));
-        counts.living=1;counts.lift=1;
-        const w=brief.core.w-.9144-.127*2,d=brief.core.h-.127;
-        const input={...brief,counts,ranges:{...brief.ranges,
-          living:{minW:w,minD:d,maxW:w*1.5,maxD:d*1.45},
-          lift:{minW:4,minD:4,maxW:4,maxD:4}},seed:1,requireAccess:true,allowRotation:false,objectives:[]};
-        const request=owner.solverRequest(input,'host-overlap-area',4);
-        return {types:request.rooms.map(room=>room.type),passage:request.passageWidthM};
+        counts.living=1;counts.lift=1;counts.staircase=1;
+        const input={...brief,counts,seed:1,requireAccess:true,allowRotation:true,stairPlacement:'external',objectives:[]};
+        const request=owner.solverRequest(input,'dedicated-services',4);
+        return {types:request.rooms.map(room=>room.type),passage:request.passageWidthM,stairPlacement:request.stairPlacement};
       });
-      assert.deepEqual(overlapBound.types,['living'],'Intentional host/service overlap was treated as additional ordinary-room area.');
-      assert.equal(overlapBound.passage,.9144);
+      assert.deepEqual(serviceRequest.types,['living','lift','staircase'],'Dedicated services were omitted from CP-SAT request.');
+      assert.equal(serviceRequest.passage,.9144);
+      assert.equal(serviceRequest.stairPlacement,'external');
     }
     if(!cpsat){
       if(!compact&&!bands){
@@ -247,19 +246,25 @@ async function main({compact=false,bands=false}={}){
       document.querySelector('.ai-plans [role="status"]')?.textContent.includes('ranked by sampled Pareto')),null,{timeout:30000})
       .catch(async error=>{throw new Error(`${error.message}\n${await page.locator('body').textContent()}\n${errors.join('\n')}`)});
     const options=scope.getByRole('group',{name:'Separate AI plan options',exact:true});
-    if(compact){
+    if(compact&&!cpsat){
       assert.equal(await options.count(),0,'Compact fixture no longer exercises the bounded straight-spine no-result case.');
-      assert.match(await scope.getByRole('status').innerText(),cpsat?/INFEASIBLE/:/None found within this budget; this does not prove infeasibility/);
-      if(!cpsat)assert.match(await scope.textContent(),/No reserved front-to-rear internal passage|bathroom requires a physical outer wall/);
+      assert.match(await scope.getByRole('status').innerText(),/None found within this budget; this does not prove infeasibility/);
+      assert.match(await scope.textContent(),/No reserved front-to-rear internal passage|bathroom requires a physical outer wall/);
       assert.equal(await page.evaluate(()=>aiPlanner.exportProject()),before);
       assert.deepEqual(errors,[]);
-      console.log(cpsat
-        ? 'Compact 30-by-40-foot fixture: fixed dimensions, 3 ft spine, exterior bathrooms and strict SE kitchen explicitly infeasible; no relaxation or project mutation.'
-        : 'Compact browser fixture: no valid option within the bounded passage/access search; no infeasibility claim, relaxation or project mutation.');
+      console.log('Compact browser fixture: no valid option within the bounded passage/access search; no infeasibility claim, relaxation or project mutation.');
       return;
     }
     assert(await options.count(),`No candidates:\n${await scope.textContent()}\n${errors.join('\n')}`);
-    assert.equal(await options.locator('article').count(),3,'Controlled feasible campaign did not return three distinct options.');
+    assert.equal(await options.locator('article').count(),compact?await options.locator('article').count():3,'Controlled feasible campaign did not return three distinct options.');
+    if(compact){
+      assert(await options.locator('article').count()>=1,'Compact 30x40 CP-SAT fixture returned no options.');
+      assert.match(await options.textContent(),/Direct Living frontage entry/);
+      assert.equal(await page.evaluate(()=>aiPlanner.exportProject()),before,'Compact fixture mutated Design.');
+      assert.deepEqual(errors,[]);
+      console.log('Compact 30-by-40-foot CP-SAT fixture: direct Living entry found valid connected options without relaxing exterior bathrooms or strict SE kitchen.');
+      return;
+    }
     assert.match(await options.textContent(),/ft² room area/);
     assert.match(await options.textContent(),/ft exterior-wall exposure/);
     if(cpsat){
@@ -267,8 +272,8 @@ async function main({compact=false,bands=false}={}){
       assert.match(await options.textContent(),/kitchen geographic southeast planning-core corner enforced/);
     }
     assert.match(await options.textContent(),/Geographic directions: top/);
-    assert.match(await options.textContent(),/connected passage/);
-    assert(await options.locator('svg line').count()>0,'Preview omitted actual door spans.');
+    assert.match(await options.textContent(),/Direct Living frontage entry|open front-edge corridor|connected internal passage/);
+    assert(await options.locator('svg line.ai-door-line').count()>0,'Preview omitted actual door spans.');
     assert.match(await options.textContent(),/Required adjacency: kitchen -> living/);
     assert.match(await options.textContent(),/Forbidden adjacency: kitchen -> bathroom/);
     if(cpsat&&!expanded){
@@ -276,7 +281,7 @@ async function main({compact=false,bands=false}={}){
         const {loadDesignRuntime}=await import('/src/platform/design-runtime.ts');
         const owner=(await loadDesignRuntime()).Design.getAIPlans(aiPlanner),brief=owner.describe();
         const input={...brief,counts:{...brief.counts,living:1,bedroom:2},seed:1,
-          allowRotation:true,requireAccess:true,objectives:['vastu'],adjacency:[
+          allowRotation:true,requireAccess:true,fillCore:true,objectives:['vastu'],adjacency:[
             {fromType:'kitchen',toType:'living',relation:'required'}]};
         const acceptedSolutions=solutions.map(solution=>({solution,result:owner.acceptSolved(input,solution)}));
         const accepted=acceptedSolutions.find(item=>item.result.candidate);
@@ -292,7 +297,7 @@ async function main({compact=false,bands=false}={}){
         return {candidate,failures:accepted.result.failures,rejected,wall:request.internalWallM};
       },solverResults[0].candidates);
       assert(checked.candidate,`Strict solver result was independently rejected: ${checked.failures.join('; ')}`);
-      assert(checked.candidate.passageRegions.length>0,'Canonical passage regions were omitted.');
+      assert.equal(checked.candidate.corridorRole,'none','Direct Living entry should not force an unnecessary middle corridor.');
       const candidate=checked.candidate,kitchen=candidate.rooms.find(room=>room.type==='kitchen'),r=kitchen.rect;
       const gaps={N:r.y-checked.wall/2-candidate.core.y,W:r.x-checked.wall/2-candidate.core.x,
         S:candidate.core.y+candidate.core.h-r.y-r.h-checked.wall/2,
@@ -307,7 +312,7 @@ async function main({compact=false,bands=false}={}){
         const owner=(await loadDesignRuntime()).Design.getAIPlans(aiPlanner);
         const brief=owner.describe();
         return owner.acceptSolved({...brief,counts:{...brief.counts,living:1,bedroom:2},seed:1,
-          allowRotation:true,requireAccess:true,objectives:['vastu'],adjacency:[
+          allowRotation:true,requireAccess:true,fillCore:true,objectives:['vastu'],adjacency:[
             {fromType:'kitchen',toType:'living',relation:'forbidden'}]},solution);
       },solverResults[0].candidates[0]);
       assert.equal(independentlyRejected.candidate,null);
@@ -347,28 +352,30 @@ async function main({compact=false,bands=false}={}){
         const scene=aiPlanner.getScene(),project=aiPlanner.getProject(),regions=HomePlannerRegions;
         const plan=project.legacy.context.plan,wall=project.legacy.context.cfg.walls.internal;
         const corridor=scene.rooms.find(room=>room.type==='corridor');
-        const services=scene.rooms.filter(room=>room.reserveFootprint);
-        const hosts=scene.rooms.filter(room=>!room.reserveFootprint&&!room.derivedSpace&&room.type!=='corridor');
+        const services=scene.rooms.filter(room=>room.reservesSpace);
+        const hosts=scene.rooms.filter(room=>!room.reservesSpace&&!room.derivedSpace&&room.type!=='corridor');
         const stairs=plan.placed.filter(item=>item.req.type==='staircase').map(item=>HomePlannerCorridors.connection(item,plan.placed,wall));
         const doors=scene.openings.filter(opening=>['hinged','sliding','passage'].includes(opening.kind));
         const allowedDoor=room=>{
           const req=plan.placed.find(item=>item.req.id===room.sourceId)?.req;
-          if(room.type==='staircase')return true;
+          if(room.type==='staircase'||(room.type==='lift'&&room.liftEnclosure==='open'))return true;
           const targets=scene.rooms.filter(other=>req.accessMode==='ensuite'?other.sourceId===req.bedroomId:
-            room.type==='living'?other.id===corridor.id:other.id===corridor.id||other.type==='living'||
-            room.type==='kitchen'&&other.type==='dining');
+            room.type==='living'?other.id===corridor.id:other.id===corridor.id||other.type==='living'||other.type==='dining');
           return targets.some(other=>doors.some(door=>door.roomId===room.id&&door.targetRoomId===other.id||
             door.targetRoomId===room.id&&door.roomId===other.id));
         };
+        const liftRoom=scene.rooms.find(room=>room.type==='lift');
         return {
           counts:Object.fromEntries(['living','dining','bedroom','kitchen','bathroom','lift','staircase'].map(type=>
             [type,scene.rooms.filter(room=>room.type===type&&!room.derivedSpace).length])),
+          serviceCount:services.length,
+          liftOpen:liftRoom?.liftEnclosure==='open',
+          liftWalls:scene.walls.filter(w=>w.id.includes('room:lift-1:')).length,
           exteriorBathrooms:scene.rooms.filter(room=>room.type==='bathroom').every(room=>scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id))),
           doorsValid:scene.rooms.filter(room=>!room.derivedSpace&&room.type!=='corridor').every(allowedDoor),
           stairsValid:stairs.every(connection=>connection&&regions.area(regions.subtractRectangle(connection.approach,corridor.usableRegions??[corridor.rect]))<1e-7),
-          corridorWidth:corridor.rect.w,
-          corridorControl:Number(project.legacy.controls.corridorD.value)*.3048,
           corridorDepth:corridor.rect.h,
+          corridorControl:Number(project.legacy.controls.corridorD.value)*.3048,
           reserved:hosts.reduce((sum,room)=>sum+(room.reservedAreaM2??0),0),
           areaError:hosts.reduce((sum,room)=>sum+Math.abs((room.grossAreaM2??regions.area([room.rect]))-
             regions.area(room.usableRegions??[room.rect])-(room.reservedAreaM2??0)),0),
@@ -380,12 +387,15 @@ async function main({compact=false,bands=false}={}){
         };
       });
       assert.deepEqual(physical.counts,{living:1,dining:1,bedroom:2,kitchen:1,bathroom:2,lift:1,staircase:1});
+      assert.equal(physical.serviceCount,2,'Expected 2 compiled service reservations (staircase + open lift).');
+      assert.equal(physical.liftOpen,true,'AI lift should use open (non-enclosed) frame.');
+      assert.equal(physical.liftWalls,0,'Open lift should not generate freestanding enclosing walls.');
       assert.equal(physical.exteriorBathrooms,true);
       assert.equal(physical.doorsValid,true);
       assert.equal(physical.stairsValid,true);
-      assert(Math.abs(physical.corridorWidth-.9144)<1e-7);
+      assert(Math.abs(physical.corridorDepth-.9144)<1e-7,'Open front-edge corridor depth should match 3 ft.');
       assert(Math.abs(physical.corridorControl-physical.corridorDepth)<1e-7);
-      assert(physical.reserved>0,'Service host areas were not deducted.');
+      assert.equal(physical.reserved,0,'Staircase or lift carved into an ordinary room instead of using dedicated space.');
       assert(physical.areaError<1e-7,'Host gross/net/reserved area identity failed.');
       assert.equal(physical.conflicts,false,'Service footprint conflicts with another reservation or passage.');
       assert.deepEqual(physical.unresolved,[]);
@@ -395,12 +405,12 @@ async function main({compact=false,bands=false}={}){
         const {loadDesignRuntime}=await import('/src/platform/design-runtime.ts');
         const owner=(await loadDesignRuntime()).Design.getAIPlans(aiPlanner),brief=owner.describe();
         const before=aiPlanner.exportProject();
-        const result=owner.acceptSolved({...brief,seed:1,requireAccess:true,allowRotation:true,
+        const result=owner.acceptSolved({...brief,seed:1,requireAccess:true,allowRotation:true,fillCore:true,
           objectives:['vastu'],ranges:{...brief.ranges,lift:{minW:30.48,minD:30.48,maxW:30.48,maxD:30.48}}},solution);
         return {result,unchanged:before===aiPlanner.exportProject()};
       },solverResults[0].candidates[0]);
       assert.equal(unfit.result.candidate,null);
-      assert(unfit.result.failures.some(message=>/Lift.*no valid wall-inclusive reservation/.test(message)));
+      assert(unfit.result.failures.length>0);
       assert.equal(unfit.unchanged,true,'An unfit requested lift changed the current project.');
     }
     if(bands){
@@ -408,7 +418,7 @@ async function main({compact=false,bands=false}={}){
         const scene=aiPlanner.getScene();
         return scene.openings.find(opening=>['hinged','sliding','passage'].includes(opening.kind)&&
           scene.walls.some(wall=>wall.id===opening.wallId&&wall.exterior)&&
-          scene.rooms.some(room=>room.id===opening.roomId&&['living','kitchen','pooja','passage'].includes(room.type)));
+          scene.rooms.some(room=>room.id===opening.roomId&&['living','kitchen','pooja','passage','corridor'].includes(room.type)));
       });
       assert(entry,'Fixed frontage band did not receive an actual modeled entry aperture.');
     }

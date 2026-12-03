@@ -407,20 +407,34 @@
             range.minW>range.maxW||range.minD>range.maxD)throw new Error(`${type}: enter positive, ordered dimensional ranges.`);
           cfg[aiRangeKeys[type]]=clone(range);
         }
+        const stairPlacement=input.stairPlacement??'external';
+        if(!['external','internal'].includes(stairPlacement))throw new Error('Choose external or internal staircase placement.');
+        const hasServices=cfg.counts.lift>0||cfg.counts.staircase>0;
+        const corridorMode=input.corridorMode&&input.corridorMode!=='auto'
+          ? input.corridorMode
+          : !input.requireAccess ? 'none' : hasServices ? (stairPlacement==='external'?'edge':'internal') : 'none';
+        if(!['none','edge','internal'].includes(corridorMode))throw new Error('Unsupported corridor mode.');
         if(!aiTypes.some(type=>cfg.counts[type]))throw new Error('Request at least one room.');
-        if((cfg.counts.lift||cfg.counts.staircase)&&!input.requireAccess)
-          throw new Error('Lift/stair proposals require modeled entrance, passage and door access. Enable the access checks.');
+        if(hasServices&&!input.requireAccess)
+          throw new Error('Lift/stair proposals require modeled entrance, corridor and door access. Enable the access checks.');
         if(cfg.counts.bathroom>cfg.counts.bedroom+1)throw new Error('This access model supports one shared bathroom plus one ensuite per bedroom.');
-        if(cfg.bathroom.minW!==cfg.bathroom.maxW||cfg.bathroom.minD!==cfg.bathroom.maxD||
-          Math.abs(cfg.living.maxW-cfg.living.minW*1.5)>ROOM_EPS||
-          Math.abs(cfg.living.maxD-cfg.living.minD*1.45)>ROOM_EPS)
-          throw new Error('Living uses the stated 1.5/1.45 expansion bounds; bathroom dimensions are fixed in this adapter.');
+        if(input.fillCore){
+          const maxSpanW=Math.max(.1,g.core.w-cfg.walls.internal),maxSpanD=Math.max(.1,g.core.h-cfg.walls.internal);
+          for(const [type,factor] of [['living',2.5],['dining',2],['bedroom',2],['kitchen',1.8]]){
+            const key=aiRangeKeys[type],r=cfg[key];
+            r.maxW=Math.max(r.maxW,Math.min(maxSpanW,r.minW*factor));
+            r.maxD=Math.max(r.maxD,Math.min(maxSpanD,r.minD*factor));
+          }
+          const bath=cfg.bathroom;
+          bath.maxW=Math.max(bath.maxW,Math.min(maxSpanW,bath.minW+2*FT));
+          bath.maxD=Math.max(bath.maxD,Math.min(maxSpanD,bath.minD+2*FT));
+        }
         cfg.counts.corridor=0;
         cfg.stairPassageWidthM=passageWidthM;
         const minimumArea=aiTypes.reduce((sum,type)=>{
-          if(['lift','staircase'].includes(type))return sum;
           const range=cfg[aiRangeKeys[type]];
-          return sum+cfg.counts[type]*(range.minW+cfg.walls.internal)*(range.minD+cfg.walls.internal);
+          const pad=['lift','staircase'].includes(type)?2*cfg.walls.internal:cfg.walls.internal;
+          return sum+cfg.counts[type]*(range.minW+pad)*(range.minD+pad);
         },0);
         if(minimumArea>g.core.w*g.core.h+ROOM_EPS)return {candidate:null,stopReason:'minimum-area',failures:[
           `The requested minimum room modules require ${(minimumArea/(FT*FT)).toFixed(1)} ft², but the fixed planning core has ${(g.core.w*g.core.h/(FT*FT)).toFixed(1)} ft². These minimum dimensions cannot all fit; reduce the requested counts/dimensions or explicitly change Site/perimeter bands. No constraint was changed.`
@@ -431,7 +445,7 @@
           roomIdentityState=clone(doc.legacy.roomIdentities||{});
           window.HomePlanner=null;
           roomLayoutGeneratorInstance=null;
-          requests=makeRoomRequests(cfg);
+          requests=makeRoomRequests(cfg).map(request=>request.type==='lift'?{...request,liftEnclosure:'open'}:request);
           const bedrooms=requests.filter(request=>request.type==='bedroom');
           requests.filter(request=>request.type==='bathroom').forEach((request,index)=>{
             request.accessMode=index===0?'shared':'ensuite';
@@ -440,11 +454,11 @@
           signature=roomPlanSignature(plate,cfg);
           identities=clone(roomIdentityState);
           if(input.solverPrepare){
-            if(requests.length>20)throw new Error('Local CP-SAT supports at most 20 ordinary rooms per campaign. No room was omitted.');
+            if(requests.length>20)throw new Error('Local CP-SAT supports at most 20 rooms per campaign. No room was omitted.');
             return {solverRequest:clone({
               ...input.solverPrepare,core:g.core,internalWallM:cfg.walls.internal,
               doorWidthM:ROOM_DOOR_WIDTH,bathroomDoorWidthM:.75,balconyDoorWidthM:ROOM_BALCONY_SLIDER_MIN,
-              rooms:requests.filter(request=>!request.reserveFootprint).map(request=>({id:request.id,type:request.type,range:request.range,
+              rooms:requests.map(request=>({id:request.id,type:request.type,range:request.range,
                 requiredEdges:input.objectives?.includes('vastu')&&request.type==='kitchen'
                   ?['S','E'].map(global=>['N','S','E','W'].find(local=>roomLocalEdgeGlobal(local,g.frontEdge)===global)):[],
                 ...(request.accessMode?{accessMode:request.accessMode,bedroomId:request.bedroomId}:{}),
@@ -455,29 +469,38 @@
                 lo:['N','S'].includes(b.attachEdge)?b.x:b.y,
                 hi:['N','S'].includes(b.attachEdge)?b.x+b.w:b.y+b.h})),
               allowRotation:input.allowRotation,requireAccess:input.requireAccess,seed:input.seed,
-              adjacency:adjacency.filter(rule=>!['lift','staircase'].includes(rule.fromType)&&!['lift','staircase'].includes(rule.toType)),
-              passageWidthM
+              adjacency:adjacency.filter(rule=>rule.fromType!=='staircase'&&rule.toType!=='staircase'),
+              passageWidthM:corridorMode==='none'?null:passageWidthM,
+              stairPlacement,corridorMode
             }),candidate:null,failures:[]};
           }
           if(input.solved){
             const placements=input.solved.placements;
-            const ordinaryRequests=requests.filter(request=>!request.reserveFootprint);
-            if(!Array.isArray(placements)||placements.length!==ordinaryRequests.length||
-              new Set(placements.map(item=>item.id)).size!==ordinaryRequests.length)
+            if(!Array.isArray(placements)||placements.length!==requests.length||
+              new Set(placements.map(item=>item.id)).size!==requests.length)
               throw new Error('CP-SAT returned an incomplete or duplicate room set. Current Design unchanged.');
-            const placed=ordinaryRequests.map(req=>{
+            const placed=requests.map(req=>{
               const item=placements.find(item=>item.id===req.id),carpet=item?.carpet;
               if(!carpet||!['x','y','w','h'].every(key=>Number.isFinite(carpet[key]))||typeof item.rotated!=='boolean')
                 throw new Error('CP-SAT returned invalid room geometry. Current Design unchanged.');
               const rotated=item.rotated,range=req.range;
-              return {req,carpet:clone(carpet),module:roomCarpetModule(carpet),rotated,
+              const placedReq=req.type==='staircase'&&item.stairEntryEdge?{...req,stairEntryEdge:item.stairEntryEdge}:req;
+              return {req:placedReq,carpet:clone(carpet),module:roomCarpetModule(carpet),rotated,
                 minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
                 maxW:rotated?range.maxD:range.maxW,maxD:rotated?range.maxW:range.maxD};
             });
-            plan={placed,unmet:[],free:placed.reduce((free,item)=>roomSubtractFree(free,item.module),[clone(g.core)]),
+            plan={placed,unmet:[],free:placed.reduce((free,item)=>roomSubtractFree(free,
+              item.req.reserveFootprint?RoomRegions.reservationBounds(item.carpet,item.module):item.module),[clone(g.core)]),
               totalDeviation:0,index:0};
-            const invalid=[...dependencies.Generator.validateCandidate(plan,ordinaryRequests,g.core,null,
+            const invalid=[...dependencies.Generator.validateCandidate(plan,requests,g.core,null,
               {...input,requireAccess:false,internalWallM:cfg.walls.internal}),...vastuFailures(plan)];
+            for(const svc of placed.filter(item=>item.req.reserveFootprint)){
+              const fp=RoomRegions.reservationBounds(svc.carpet,svc.module);
+              for(const ord of placed.filter(item=>!item.req.reserveFootprint)){
+                if(RoomRegions.intersection(fp,ord.carpet))
+                  invalid.push(`${svc.req.label}: overlaps ${ord.req.label}; stairs and lifts must use dedicated non-overlapping space.`);
+              }
+            }
             if(invalid.length)return {candidate:null,failures:invalid};
             roomAssignBalconies(plan,g,false);
             roomRecalculatePlan(plan,g);
@@ -494,34 +517,59 @@
           }
         }finally{roomIdentityState=oldIdentities;window.HomePlanner=oldPlanner;roomLayoutGeneratorInstance=oldGenerator;}
         const compile=plan=>{
-        let passage=input.solved?.passage;
-        if(input.requireAccess&&!passage&&!input.solved){
-          const xs=[g.core.x,...plan.placed.map(item=>item.module.x+item.module.w+cfg.walls.internal/2)].sort((a,b)=>a-b);
-          passage=xs.map(x=>({x,y:g.core.y,w:passageWidthM,h:g.core.h})).find(region=>
-            region.x>g.core.x+ROOM_EPS&&region.x+region.w<g.core.x+g.core.w-ROOM_EPS&&
-            !plan.placed.some(item=>RoomRegions.intersection(region,RoomRegions.reservationBounds(item.carpet,item.module))));
+        let passage=corridorMode==='none'?undefined:input.solved?.passage;
+        if(input.requireAccess&&corridorMode!=='none'&&!passage&&!input.solved){
+          if(corridorMode==='edge'){
+            const region={x:g.core.x,y:g.core.y,w:g.core.w,h:passageWidthM};
+            if(!plan.placed.some(item=>RoomRegions.intersection(region,RoomRegions.reservationBounds(item.carpet,item.module))))passage=region;
+          }else{
+            const xs=[g.core.x,...plan.placed.map(item=>item.module.x+item.module.w+cfg.walls.internal/2)].sort((a,b)=>a-b);
+            passage=xs.map(x=>({x,y:g.core.y,w:passageWidthM,h:g.core.h})).find(region=>
+              region.x>g.core.x+ROOM_EPS&&region.x+region.w<g.core.x+g.core.w-ROOM_EPS&&
+              !plan.placed.some(item=>RoomRegions.intersection(region,RoomRegions.reservationBounds(item.carpet,item.module))));
+          }
         }
-        if(input.requireAccess&&(!passage||!['x','y','w','h'].every(key=>Number.isFinite(passage[key]))||
-          Math.abs(passage.w-passageWidthM)>.00011||Math.abs(passage.y-g.core.y)>.00011||
-          Math.abs(passage.h-g.core.h)>.00011||passage.x<=g.core.x||passage.x+passage.w>=g.core.x+g.core.w))
-          return {candidate:null,failures:['No reserved front-to-rear internal passage of the requested clear width. This bounded straight-spine search does not prove general infeasibility.']};
+        const validPassage=corridorMode==='none'||(passage&&['x','y','w','h'].every(key=>Number.isFinite(passage[key]))&&(
+          corridorMode==='edge'
+            ? Math.abs(passage.h-passageWidthM)<=.00011&&Math.abs(passage.y-g.core.y)<=.00011&&
+              passage.w>ROOM_EPS&&passage.x>=g.core.x-.00011&&passage.x+passage.w<=g.core.x+g.core.w+.00011
+            : Math.abs(passage.w-passageWidthM)<=.00011&&Math.abs(passage.y-g.core.y)<=.00011&&
+              passage.h>ROOM_EPS&&passage.h<=g.core.h+.00011&&passage.x>g.core.x&&passage.x+passage.w<g.core.x+g.core.w
+        ));
+        if(input.requireAccess&&!validPassage)
+          return {candidate:null,failures:[corridorMode==='edge'
+            ? 'No open front-edge corridor of the requested depth for external staircase/lift access.'
+            : 'No reserved entrance-connected internal passage of the requested clear width.']};
         const services=requests.filter(request=>request.reserveFootprint);
-        if(services.length){
+        if(passage&&corridorMode!=='none'){
           const currentIdentities=roomIdentityState;
           let corridorId;
           try{roomIdentityState=clone(identities);corridorId=roomStableIds('corridor',1)[0];identities=clone(roomIdentityState);}
           finally{roomIdentityState=currentIdentities;}
-          const corridorReq={id:corridorId,type:'corridor',label:'Internal passage',
+          const corridorReq={id:corridorId,type:'corridor',label:corridorMode==='edge'?'Open edge corridor':'Internal passage',
             range:{minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h},priority:-1,seq:-1};
           const corridor={req:corridorReq,carpet:clone(passage),module:clone(passage),rotated:false,
             minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h};
-          const hosts=plan.placed.filter(item=>['living','dining','bedroom'].includes(item.req.type));
-          const hostRegions=hosts.map(item=>RoomRegions.reservationBounds(item.carpet,item.module));
-          if(!hostRegions.length)return {candidate:null,failures:['Service reservations need a Living, Dining or Bedroom host; no host was invented.']};
-          plan=roomLayoutGenerator().packAttempt(g,services,'minimum',0,0,[...plan.placed,corridor],[],null,
-            {regions:hostRegions,allowRotation:input.allowRotation});
-          if(plan.unmet.length)return {candidate:null,failures:plan.unmet.map(request=>`${request.label}: no valid wall-inclusive reservation with passage access fits this candidate. Rooms were not moved or dropped.`)};
-          roomRecalculatePlan(plan,g);
+          if(input.solved){
+            const nextPlaced=[...plan.placed.map(item=>{
+              if(item.req.type==='staircase')return {...item,req:{...item.req,corridorId,corridorRequired:true}};
+              return item;
+            }),corridor];
+            plan={...plan,placed:nextPlaced};
+            roomRecalculatePlan(plan,g);
+          }else if(services.length){
+            const freeRegions=plan.placed.reduce((free,item)=>RoomRegions.union(free.flatMap(region=>
+              RoomRegions.subtractRectangle(region,[RoomRegions.reservationBounds(item.carpet,item.module)]))),[clone(g.core)])
+              .flatMap(region=>RoomRegions.subtractRectangle(region,[passage]));
+            if(!freeRegions.length)return {candidate:null,failures:['No dedicated non-overlapping core space remains for requested stairs or lifts.']};
+            plan=roomLayoutGenerator().packAttempt(g,services,'minimum',0,0,[...plan.placed,corridor],[],null,
+              {regions:freeRegions,allowRotation:input.allowRotation});
+            if(plan.unmet.length)return {candidate:null,failures:plan.unmet.map(request=>`${request.label}: no valid dedicated non-overlapping placement with corridor access fits this candidate. Rooms were not moved or dropped.`)};
+            roomRecalculatePlan(plan,g);
+          }else{
+            plan={...plan,placed:[...plan.placed,corridor]};
+            roomRecalculatePlan(plan,g);
+          }
           cfg.counts.corridor=1;
           cfg.corridor=clone(corridorReq.range);
           signature=roomPlanSignature(plate,cfg);
@@ -544,7 +592,7 @@
         }
         for(const [type,prefix] of [['bedroom','bed'],['kitchen','kit'],['pooja','pooja']])
           for(const [key,suffix] of [['minW','MinW'],['minD','MinD'],['maxW','MaxW'],['maxD','MaxD']])
-            legacy.controls[prefix+suffix]={value:String(input.ranges[type][key]/FT)};
+            legacy.controls[prefix+suffix]={value:String(cfg[aiRangeKeys[type]][key]/FT)};
         for(const [type,prefix] of [['living','living'],['dining','dining'],['bathroom','bath'],['lift','lift']]){
           legacy.controls[prefix+'W']={value:String(cfg[aiRangeKeys[type]].minW/FT)};
           legacy.controls[prefix+'D']={value:String(cfg[aiRangeKeys[type]].minD/FT)};
@@ -563,9 +611,11 @@
           const requested=room=>requests.find(request=>request.id===room.sourceId);
           const connected=new Set();
           const doors=()=>scene.openings.filter(opening=>['hinged','sliding','passage'].includes(opening.kind));
+          const isEntranceDoor=opening=>opening.kind==='hinged'&&!opening.balconyId;
           const flood=()=>{
             connected.clear();
             for(const door of doors()){
+              if(!isEntranceDoor(door))continue;
               const wall=scene.walls.find(item=>item.id===door.wallId);
               if(wall?.exterior&&Math.abs(wall.start.y-(g.outerY+cfg.walls.external/2))<ROOM_EPS&&
                 Math.abs(wall.end.y-(g.outerY+cfg.walls.external/2))<ROOM_EPS&&
@@ -619,17 +669,40 @@
           flood();
           if(!connected.size){
             const frontY=g.outerY+cfg.walls.external/2;
+            const entryRank=wall=>{
+              const wallRooms=wall.roomIds.map(id=>scene.rooms.find(room=>room.id===id)).filter(Boolean);
+              if(corridorMode!=='none'&&wallRooms.some(room=>room.type==='corridor'))return 3;
+              if(corridorMode==='none'&&wallRooms.some(room=>room.type==='living'))return 3;
+              if(wallRooms.some(room=>room.type==='living'))return 2;
+              if(wallRooms.some(room=>room.type==='dining'))return 1;
+              return 0;
+            };
             const entrances=scene.walls.filter(wall=>wall.exterior&&
               Math.abs(wall.start.y-frontY)<ROOM_EPS&&Math.abs(wall.end.y-frontY)<ROOM_EPS&&
               wall.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&publicRoom(room))))
-              .sort((a,b)=>Number(b.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&room.type==='corridor')))-
-                Number(a.roomIds.some(id=>scene.rooms.some(room=>room.id===id&&room.type==='corridor')))||
+              .sort((a,b)=>entryRank(b)-entryRank(a)||
                 Math.hypot(b.end.x-b.start.x,b.end.y-b.start.y)-Math.hypot(a.end.x-a.start.x,a.end.y-a.start.y));
             for(const wall of entrances){
-              const room=scene.rooms.find(item=>wall.roomIds.includes(item.id)&&publicRoom(item));
-              if(addDoor(wall,room,null,ROOM_DOOR_WIDTH,'AI main entrance'))break;
+              const room=scene.rooms.find(item=>wall.roomIds.includes(item.id)&&
+                (corridorMode!=='none'?item.type==='corridor':item.type==='living'||publicRoom(item)));
+              if(!room)continue;
+              const wallLen=Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y);
+              const width=corridorMode==='edge'&&room.type==='corridor'
+                ? Math.min(2.4,Math.max(ROOM_DOOR_WIDTH,wallLen-.1)) : ROOM_DOOR_WIDTH;
+              const label=corridorMode==='edge'&&room.type==='corridor'?'Open verandah entry':'AI main entrance';
+              if(addDoor(wall,room,null,width,label))break;
             }
             flood();
+          }
+          // Mandatory corridor-to-Living main entrance door first (before Dining or other rooms).
+          if(corridorMode!=='none'){
+            const corr=scene.rooms.find(room=>room.type==='corridor');
+            const living=scene.rooms.find(room=>room.type==='living'&&!room.derivedSpace);
+            if(corr&&living&&connected.has(corr.id)&&!doors().some(door=>
+              (door.roomId===living.id&&door.targetRoomId===corr.id)||(door.roomId===corr.id&&door.targetRoomId===living.id))){
+              const wall=scene.walls.find(item=>!item.exterior&&item.roomIds.includes(corr.id)&&item.roomIds.includes(living.id));
+              if(wall&&addDoor(wall,living,corr,ROOM_DOOR_WIDTH,corridorMode==='edge'?'AI main entrance':'Living access'))flood();
+            }
           }
           for(let step=0;step<scene.rooms.length;step++){
             let added=false;
@@ -638,7 +711,9 @@
               const from=pair.find(room=>connected.has(room.id)&&publicRoom(room));
               const to=pair.find(room=>!connected.has(room.id));
               if(!from||!to||requested(to)?.accessMode==='ensuite'||
-                (from.type==='dining'&&!['kitchen','living','passage','corridor'].includes(to.type))||
+                (to.type==='lift'&&from.type!=='corridor')||
+                (corridorMode==='edge'&&from.type==='corridor'&&!['living','dining'].includes(to.type))||
+                (from.type==='dining'&&corridorMode==='internal'&&!['kitchen','living','passage','corridor'].includes(to.type))||
                 (to.type==='dining'&&!['living','passage','corridor'].includes(from.type)))continue;
               if(addDoor(wall,to,from,to.type==='bathroom'?.75:ROOM_DOOR_WIDTH,`${to.label} access`)){
                 flood();added=true;break;
@@ -654,13 +729,16 @@
             if(wall)addDoor(wall,room,parent,.75,`${room.label} ensuite access`);
           }
         }
-        const ordinaryPlan={...plan,placed:plan.placed.filter(item=>!item.req.reserveFootprint&&item.req.type!=='corridor')};
-        const failures=[...dependencies.Generator.validateCandidate(ordinaryPlan,requests.filter(request=>!request.reserveFootprint),g.core,scene,{...input,internalWallM:cfg.walls.internal}),...vastuFailures(plan)];
+        const allRequests=[...requests,...plan.placed.filter(item=>item.req.type==='corridor').map(item=>item.req)];
+        const failures=[...dependencies.Generator.validateCandidate(plan,allRequests,g.core,scene,{...input,internalWallM:cfg.walls.internal}),...vastuFailures(plan)];
         const passageRooms=scene.rooms.filter(room=>room.type==='corridor'||room.derivedSpace&&room.type==='passage');
         const passageRoom=passage&&passageRooms.find(room=>
           RoomRegions.area(RoomRegions.subtractRectangle(passage,room.usableRegions??[room.rect]))<1e-6);
-        if(input.requireAccess&&!passageRoom)failures.push('The reserved 3 ft passage is not contained in one canonical connected clear-floor region.');
+        if(input.requireAccess&&corridorMode!=='none'&&!passageRoom)failures.push('The reserved corridor is not contained in one canonical connected clear-floor region.');
+        const stairRooms=scene.rooms.filter(room=>room.type==='staircase'&&!room.derivedSpace);
         for(const room of scene.rooms.filter(room=>!room.derivedSpace&&room.type!=='corridor')){
+          if((room.reservedAreaM2??0)>1e-6)
+            failures.push(`${room.label}: staircase or lift was placed inside this room; services must use dedicated non-overlapping space.`);
           if(room.type==='bathroom'&&!scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id)))
             failures.push(`${room.label}: bathroom requires a physical outer wall; interior placement was rejected.`);
           if(!input.requireAccess)continue;
@@ -669,29 +747,86 @@
             const item=plan.placed.find(item=>item.req.id===room.sourceId);
             if(!RoomCorridors.connection(item,plan.placed,cfg.walls.internal))
               failures.push(`${room.label}: missing canonical corridor attachment and full entry approach.`);
+            if(stairPlacement==='external'&&room.reservationFootprint){
+              const fp=room.reservationFootprint;
+              const touchesOuter=Math.abs(fp.x-g.core.x)<=.00011||Math.abs(fp.y-g.core.y)<=.00011||
+                Math.abs(fp.x+fp.w-(g.core.x+g.core.w))<=.00011||Math.abs(fp.y+fp.h-(g.core.y+g.core.h))<=.00011;
+              if(!touchesOuter)failures.push(`${room.label}: external staircase must touch an exterior perimeter edge.`);
+            }
+            continue;
+          }
+          if(room.type==='lift'){
+            if(room.liftEnclosure==='open'){
+              const lf=room.reservationFootprint||room.rect;
+              const intervals={W:[],E:[],N:[],S:[]};
+              for(const r of passageRoom?(passageRoom.usableRegions??[passageRoom.rect]):[]){
+                if(Math.abs(lf.x-(r.x+r.w))<=.0002){const lo=Math.max(lf.y,r.y),hi=Math.min(lf.y+lf.h,r.y+r.h);if(hi>lo+ROOM_EPS)intervals.W.push([lo,hi]);}
+                if(Math.abs((lf.x+lf.w)-r.x)<=.0002){const lo=Math.max(lf.y,r.y),hi=Math.min(lf.y+lf.h,r.y+r.h);if(hi>lo+ROOM_EPS)intervals.E.push([lo,hi]);}
+                if(Math.abs(lf.y-(r.y+r.h))<=.0002){const lo=Math.max(lf.x,r.x),hi=Math.min(lf.x+lf.w,r.x+r.w);if(hi>lo+ROOM_EPS)intervals.N.push([lo,hi]);}
+                if(Math.abs((lf.y+lf.h)-r.y)<=.0002){const lo=Math.max(lf.x,r.x),hi=Math.min(lf.x+lf.w,r.x+r.w);if(hi>lo+ROOM_EPS)intervals.S.push([lo,hi]);}
+              }
+              const maxSpan=list=>{if(!list.length)return 0;const s=list.slice().sort((a,b)=>a[0]-b[0]);let best=0,lo=s[0][0],hi=s[0][1];for(let k=1;k<s.length;k++){if(s[k][0]<=hi+1e-5)hi=Math.max(hi,s[k][1]);else{best=Math.max(best,hi-lo);[lo,hi]=s[k];}}return Math.max(best,hi-lo);};
+              if(!Object.values(intervals).some(list=>maxSpan(list)>=.85-1e-5))
+                failures.push(`${room.label}: open lift has no continuous flush access onto the designated corridor.`);
+            }else{
+              const doorTo=other=>scene.openings.some(opening=>['hinged','sliding','passage'].includes(opening.kind)&&
+                ((opening.roomId===room.id&&opening.targetRoomId===other.id)||(opening.targetRoomId===room.id&&opening.roomId===other.id)));
+              if(!passageRoom||!doorTo(passageRoom))
+                failures.push(`${room.label}: no actual door to the connected corridor.`);
+            }
+            if(stairRooms.length&&room.reservationFootprint){
+              const lf=room.reservationFootprint;
+              const besideStair=stairRooms.some(stair=>{
+                const sf=stair.reservationFootprint;
+                if(!sf)return false;
+                const ox=Math.min(lf.x+lf.w,sf.x+sf.w)-Math.max(lf.x,sf.x);
+                const oy=Math.min(lf.y+lf.h,sf.y+sf.h)-Math.max(lf.y,sf.y);
+                return (Math.abs(ox)<=.0002&&oy>.1)||(Math.abs(oy)<=.0002&&ox>.1);
+              });
+              if(!besideStair)failures.push(`${room.label}: lift must be placed beside a staircase along the corridor.`);
+            }
             continue;
           }
           const allowed=scene.rooms.filter(other=>request.accessMode==='ensuite'
-            ?other.sourceId===request.bedroomId:other.type==='living'||other.id===passageRoom?.id||
-              (room.type==='kitchen'&&other.type==='dining'));
+            ?other.sourceId===request.bedroomId
+            :other.type==='living'||(corridorMode!=='edge'&&other.id===passageRoom?.id)||(corridorMode==='edge'&&room.type==='dining'&&other.id===passageRoom?.id)||
+              (other.type==='dining'&&(corridorMode!=='internal'||room.type==='kitchen')));
           const doorTo=other=>scene.openings.some(opening=>['hinged','sliding','passage'].includes(opening.kind)&&
             ((opening.roomId===room.id&&opening.targetRoomId===other.id)||(opening.targetRoomId===room.id&&opening.roomId===other.id)));
           if(room.type!=='living'&&!allowed.some(doorTo))
-            failures.push(`${room.label}: no actual door to ${request.accessMode==='ensuite'?'its assigned bedroom':'the connected passage or living/dining'}.`);
+            failures.push(`${room.label}: no actual door to ${request.accessMode==='ensuite'?'its assigned bedroom':'Living, Dining or the connected corridor'}.`);
+          if(room.type==='living'&&corridorMode==='none'){
+            const frontY=g.outerY+cfg.walls.external/2;
+            const hasFrontDoor=scene.openings.some(opening=>opening.kind==='hinged'&&!opening.balconyId&&
+              opening.roomId===room.id&&scene.walls.some(wall=>wall.id===opening.wallId&&wall.exterior&&
+                Math.abs(wall.start.y-frontY)<ROOM_EPS&&Math.abs(wall.end.y-frontY)<ROOM_EPS));
+            if(!hasFrontDoor)failures.push(`${room.label}: direct-entry layout requires a frontage main entrance door on Living.`);
+          }
           if(room.type==='living'&&passageRoom&&!doorTo(passageRoom))
-            failures.push(`${room.label}: no actual door to the connected internal passage.`);
+            failures.push(`${room.label}: no actual door to the connected corridor.`);
         }
         for(const rule of adjacency){
           const from=scene.rooms.filter(room=>!room.derivedSpace&&room.type===rule.fromType);
           const to=scene.rooms.filter(room=>!room.derivedSpace&&room.type===rule.toType);
           const minimum=(rule.fromType==='bathroom'||rule.toType==='bathroom' ? .75 : ROOM_DOOR_WIDTH)+cfg.walls.internal+.1;
           const shared=(a,b)=>scene.walls.filter(wall=>!wall.exterior&&wall.roomIds.includes(a.id)&&wall.roomIds.includes(b.id));
+          const footprintSpan=(a,b)=>{
+            const ba=a.reservationFootprint||RoomRegions.reservationBounds(a.rect,a.module);
+            const bb=b.reservationFootprint||RoomRegions.reservationBounds(b.rect,b.module);
+            const ox=Math.min(ba.x+ba.w,bb.x+bb.w)-Math.max(ba.x,bb.x);
+            const oy=Math.min(ba.y+ba.h,bb.y+bb.h)-Math.max(ba.y,bb.y);
+            if(Math.abs(ox)<=1e-5&&oy>ROOM_EPS)return oy;
+            if(Math.abs(oy)<=1e-5&&ox>ROOM_EPS)return ox;
+            return 0;
+          };
+          const openLiftPair=(a,b)=>(a.type==='lift'&&a.liftEnclosure==='open')||(b.type==='lift'&&b.liftEnclosure==='open');
           for(const room of from){
-            if(rule.relation==='required'&&!to.some(other=>shared(room,other).some(wall=>
-              Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y)>=minimum-ROOM_EPS)))
-              failures.push(`${room.label}: required adjacency to ${rule.toType} has no door-sized physical shared wall.`);
-            if(rule.relation==='forbidden'&&to.some(other=>shared(room,other).length))
-              failures.push(`${room.label}: forbidden adjacency to ${rule.toType} shares a physical wall.`);
+            if(rule.relation==='required'&&!to.some(other=>openLiftPair(room,other)
+              ? footprintSpan(room,other)>=minimum-ROOM_EPS
+              : shared(room,other).some(wall=>Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y)>=minimum-ROOM_EPS)))
+              failures.push(`${room.label}: required adjacency to ${rule.toType} has no door-sized physical shared boundary.`);
+            if(rule.relation==='forbidden'&&to.some(other=>openLiftPair(room,other)?footprintSpan(room,other)>ROOM_EPS:shared(room,other).length))
+              failures.push(`${room.label}: forbidden adjacency to ${rule.toType} shares a physical boundary.`);
           }
         }
         if(scene.balconies.some(balcony=>!balcony.roomId))
@@ -707,8 +842,13 @@
         const distance=(a,b)=>Math.hypot(a.rect.x+a.rect.w/2-b.rect.x-b.rect.w/2,a.rect.y+a.rect.h/2-b.rect.y-b.rect.h/2);
         const plumbingDistanceM=kitchen.length?baths.reduce((sum,bath)=>sum+Math.min(...kitchen.map(room=>distance(room,bath))),0):null;
         const vastuPenalty=plan.placed.reduce((sum,item)=>sum+roomDirectionPenalty(item.req,item.module,g),0);
+        const clippedOccupied=plan.placed.map(item=>RoomRegions.intersection(
+          item.req.type==='corridor'?item.carpet:RoomRegions.reservationBounds(item.carpet,item.module),g.core)).filter(Boolean);
+        const occupiedAreaM2=RoomRegions.area(RoomRegions.union(clippedOccupied));
+        const fillRatio=Math.min(1,occupiedAreaM2/Math.max(ROOM_EPS,g.core.w*g.core.h));
         const id=freshId('ai-plan');
         const summary=clone({id,seed:input.seed,sourceKey:input.sourceKey,floorId:doc.activeFloorId,core:g.core,
+          corridorRole:corridorMode,
           directions:Object.fromEntries(['N','E','S','W'].map(edge=>[edge,roomLocalEdgeGlobal(edge,g.frontEdge)])),
           passageRegions:passageRoom?(passageRoom.usableRegions??[passageRoom.rect]):[],
           doors:scene.openings.filter(opening=>['hinged','sliding'].includes(opening.kind)).map(opening=>{
@@ -718,12 +858,18 @@
           }),
           accessChecked:input.requireAccess,
           rooms:rooms.map(room=>({id:room.sourceId,label:room.label,type:room.type,rect:room.rect,
-            areaM2:dependencies.Regions.area(room.usableRegions??[room.rect])})),
-          metrics:{usableAreaM2:rooms.reduce((sum,room)=>sum+dependencies.Regions.area(room.usableRegions??[room.rect]),0),unassignedAreaM2:plan.unassigned,exteriorExposureM,plumbingDistanceM,vastuPenalty,
+            areaM2:dependencies.Regions.area(room.usableRegions??[room.rect]),
+            ...(room.stairEntryEdge?{stairEntryEdge:room.stairEntryEdge}:{}),
+            ...(room.liftEnclosure?{liftEnclosure:room.liftEnclosure}:{})})),
+          metrics:{usableAreaM2:rooms.reduce((sum,room)=>sum+dependencies.Regions.area(room.usableRegions??[room.rect]),0),unassignedAreaM2:Math.max(0,g.core.w*g.core.h-occupiedAreaM2),fillRatio,exteriorExposureM,plumbingDistanceM,vastuPenalty,
             exteriorRoomCount:rooms.filter(room=>scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id))).length},
-          warnings:[...(input.solved?['Generated by local OR-Tools CP-SAT on a finite lattice; independently compiled and checked. Direct-contact topology, not exhaustive architectural search.']:[]),
+          warnings:[...(input.solved?['Generated by local OR-Tools CP-SAT on a finite lattice with post-solve gap closure; independently compiled and checked.']:[]),
             ...(input.objectives?.includes('vastu')?['Vastu: kitchen geographic southeast planning-core corner enforced; other directions remain ranked preferences.']:[]),
-            ...(input.requireAccess?[`Reserved ${passageWidthM/FT} ft clear straight internal passage; actual room/living and ensuite-bedroom door hosts checked. Width is user-selected, not certified clear aperture or accessibility compliance.`]:[]),
+            ...(input.requireAccess?[corridorMode==='none'
+              ? 'Direct frontage main entrance into Living room (no unnecessary middle corridor). Actual room/living/dining and ensuite-bedroom door hosts checked.'
+              : corridorMode==='edge'
+                ? `Open front-edge verandah corridor (${passageWidthM/FT} ft deep) connecting external staircase, open lift (beside stairs) and Living main entrance.`
+                : `Compact internal passage (${passageWidthM/FT} ft wide) connecting internal staircase, open lift (beside stairs) and Living/rooms.`]:[]),
             ...adjacency.map(rule=>`${rule.relation==='required'?'Required':'Forbidden'} adjacency: ${rule.fromType} -> ${rule.toType}; independently checked on physical shared walls.`),
             ...inactiveAdjacency,
             ...accessNotes,...scene.diagnostics.filter(item=>item.level!=='error').map(item=>item.message)]});

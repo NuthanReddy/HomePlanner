@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_PLAN_BOUNDS, planViewBox } from '../src/platform/design-viewport'
+import { DEFAULT_PLAN_BOUNDS, measurePlanBounds, planViewBox } from '../src/platform/design-viewport'
+
+test('measurePlanBounds ignores hidden zero-sized SVG instead of corrupting viewBox with rotated text', () => {
+  const hiddenSvg = {
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    querySelectorAll: () => [],
+  } as unknown as SVGSVGElement
+  assert.equal(measurePlanBounds(hiddenSvg), null)
+})
 
 test('Fit retains measured bounds including negative-origin projections', () => {
   const bounds = { x: -20, y: 40, width: 300, height: 460 }

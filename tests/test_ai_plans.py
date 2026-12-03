@@ -31,13 +31,15 @@ class SolverTests(unittest.TestCase):
     def test_clear_spine_and_exterior_bathrooms_are_actual_solver_geometry(self):
         data = brief()
         data["passageWidthM"] = .9144
+        data["corridorMode"] = "internal"
         data["maxCandidates"] = 2
         result = solve_plans(SolveInput(**data))
         self.assertEqual(result["status"], "FEASIBLE", result)
         for candidate in result["candidates"]:
             passage = candidate["passage"]
             self.assertAlmostEqual(passage["w"], .9144, delta=.00011)
-            self.assertAlmostEqual(passage["h"], data["core"]["h"], delta=.00011)
+            self.assertGreater(passage["h"], 0)
+            self.assertLessEqual(passage["h"], data["core"]["h"] + .00011)
             self.assertEqual(passage["y"], data["core"]["y"])
             modules = {item["id"]: {"x": item["carpet"]["x"]-.0635,
                        "y": item["carpet"]["y"]-.0635,
@@ -45,13 +47,96 @@ class SolverTests(unittest.TestCase):
                        for item in candidate["placements"]}
             for room in data["rooms"]:
                 box = modules[room["id"]]
-                self.assertTrue(box["x"]+box["w"]+.0635 <= passage["x"]+1e-8
-                                or box["x"]-.0635 >= passage["x"]+passage["w"]-1e-8)
+                self.assertTrue(
+                    box["x"]+box["w"]+.0635 <= passage["x"]+1e-8
+                    or box["x"]-.0635 >= passage["x"]+passage["w"]-1e-8
+                    or box["y"]-.0635 >= passage["y"]+passage["h"]-1e-8
+                )
                 if room["type"] == "bathroom":
                     self.assertTrue(any(abs(gap)<.00011 for gap in (
                         box["x"]-data["core"]["x"],box["y"]-data["core"]["y"],
                         data["core"]["x"]+data["core"]["w"]-box["x"]-box["w"],
                         data["core"]["y"]+data["core"]["h"]-box["y"]-box["h"])))
+
+    def test_external_and_internal_staircase_with_adjacent_lift_and_area_fill(self):
+        ft = 0.3048
+        # Case 1: No stair/lift -> direct Living entry, no forced middle corridor, high gap-closed fill.
+        direct = brief(34 * ft, 28 * ft)
+        direct["corridorMode"] = "none"
+        direct["maxCandidates"] = 2
+        direct["rooms"][0]["range"] = {"minW": 12 * ft, "minD": 14 * ft, "maxW": 24 * ft, "maxD": 24 * ft}
+        direct["rooms"][1]["range"] = {"minW": 9 * ft, "minD": 10 * ft, "maxW": 18 * ft, "maxD": 18 * ft}
+        direct["rooms"][2]["range"] = {"minW": 6 * ft, "minD": 8 * ft, "maxW": 14 * ft, "maxD": 14 * ft}
+        direct["rooms"][3]["range"] = {"minW": 5 * ft, "minD": 7 * ft, "maxW": 7 * ft, "maxD": 9 * ft}
+        direct["rooms"][4]["range"] = {"minW": 5 * ft, "minD": 7 * ft, "maxW": 7 * ft, "maxD": 9 * ft}
+        direct["rooms"].extend([
+            {"id": "dining-1", "type": "dining", "range": {"minW": 8 * ft, "minD": 8 * ft, "maxW": 16 * ft, "maxD": 16 * ft}},
+            {"id": "bed-2", "type": "bedroom", "range": {"minW": 9 * ft, "minD": 10 * ft, "maxW": 18 * ft, "maxD": 18 * ft}},
+        ])
+        direct_res = solve_plans(SolveInput(**direct))
+        self.assertEqual(direct_res["status"], "FEASIBLE", direct_res)
+        self.assertNotIn("passage", direct_res["candidates"][0])
+        direct_occ = sum((p["carpet"]["w"] + .127) * (p["carpet"]["h"] + .127) for p in direct_res["candidates"][0]["placements"])
+        self.assertGreater(direct_occ / (direct["core"]["w"] * direct["core"]["h"]), 0.92)
+
+        # Case 2 & 3: External (open front-edge corridor) and Internal (compact interior passage) staircase + adjacent lift.
+        for mode in ("external", "internal"):
+            data = brief(34 * ft, 28 * ft)
+            data["passageWidthM"] = 3 * ft
+            data["stairPlacement"] = mode
+            data["corridorMode"] = "edge" if mode == "external" else "internal"
+            data["maxCandidates"] = 2
+            data["rooms"][0]["range"] = {"minW": 12 * ft, "minD": 14 * ft, "maxW": 22 * ft, "maxD": 22 * ft}
+            data["rooms"][1]["range"] = {"minW": 9 * ft, "minD": 10 * ft, "maxW": 16 * ft, "maxD": 16 * ft}
+            data["rooms"][2]["range"] = {"minW": 6 * ft, "minD": 8 * ft, "maxW": 12 * ft, "maxD": 14 * ft}
+            data["rooms"][3]["range"] = {"minW": 5 * ft, "minD": 7 * ft, "maxW": 7 * ft, "maxD": 9 * ft}
+            data["rooms"][4]["range"] = {"minW": 5 * ft, "minD": 7 * ft, "maxW": 7 * ft, "maxD": 9 * ft}
+            data["rooms"].extend([
+                {"id": "bed-2", "type": "bedroom", "range": {"minW": 9 * ft, "minD": 10 * ft, "maxW": 16 * ft, "maxD": 16 * ft}},
+                {"id": "stair-1", "type": "staircase", "range": {"minW": 5 * ft, "minD": 10 * ft, "maxW": 5 * ft, "maxD": 10 * ft}},
+                {"id": "lift-1", "type": "lift", "range": {"minW": 5 * ft, "minD": 5.5 * ft, "maxW": 5 * ft, "maxD": 5.5 * ft}},
+            ])
+            result = solve_plans(SolveInput(**data))
+            self.assertEqual(result["status"], "FEASIBLE", result)
+            cand = result["candidates"][0]
+            passage = cand["passage"]
+            if mode == "external":
+                self.assertAlmostEqual(passage["y"], data["core"]["y"], delta=.00011)
+                self.assertAlmostEqual(passage["h"], 3 * ft, delta=.00011)
+            else:
+                self.assertAlmostEqual(passage["w"], 3 * ft, delta=.00011)
+            by_id = {p["id"]: p for p in cand["placements"]}
+            stair, lift = by_id["stair-1"], by_id["lift-1"]
+            self.assertIn(stair.get("stairEntryEdge"), ("W", "E", "N"))
+            sf = {"x": stair["carpet"]["x"] - .127, "y": stair["carpet"]["y"] - .127,
+                  "w": stair["carpet"]["w"] + .254, "h": stair["carpet"]["h"] + .254}
+            lf = {"x": lift["carpet"]["x"] - .127, "y": lift["carpet"]["y"] - .127,
+                  "w": lift["carpet"]["w"] + .254, "h": lift["carpet"]["h"] + .254}
+            for p in cand["placements"]:
+                if p["id"] in ("stair-1", "lift-1"):
+                    continue
+                c = p["carpet"]
+                for fp in (sf, lf):
+                    ox = min(fp["x"] + fp["w"], c["x"] + c["w"]) - max(fp["x"], c["x"])
+                    oy = min(fp["y"] + fp["h"], c["y"] + c["h"]) - max(fp["y"], c["y"])
+                    self.assertFalse(ox > 1e-6 and oy > 1e-6, f"Service overlapped {p['id']}")
+            if mode == "external":
+                self.assertTrue(any(abs(gap) < .00011 for gap in (
+                    sf["x"] - data["core"]["x"], sf["y"] - data["core"]["y"],
+                    data["core"]["x"] + data["core"]["w"] - sf["x"] - sf["w"],
+                    data["core"]["y"] + data["core"]["h"] - sf["y"] - sf["h"])))
+            ox = min(lf["x"] + lf["w"], sf["x"] + sf["w"]) - max(lf["x"], sf["x"])
+            oy = min(lf["y"] + lf["h"], sf["y"] + sf["h"]) - max(lf["y"], sf["y"])
+            self.assertTrue((abs(ox) < .0002 and oy > .1) or (abs(oy) < .0002 and ox > .1))
+            lox = min(lf["x"] + lf["w"], passage["x"] + passage["w"]) - max(lf["x"], passage["x"])
+            loy = min(lf["y"] + lf["h"], passage["y"] + passage["h"]) - max(lf["y"], passage["y"])
+            self.assertTrue((abs(lox) < .0002 and loy >= .99) or (abs(loy) < .0002 and lox >= .99))
+            occupied = passage["w"] * passage["h"] + sum(
+                (p["carpet"]["w"] + (.254 if p["id"] in ("stair-1", "lift-1") else .127))
+                * (p["carpet"]["h"] + (.254 if p["id"] in ("stair-1", "lift-1") else .127))
+                for p in cand["placements"]
+            )
+            self.assertGreater(occupied / (data["core"]["w"] * data["core"]["h"]), 0.88)
 
     def test_required_kitchen_corner_edges_are_hard_for_all_orientations(self):
         for edges in (["S", "E"], ["N", "E"], ["N", "W"], ["S", "W"]):
@@ -228,12 +313,22 @@ class SolverTests(unittest.TestCase):
         for candidate in result["candidates"]:
             rooms = {p["id"]: p["carpet"] for p in candidate["placements"]}
             a, b = rooms["pooja-1"], rooms["bath-1"]
-            self.assertTrue(
-                a["x"] + a["w"] + .127 + .0001 <= b["x"] + 1e-8 or
-                b["x"] + b["w"] + .127 + .0001 <= a["x"] + 1e-8 or
-                a["y"] + a["h"] + .127 + .0001 <= b["y"] + 1e-8 or
-                b["y"] + b["h"] + .127 + .0001 <= a["y"] + 1e-8
-            )
+            ox = min(a["x"] + a["w"] + .0635, b["x"] + b["w"] + .0635) - max(a["x"] - .0635, b["x"] - .0635)
+            oy = min(a["y"] + a["h"] + .0635, b["y"] + b["h"] + .0635) - max(a["y"] - .0635, b["y"] - .0635)
+            self.assertFalse(ox > -0.127 + 1e-8 and oy > 1e-8 or oy > -0.127 + 1e-8 and ox > 1e-8)
+        # Corner-only diagonal contact is allowed (consistent with kitchen/bathroom separation).
+        diag = {
+            "requestId": "pooja-corner-only", "core": {"x": 0, "y": 0, "w": 2.2, "h": 2.2},
+            "internalWallM": .1, "doorWidthM": .5, "bathroomDoorWidthM": .5, "balconyDoorWidthM": 1.0,
+            "rooms": [
+                {"id": "l1", "type": "living", "range": {"minW": 1, "minD": 1, "maxW": 1, "maxD": 1}},
+                {"id": "b1", "type": "bedroom", "range": {"minW": 1, "minD": 1, "maxW": 1, "maxD": 1}},
+                {"id": "p1", "type": "pooja", "range": {"minW": 1, "minD": 1, "maxW": 1, "maxD": 1}},
+                {"id": "ba1", "type": "bathroom", "range": {"minW": 1, "minD": 1, "maxW": 1, "maxD": 1}, "accessMode": "shared"},
+            ],
+            "allowRotation": False, "requireAccess": False, "seed": 1, "maxCandidates": 1,
+        }
+        self.assertEqual(solve_plans(SolveInput(**diag))["status"], "FEASIBLE")
 
     def test_rotation_is_explicit_and_unrounded_fixed_dimensions_refuse(self):
         data = brief(2.5, 3.5)

@@ -754,6 +754,11 @@
         enumValue(req.stairEnclosure, ['open', 'enclosed'], `Room ${sourceId} stair enclosure`);
         room.stairEnclosure = req.stairEnclosure;
       }
+      if (req.liftEnclosure !== undefined) {
+        if (req.type !== 'lift') fail('Only a lift can specify its enclosure.');
+        enumValue(req.liftEnclosure, ['open', 'enclosed'], `Room ${sourceId} lift enclosure`);
+        room.liftEnclosure = req.liftEnclosure;
+      }
       if (req.stairEntryEdge !== undefined) {
         if (req.type !== 'staircase') fail('Only a staircase can specify a stair entry edge.');
         enumValue(req.stairEntryEdge, Object.keys(DIRECTIONS), `Room ${sourceId} stair entry`);
@@ -861,7 +866,7 @@
     }
     let perimeterAllowance = false;
     for (const room of scene.rooms) {
-      if (room.stairEnclosure === 'open'||room.type==='corridor') continue;
+      if (room.stairEnclosure === 'open'||room.liftEnclosure === 'open'||room.type==='corridor') continue;
       const outline=room.outline&&regions.offsetOutline(room.outline,internal/2);
       const edges=outline?outline.outline.map((a,i)=>{
         const b=outline.outline[(i+1)%outline.outline.length],clockwise=outline.clockwise;
@@ -1004,7 +1009,7 @@
     if(regions?.connectedComponents&&scene.rooms.length){
       const occupied=scene.rooms.flatMap(room=>{
         if(room.reservationFootprint)return [room.reservationFootprint];
-        if(room.type==='corridor'||room.stairEnclosure==='open')return [room.rect];
+        if(room.type==='corridor'||room.stairEnclosure==='open'||room.liftEnclosure==='open')return [room.rect];
         if(room.outline)return regions.offsetOutline(room.outline,internal).regions;
         return [regions.reservationBounds(room.rect,room.module)];
       });

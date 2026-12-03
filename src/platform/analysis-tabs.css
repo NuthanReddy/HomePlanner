@@ -41,21 +41,21 @@
 }
 .native-analysis .light-warning, .native-analysis .hp-airflow-warning { max-width: 85ch; }
 .native-analysis .light-study-map .light-actions { margin-top: 0; }
-.native-analysis #light-whole-house { background: #0969da; border-color: #0969da; color: #fff; }
+.native-analysis #light-whole-house { background: var(--hp-accent, #0f5b78); border-color: var(--hp-accent, #0f5b78); color: #fff; }
 .native-analysis .hp-airflow-study-map .hp-airflow-toolbar { margin-top: 0; }
 .native-analysis .hp-airflow-study-map .hp-airflow-toolbar button { font-size: .85rem; }
-.native-analysis .hp-airflow-study-map #hp-airflow-whole-house { background: #fff; color: #1f2937; border-color: #94a3b8; }
+.native-analysis .hp-airflow-study-map #hp-airflow-whole-house { background: #fff; color: var(--hp-ink, #141c24); border-color: var(--hp-border-strong, #b8c4d0); }
 .native-analysis .native-reduced-grid { grid-template-columns: minmax(300px, .9fr) minmax(0, 1.1fr); }
-.native-analysis .native-reduced-grid > form { grid-column: 1; grid-row: 1; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.native-analysis .native-reduced-grid > form { grid-column: 1; grid-row: 1; padding: 18px; background: #fff; border: 1px solid var(--hp-border, #d8dee6); border-radius: 12px; }
 .native-analysis .native-reduced-grid > section { grid-column: 2; grid-row: 1; }
 .native-analysis .native-reduced-grid textarea { max-width: 100%; resize: vertical; }
-.native-analysis .native-reduced-grid [data-result]:empty::before { content: "Prepare the current-floor template, supply the required inputs and evaluate to see the result here."; display: block; padding: 32px; background: #fff; border: 1px solid var(--line); border-radius: 8px; color: #526071; }
+.native-analysis .native-reduced-grid [data-result]:empty::before { content: "Prepare the current-floor template, supply the required inputs and evaluate to see the result here."; display: block; padding: 32px; background: #fff; border: 1px solid var(--hp-border, #d8dee6); border-radius: 12px; color: var(--hp-ink-muted, #52606d); }
 .native-analysis .hp-cfd-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; }
 .native-analysis .hp-cfd-inputs fieldset { margin-block: 0; background: #fff; }
 .native-analysis .hp-cfd-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .native-analysis .hp-cfd-fields label:has(textarea) { grid-column: 1 / -1; }
 .native-analysis .hp-cfd-table, .native-analysis pre { max-height: none; }
-.native-analysis .hp-cfd [data-cfd-action="run"], .native-analysis .native-reduced button[type="submit"] { background: #0969da; border-color: #0969da; color: #fff; }
+.native-analysis .hp-cfd [data-cfd-action="run"], .native-analysis .native-reduced button[type="submit"] { background: var(--hp-accent, #0f5b78); border-color: var(--hp-accent, #0f5b78); color: #fff; }
 @media (max-width: 1050px) {
   .native-analysis .light-study-layout, .native-analysis .hp-airflow-study-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .native-analysis .hp-cfd-inputs { grid-template-columns: minmax(0, 1fr); }

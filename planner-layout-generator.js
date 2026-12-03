@@ -344,7 +344,7 @@
     if (ids.size !== requests.length) failures.push('The proposal does not contain every requested room.');
     for (let i=0;i<plan.placed.length;i++) for (let j=i+1;j<plan.placed.length;j++) {
       const a=plan.placed[i],b=plan.placed[j];
-      const bounds=item=>item.req.reserveFootprint?Regions.reservationBounds(item.carpet,item.module):item.req.type==='corridor'?item.carpet:item.module;
+      const bounds=item=>item.req.reserveFootprint?Regions.reservationBounds(item.carpet,item.module):(item.req.type==='corridor'||item.req.liftEnclosure==='open')?item.carpet:item.module;
       if ((!!a.req.reserveFootprint===!!b.req.reserveFootprint||a.req.type==='corridor'||b.req.type==='corridor')&&overlap(bounds(a),bounds(b)))
         failures.push(`${a.req.label} and ${b.req.label}: wall modules or service reservations overlap.`);
       if(prohibitedRoomContact(a,b,epsilon))failures.push('Pooja and bathroom share a prohibited wall.');
@@ -352,6 +352,12 @@
     if (scene) {
       failures.push(...scene.diagnostics.filter(item => item.level === 'error').map(item => item.message));
       if (scene.unresolvedOpenings.length) failures.push('Generated openings have unresolved physical hosts.');
+      for (const request of requests) {
+        if (request.type !== 'lift') continue;
+        const room = scene.rooms.find(value => value.sourceId === request.id && !value.derivedSpace);
+        if (room && (request.liftEnclosure !== undefined || room.liftEnclosure !== undefined) && request.liftEnclosure !== room.liftEnclosure)
+          failures.push(`${request.label}: lift enclosure mismatch between request and compiled scene.`);
+      }
       if (requireAccess && failures.length === 0) {
         const graph = new Map(scene.rooms.map(room => [room.id,new Set()]));
         const entry = new Set();
@@ -375,6 +381,48 @@
             const item=plan.placed.find(item=>item.req.id===request.id),connection=Corridors.connection(item,plan.placed,internalWallM);
             const corridor=connection&&scene.rooms.find(item=>item.sourceId===connection.corridorId);
             if(!corridor||!all.has(corridor.id))failures.push(`${request.label}: no connected corridor with the full entry approach.`);
+            continue;
+          }
+          if(request.type==='lift'&&(request.liftEnclosure==='open'||room?.liftEnclosure==='open')){
+            if(!room||request.liftEnclosure!==room.liftEnclosure){
+              failures.push(`${request.label}: lift enclosure mismatch between request and compiled scene.`);
+              continue;
+            }
+            const lf=room.reservationFootprint||room.rect;
+            const intervals={W:[],E:[],N:[],S:[]};
+            for(const other of scene.rooms){
+              if(!all.has(other.id)||!['corridor','passage'].includes(other.type))continue;
+              for(const r of other.usableRegions||[other.rect]){
+                if(Math.abs(lf.x-(r.x+r.w))<=.0002){
+                  const lo=Math.max(lf.y,r.y),hi=Math.min(lf.y+lf.h,r.y+r.h);
+                  if(hi>lo+epsilon)intervals.W.push([lo,hi]);
+                }
+                if(Math.abs((lf.x+lf.w)-r.x)<=.0002){
+                  const lo=Math.max(lf.y,r.y),hi=Math.min(lf.y+lf.h,r.y+r.h);
+                  if(hi>lo+epsilon)intervals.E.push([lo,hi]);
+                }
+                if(Math.abs(lf.y-(r.y+r.h))<=.0002){
+                  const lo=Math.max(lf.x,r.x),hi=Math.min(lf.x+lf.w,r.x+r.w);
+                  if(hi>lo+epsilon)intervals.N.push([lo,hi]);
+                }
+                if(Math.abs((lf.y+lf.h)-r.y)<=.0002){
+                  const lo=Math.max(lf.x,r.x),hi=Math.min(lf.x+lf.w,r.x+r.w);
+                  if(hi>lo+epsilon)intervals.S.push([lo,hi]);
+                }
+              }
+            }
+            const maxSpan=list=>{
+              if(!list.length)return 0;
+              const sorted=list.slice().sort((a,b)=>a[0]-b[0]);
+              let best=0,lo=sorted[0][0],hi=sorted[0][1];
+              for(let k=1;k<sorted.length;k++){
+                if(sorted[k][0]<=hi+1e-5)hi=Math.max(hi,sorted[k][1]);
+                else{best=Math.max(best,hi-lo);[lo,hi]=sorted[k];}
+              }
+              return Math.max(best,hi-lo);
+            };
+            const touchesCorridor=Object.values(intervals).some(list=>maxSpan(list)>=.85-1e-5);
+            if(!touchesCorridor)failures.push(`${request.label}: open lift has no continuous flush access onto a connected corridor.`);
             continue;
           }
           if (!room || !all.has(room.id)) failures.push(`${request.label}: no modeled entrance/door connection.`);

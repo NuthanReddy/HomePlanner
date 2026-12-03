@@ -44,6 +44,8 @@ export function planViewBox(bounds: PlanBounds, zoom: number, offset: ViewportOf
 // Measure the incumbent renderer's floor/projection rectangles, not the fixed
 // 800x560 background, compass, footer, furniture or transient gesture previews.
 export function measurePlanBounds(svg: SVGSVGElement): PlanBounds | null {
+  const viewport = svg.getBoundingClientRect?.()
+  if (viewport && (viewport.width <= 0 || viewport.height <= 0)) return null
   const shapes = [...svg.querySelectorAll<SVGGraphicsElement>(':scope > rect:not(:first-child), :scope > text')]
     .filter(node => node.tagName === 'rect'
       ? !node.classList.contains('room-move-preview')
@@ -51,12 +53,14 @@ export function measurePlanBounds(svg: SVGSVGElement): PlanBounds | null {
   if (!shapes.length) return null
   const points = shapes.flatMap(node => {
     const box = node.getBBox()
+    if (box.width <= 0 && box.height <= 0) return []
     const matrix = node.transform.baseVal.consolidate()?.matrix
     return [
       new DOMPoint(box.x, box.y), new DOMPoint(box.x + box.width, box.y),
       new DOMPoint(box.x, box.y + box.height), new DOMPoint(box.x + box.width, box.y + box.height),
     ].map(point => matrix ? point.matrixTransform(matrix) : point)
   })
+  if (!points.length) return null
   const left = Math.min(...points.map(point => point.x))
   const top = Math.min(...points.map(point => point.y))
   const right = Math.max(...points.map(point => point.x))

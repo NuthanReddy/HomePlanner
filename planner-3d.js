@@ -442,16 +442,74 @@
           roof.visible = !options.cutaway;
           roofs.push(roof);
         }
+        const nextAbove = validScenes
+          .filter(other => other.floorElevationM > base + EPS)
+          .sort((a, b) => a.floorElevationM - b.floorElevationM)[0] || null;
+        const stairRiseM = nextAbove ? nextAbove.floorElevationM - base : scene.wallHeightM;
         for (const room of scene.rooms || []) {
           const regions = roomFloorRegions(room);
           if (!regions.length) continue;
           const type = String(room.type || '').toLowerCase();
           const color = /bath|toilet|utility/.test(type) ? 0xb4c7cc : /kitchen/.test(type) ? 0xcac6ad :
-            /bed/.test(type) ? 0xc4c5d6 : 0xd4c6b2;
-          const mat = material(color), ref = { kind: 'room', id: room.id }, info = detail(room.label || 'Room');
+            /bed/.test(type) ? 0xc4c5d6 : type === 'corridor' ? 0xe7dfd0 : type === 'staircase' ? 0xd2c4b0 :
+            type === 'lift' ? 0xc9d0d6 : 0xd4c6b2;
+          const mat = material(color), ref = { kind: 'room', id: room.id };
+          const info = detail(room.label || 'Room',
+            type === 'staircase'
+              ? (nextAbove
+                  ? 'Schematic two-flight staircase rising to the next floor elevation; tread/riser geometry and slab openings are not engineered.'
+                  : 'Schematic two-flight staircase (illustrative ceiling-height rise; no upper floor elevation linked).')
+              : type === 'lift' && room.liftEnclosure === 'open'
+                ? 'Schematic open lift frame; shaft structure and clearances are not engineered.' : '');
           // Valid clipping fragments can be thinner than the legacy full-box cutoff.
           for (const region of regions)
             localBox(owner, scene, region, base, PREVIEW.finishM, mat, ref, info, 0);
+          if (type === 'staircase' && validRect(room.rect) && stairRiseM > EPS) {
+            const r = room.rect, horiz = r.w >= r.h;
+            const length = horiz ? r.w : r.h, across = horiz ? r.h : r.w;
+            const validEdges = horiz ? ['W', 'E'] : ['N', 'S'];
+            const refBox = validRect(scene.building) ? scene.building : scene.floor;
+            const stairCentre = horiz ? r.x + r.w / 2 : r.y + r.h / 2;
+            const refCentre = horiz ? refBox.x + refBox.w / 2 : refBox.y + refBox.h / 2;
+            const fallbackEdge = stairCentre >= refCentre ? validEdges[0] : validEdges[1];
+            const entry = validEdges.includes(room.stairEntryEdge) ? room.stairEntryEdge : fallbackEdge;
+            const reverse = entry === 'E' || entry === 'S';
+            const uvRect = (u0, u1, v0, v1) => horiz
+              ? { x: r.x + (reverse ? length - u1 : u0), y: r.y + v0, w: u1 - u0, h: v1 - v0 }
+              : { x: r.x + v0, y: r.y + (reverse ? length - u1 : u0), w: v1 - v0, h: u1 - u0 };
+            const landing = Math.min(across * 0.48, length * 0.36);
+            const run = Math.max(EPS, length - landing);
+            const steps = 7, halfH = stairRiseM / 2, riser = halfH / steps, tread = run / steps;
+            const pad = across * 0.04, mid = across * 0.5, slab = Math.min(0.16, Math.max(riser, 0.12));
+            const stepMat = material(0xc6b39b), railMat = material(0x6b7680);
+            for (let i = 0; i < steps; i++) {
+              const u0 = i * tread, u1 = (i + 1) * tread;
+              localBox(owner, scene, uvRect(u0, u1, mid + pad * 0.5, across - pad),
+                base + PREVIEW.finishM, Math.max(EPS, (i + 1) * riser - PREVIEW.finishM), stepMat, ref, info);
+              const ru0 = run - (i + 1) * tread, ru1 = run - i * tread;
+              const top = base + halfH + (i + 1) * riser;
+              localBox(owner, scene, uvRect(ru0, ru1, pad, mid - pad * 0.5),
+                Math.max(base + halfH - slab, top - slab - riser * 0.5), slab + riser * 0.5, stepMat, ref, info);
+            }
+            localBox(owner, scene, uvRect(run, length, pad, across - pad),
+              base + halfH - slab, slab, stepMat, ref, info);
+            localBox(owner, scene, uvRect(0, run, mid - 0.03, mid + 0.03),
+              base + PREVIEW.finishM, Math.min(stairRiseM, halfH + 0.9), railMat, ref, info);
+          } else if (type === 'lift' && room.liftEnclosure === 'open' && validRect(room.rect) && scene.wallHeightM > EPS) {
+            const r = room.rect, post = Math.min(0.08, r.w * 0.08, r.h * 0.08);
+            const frameMat = material(0x5b6770, { roughness: 0.45, metalness: 0.25 });
+            const cabMat = material(0x8ab8c9, { transparent: true, opacity: 0.18, depthWrite: false });
+            for (const px of [r.x, r.x + r.w - post]) {
+              for (const py of [r.y, r.y + r.h - post]) {
+                localBox(owner, scene, { x: px, y: py, w: post, h: post }, base + PREVIEW.finishM,
+                  Math.max(EPS, scene.wallHeightM - PREVIEW.finishM), frameMat, ref, info);
+              }
+            }
+            const inset = Math.min(0.08, r.w * 0.1, r.h * 0.1);
+            const cabH = Math.min(2.25, Math.max(EPS, scene.wallHeightM - 0.2));
+            localBox(owner, scene, { x: r.x + inset, y: r.y + inset, w: Math.max(EPS, r.w - 2 * inset), h: Math.max(EPS, r.h - 2 * inset) },
+              base + PREVIEW.finishM + 0.04, cabH, cabMat, ref, info);
+          }
         }
         for (const balcony of scene.balconies || []) {
           if (!validRect(balcony.rect) || typeof balcony.id !== 'string' || !balcony.id) {

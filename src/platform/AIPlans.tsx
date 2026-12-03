@@ -41,7 +41,8 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
       const brief = api.describe()
       setCore(brief.core)
       setOwner(api); setInput({ ...brief, ranges: aiRangesInFeet(brief.ranges), counts: { ...brief.counts, living: 1 }, seed: 1,
-        allowRotation: true, requireAccess: true, passageWidthM: .9144, objectives: ['space', 'plumbing'], adjacency: [] })
+        allowRotation: true, requireAccess: true, passageWidthM: .9144, stairPlacement: 'external', fillCore: true,
+        objectives: ['space', 'plumbing'], adjacency: [] })
       setError('')
     }).catch(failure => { if (live) setError(failure instanceof Error ? failure.message : String(failure)) })
     const unsubscribe = planner.subscribe(() => {
@@ -153,20 +154,38 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
   const chosen = plans.find(plan => plan.id === selected)
   const requestedTypes = aiRoomTypes.filter(type => type !== 'staircase' && (input?.counts[type] ?? 0) > 0)
   return <section hidden={!active} className="ai-plans" aria-labelledby="ai-plans-title">
-    <h2 id="ai-plans-title">AI plans</h2>
-    <p>Generate separate options for the current floor. Preview and selection never replace your Design.</p>
-    {core && <p>Current planning core: {aiFeet(core.w).toFixed(2)} × {aiFeet(core.h).toFixed(2)} ft ({aiSquareFeet(core.w * core.h).toFixed(1)} ft² before room-wall allowances). Room counts must fit this fixed space and the dimensions in Advanced constraints.</p>}
-    {!planner && <p>Create or open a Design from Site first.</p>}
-    {error && <p role="alert" className="error">{error}</p>}
-    {input && <form onSubmit={generate}>
-      <fieldset disabled={busy}><legend>Number of rooms</legend>
-        <div className="ai-counts">{aiRoomTypes.map(type => <label key={type}>{names[type]}
+    <header className="ai-header">
+      <div>
+        <h2 id="ai-plans-title">AI plans</h2>
+        <p className="ai-subtitle">Generate separate architectural options for the active floor. Preview and selection never overwrite your Design.</p>
+      </div>
+      {core && <div className="ai-core-pill" aria-label="Current planning core">
+        <span>Planning core</span>
+        <strong>{aiFeet(core.w).toFixed(1)} × {aiFeet(core.h).toFixed(1)} ft</strong>
+        <small>{aiSquareFeet(core.w * core.h).toFixed(0)} ft²</small>
+      </div>}
+    </header>
+    {core && <p className="ai-core-note">Current planning core: {aiFeet(core.w).toFixed(2)} × {aiFeet(core.h).toFixed(2)} ft ({aiSquareFeet(core.w * core.h).toFixed(1)} ft² before room-wall allowances). Room counts must fit this fixed space and the dimensions in Advanced constraints.</p>}
+    {!planner && <p className="ai-empty-banner">Create or open a Design from Site first.</p>}
+    {error && <p role="alert" className="error ai-alert">{error}</p>}
+    {input && <form className="ai-form" onSubmit={generate}>
+      <fieldset disabled={busy} className="ai-card"><legend>Number of rooms</legend>
+        <div className="ai-counts">{aiRoomTypes.map(type => <label key={type} className={`ai-count-field ai-count-${type}`}>
+          <span className="ai-count-label"><i className={`ai-swatch ai-room-${type}`} aria-hidden="true"/>{names[type]}</span>
           <input type="number" min={0} max={limits[type]} step={1} required value={Number.isFinite(input.counts[type]) ? input.counts[type] : ''}
             onChange={event => change({ ...input, counts: { ...input.counts, [type]: event.target.value === '' ? NaN : Number(event.target.value) } })}/>
         </label>)}</div>
+        {(input.counts.staircase ?? 0) > 0 && <div className="ai-service-options">
+          <label className="ai-stair-mode">Staircase placement
+            <select aria-label="Staircase placement" value={input.stairPlacement ?? 'external'}
+              onChange={event => change({ ...input, stairPlacement: event.target.value === 'internal' ? 'internal' : 'external' })}>
+              <option value="external">External (open front-edge corridor, opens to entrance &amp; Living)</option>
+              <option value="internal">Internal (compact interior passage, opens to entrance &amp; Living)</option>
+            </select>
+          </label>
+        </div>}
       </fieldset>
-      <p>Built-in planning: bathrooms must touch an outer wall; other rooms are always preferred on outer walls.
-        The connected passage and actual door-access checks remain enabled by default.</p>
+      <p className="ai-policy-note">Built-in rules: bathrooms require an outer wall; stairs and open lifts use dedicated non-overlapping enclosures (never inside rooms) with the lift beside stairs opening onto the corridor. Without stairs/lifts, the main entrance opens directly into Living with no unnecessary middle corridor.</p>
       <details className="ai-optimization"><summary>Optimize for — select multiple</summary>
       <fieldset disabled={busy}><legend>Additional optimization objectives</legend>
         <div className="ai-objectives">{aiObjectives.filter(objective => objective.id !== 'perimeter').map(objective => <div key={objective.id}>
@@ -188,9 +207,10 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
       </details>
       <details className="ai-adjacency"><summary>Adjacency constraints</summary>
       <fieldset disabled={busy}><legend>Adjacency constraints — checked before a plan is accepted</legend>
-        <p>Bathrooms must have a physical outer wall. A 3 ft clear internal passage is reserved;
-          rooms open to passage/Living, attached bathrooms to their assigned bedroom, and kitchens may open through Dining.
-          Doors and passage are shown in each preview. Other-room outer-wall preference is always built into ranking, not an optional checkbox.</p>
+        <p>Bathrooms must have a physical outer wall. Without stairs or lifts, the main entrance opens directly into Living;
+          with stairs/lifts, a 3 ft clear open front-edge corridor (external stair) or compact interior passage (internal stair) connects
+          the staircase, open lift (beside stairs), entrance, and Living. Attached bathrooms open to their assigned bedroom, and kitchens
+          may open through Dining. Doors and circulation are shown in each preview. Other-room outer-wall preference is always built into ranking.</p>
         <p>Required: every room of the first type must share a door-sized wall span with at least one room of the second type.
           Forbidden: no pair of these types may share a wall. These rules do not themselves add a door.
           Existing pooja/bathroom separation and selected entrance/ensuite access checks still apply.</p>
@@ -259,7 +279,8 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
                   }}/>
               </label>)}
           </div>)}
-          <p>Living may expand to 1.5 times its width and 1.45 times its depth. Bathrooms use fixed dimensions; one shared bathroom plus at most one ensuite per bedroom.</p>
+          <p>When "Expand flexible rooms to fill buildup area" is checked, upper bounds expand above your minimums (up to 2.5× Living, 2× Dining/Bedroom, 1.8× Kitchen, and +2 ft Bathroom) to fill the buildup core; uncheck it to lock your exact displayed maxima and fixed bathroom sizes. Lifts and staircases always stay fixed; one shared bathroom plus at most one ensuite per bedroom.</p>
+          <label><input type="checkbox" checked={input.fillCore ?? true} onChange={event => change({ ...input, fillCore: event.target.checked })}/> Expand flexible rooms to fill buildup area</label>
           <label><input type="checkbox" checked={input.allowRotation} onChange={event => change({ ...input, allowRotation: event.target.checked })}/> Allow room rotation</label>
           <label><input type="checkbox" checked={input.requireAccess} onChange={event => change({ ...input, requireAccess: event.target.checked })}/> Require modeled entrance and door access</label>
           {!input.requireAccess && <p>Conceptual packing only: disconnected rooms may remain. Access is unverified, not accessible or approved.</p>}
@@ -268,44 +289,78 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
             <label>Reproducible seed<input type="number" min={0} max={0xffffffff} step={1} value={seed} onChange={event => { setSeed(event.target.value);change(input) }}/></label>
           </div>
         </fieldset>
-        <p>CP-SAT is the default local backend engine: mandatory wall-inclusive ordinary-room rectangles, rotation, containment, non-overlap, fixed balconies and direct-contact access. At most 20 requested rooms, 12 solver candidates and a 12-second solver budget, with 3 seconds per solve. Search attempts caps candidates at 12 for CP-SAT. The finite lattice is approximately 0.000328 ft; no dimensions are silently relaxed. Browser search is an explicit alternative, never a silent fallback. Both paths generate actual hosted doors and undergo independent physical validation and Pareto/diversity filtering. No LLM, remote solver or approval claim.</p>
-        <p>A connected 3 ft clear front-to-rear passage is reserved; this bounded search does not enumerate every passage topology.
-          Lifts and open stairs are then placed as full wall-inclusive reservations inside Living, Dining or Bedrooms, without moving the solved rooms.
-          Stairs attach their full entry approach to the passage; lifts receive actual hosted access doors. Host schedules show net usable areas, not double-counted service space.
-          Unfit requests reject that candidate, never disappear. These are schematic reservations, not engineered shafts, stairs or certified escape routes.</p>
+        <p>CP-SAT is the default local backend engine: mandatory wall-inclusive room, staircase and open-lift rectangles, rotation, containment, non-overlap, fixed balconies and entrance-corridor access. At most 20 requested rooms, 12 solver candidates and a 12-second solver budget. The finite lattice is approximately 0.000328 ft; no minimum dimension is silently relaxed. Browser search is an explicit alternative, never a silent fallback. Both paths generate actual hosted doors and undergo independent physical validation and Pareto/diversity filtering. No LLM, remote solver or approval claim.</p>
+        <p>Without stairs or lifts, the main entrance opens directly into Living with no unnecessary middle corridor. With an external staircase, an open front-edge corridor connects the staircase, open lift (beside stairs), and Living main entrance; with an internal staircase, a compact interior passage connects them. Stairs and open lifts use dedicated non-overlapping footprints (never inside ordinary rooms) with open corridor access rather than enclosed lift walls. Unfit requests reject that candidate, never disappear. These are schematic layouts, not engineered shafts, stairs or certified escape routes.</p>
       </details>
-      <div className="actions"><button disabled={busy || !owner}>Generate plans</button>
+      <div className="actions ai-run-bar"><button className="primary" disabled={busy || !owner}>{busy ? 'Generating options…' : 'Generate plans'}</button>
         {busy && <button type="button" onClick={() => { sequence.current++;transport.current?.abort();setBusy(false);setPlans([]);setStatus('Generation cancelled. Current Design unchanged. An already-running backend solve remains bounded to its solver budget; its late result will not be accepted.') }}>Cancel generation</button>}
       </div>
     </form>}
-    <p role="status">{status}</p>
-    {failures.length > 0 && <details open={plans.length === 0}><summary>Rejected attempts and constraint explanations</summary>
+    <p role="status" className="ai-status-bar">{status}</p>
+    {failures.length > 0 && <details className="ai-failures" open={plans.length === 0}><summary>Rejected attempts and constraint explanations</summary>
       <ul>{failures.map(message => <li key={message}>{message}</li>)}</ul>
     </details>}
     {plans.length > 0 && <div className="ai-options" role="group" aria-label="Separate AI plan options">
       {plans.map((plan, index) => <article key={plan.id} data-selected={selected === plan.id}>
-        <h3>Option {index + 1}</h3>
-        <p>{plan.accessChecked ? 'Geometry and modeled door connections checked.' : 'Conceptual packing: door access was not checked.'} Not construction or code approval.</p>
-        <svg viewBox={`${plan.core.x - .3} ${plan.core.y - .3} ${plan.core.w + .6} ${plan.core.h + .6}`} role="img" aria-label={`Option ${index + 1} clear room layout`}>
+        <div className="ai-option-head">
+          <div>
+            <h3>Option {index + 1}</h3>
+            <p className="ai-option-sub">{plan.accessChecked ? 'Geometry and modeled door connections checked.' : 'Conceptual packing: door access was not checked.'} Not construction or code approval.</p>
+          </div>
+          {plan.metrics.fillRatio !== undefined && <span className="ai-fill-badge">{Math.round(plan.metrics.fillRatio * 100)}% filled</span>}
+        </div>
+        <div className="ai-preview-frame">
+        <svg viewBox={`${plan.core.x - .35} ${plan.core.y - .55} ${plan.core.w + .7} ${plan.core.h + .9}`} role="img" aria-label={`Option ${index + 1} clear room layout`}>
+          <line x1={plan.core.x} y1={plan.core.y - .18} x2={plan.core.x + plan.core.w} y2={plan.core.y - .18} className="ai-road-line"/>
+          <text x={plan.core.x + plan.core.w / 2} y={plan.core.y - .34} className="ai-road-label">FRONT / ROAD ({plan.directions?.N ?? 'N'})</text>
           <rect {...{ x: plan.core.x, y: plan.core.y, width: plan.core.w, height: plan.core.h }} className="ai-core"/>
-          {plan.passageRegions?.map((region, i) => <rect key={`passage-${i}`} x={region.x} y={region.y} width={region.w} height={region.h} fill="#f2e4c7"/>)}
-          {plan.rooms.map((room, i) => <g key={room.id}>
-            <rect x={room.rect.x} y={room.rect.y} width={room.rect.w} height={room.rect.h} className={`ai-room ai-room-${room.type}`}/>
-            <text x={room.rect.x + room.rect.w / 2} y={room.rect.y + room.rect.h / 2}>{i + 1}</text>
+          {plan.passageRegions?.map((region, i) => <g key={`passage-${i}`}>
+            <rect x={region.x} y={region.y} width={region.w} height={region.h}
+              className={plan.corridorRole === 'edge' ? 'ai-corridor ai-corridor-edge' : 'ai-corridor'}/>
+            <text x={region.x + region.w / 2} y={region.y + region.h / 2}
+              transform={region.h > region.w * 1.6 ? `rotate(-90 ${region.x + region.w / 2} ${region.y + region.h / 2})` : undefined}
+              className="ai-corridor-label">{plan.corridorRole === 'edge' ? 'Open corridor' : 'Passage'}</text>
           </g>)}
-          {plan.doors?.map(door => <line key={door.id} x1={door.start.x} y1={door.start.y} x2={door.end.x} y2={door.end.y}
-            stroke="#146b55" strokeWidth=".10"><title>Door: {door.roomId} → {door.targetRoomId ?? 'outside'}</title></line>)}
+          {plan.rooms.map(room => {
+            const cx = room.rect.x + room.rect.w / 2, cy = room.rect.y + room.rect.h / 2
+            const short = room.label.replace(' Room', '').replace('Master Bedroom', 'Bed 1').replace('Other Bedroom', 'Bed').replace('Bathroom', 'Bath').replace('Staircase', 'Stair')
+            const dim = `${aiFeet(room.rect.w).toFixed(0)}×${aiFeet(room.rect.h).toFixed(0)}'`
+            const horizStair = room.type === 'staircase' && room.rect.w >= room.rect.h
+            const treads = room.type === 'staircase' ? [1, 2, 3, 4, 5].map(step => {
+              const t = step / 6
+              return horizStair
+                ? { x1: room.rect.x + room.rect.w * t, y1: room.rect.y + .06, x2: room.rect.x + room.rect.w * t, y2: room.rect.y + room.rect.h - .06 }
+                : { x1: room.rect.x + .06, y1: room.rect.y + room.rect.h * t, x2: room.rect.x + room.rect.w - .06, y2: room.rect.y + room.rect.h * t }
+            }) : []
+            return <g key={room.id}>
+              <rect x={room.rect.x} y={room.rect.y} width={room.rect.w} height={room.rect.h}
+                className={`ai-room ai-room-${room.type}${room.liftEnclosure === 'open' ? ' ai-room-lift-open' : ''}`}/>
+              {treads.map((line, idx) => <line key={`t-${idx}`} {...line} className="ai-stair-tread"/>)}
+              {room.type === 'lift' && <>
+                <line x1={room.rect.x} y1={room.rect.y} x2={room.rect.x + room.rect.w} y2={room.rect.y + room.rect.h} className="ai-lift-x"/>
+                <line x1={room.rect.x + room.rect.w} y1={room.rect.y} x2={room.rect.x} y2={room.rect.y + room.rect.h} className="ai-lift-x"/>
+              </>}
+              <text x={cx} y={cy - .14} className="ai-room-name">{short}</text>
+              <text x={cx} y={cy + .20} className="ai-room-dim">{dim}</text>
+            </g>
+          })}
+          {plan.doors?.map(door => <line key={door.id} className="ai-door-line" x1={door.start.x} y1={door.start.y} x2={door.end.x} y2={door.end.y}
+            stroke="#0f766e" strokeWidth=".13" strokeLinecap="round"><title>Door: {door.roomId} → {door.targetRoomId ?? 'outside'}</title></line>)}
         </svg>
-        {plan.directions && <p>Geographic directions: top {plan.directions.N}, right {plan.directions.E},
+        </div>
+        <dl className="ai-metrics-grid">
+          <div><dt>Room area</dt><dd>{aiSquareFeet(plan.metrics.usableAreaM2).toFixed(1)} ft²</dd></div>
+          <div><dt>Outer wall</dt><dd>{aiFeet(plan.metrics.exteriorExposureM).toFixed(1)} ft</dd></div>
+          <div><dt>Outer rooms</dt><dd>{plan.metrics.exteriorRoomCount}</dd></div>
+          <div><dt>Tier</dt><dd>Pareto {(plan.paretoRank ?? 0) + 1}</dd></div>
+        </dl>
+        {plan.directions && <p className="ai-meta-line">Geographic directions: top {plan.directions.N}, right {plan.directions.E},
           bottom {plan.directions.S}, left {plan.directions.W}.</p>}
-        <p>{aiSquareFeet(plan.metrics.usableAreaM2).toFixed(1)} ft² room area; {aiFeet(plan.metrics.exteriorExposureM).toFixed(1)} ft exterior-wall exposure.</p>
-        <p>{plan.metrics.exteriorRoomCount} rooms with an outer wall. Ochre: connected passage; green spans: actual hosted door openings.</p>
-        <p>Kitchen/bath centre-distance proxy: {plan.metrics.plumbingDistanceM === null ? 'unknown (no kitchen)' : `${aiFeet(plan.metrics.plumbingDistanceM).toFixed(1)} ft`}. Seed {plan.seed}.</p>
-        <p>This is distance between Kitchen and Bathroom centres, not distance to the building centre. Exterior-wall placement remains enforced/preferred independently.</p>
-        <p>Pareto tier {(plan.paretoRank ?? 0) + 1}. Tier 1 is nondominated within this sample; later tiers provide diverse lower-ranked alternatives.</p>
-        {input?.objectives?.includes('vastu') && <p>Vastu direction penalty: {plan.metrics.vastuPenalty?.toFixed(3)} (lower is preferred; geographic placement guidance only).</p>}
-        <button type="button" aria-pressed={selected === plan.id} onClick={() => { setSelected(plan.id);setConfirmation(false) }}>Select option {index + 1}</button>
-        <details><summary>Room schedule and assumptions</summary>
+        <p className="ai-meta-line">{aiSquareFeet(plan.metrics.usableAreaM2).toFixed(1)} ft² room area; {aiFeet(plan.metrics.exteriorExposureM).toFixed(1)} ft exterior-wall exposure. {plan.corridorRole === 'none' ? 'Direct Living frontage entry; green spans: actual hosted door openings.' : plan.corridorRole === 'edge' ? 'Ochre dashed: open front-edge corridor; green spans: actual hosted door openings.' : 'Ochre: connected internal passage; green spans: actual hosted door openings.'}</p>
+        <p className="ai-meta-line">Kitchen/bath centre-distance proxy: {plan.metrics.plumbingDistanceM === null ? 'unknown (no kitchen)' : `${aiFeet(plan.metrics.plumbingDistanceM).toFixed(1)} ft`}. Seed {plan.seed}.</p>
+        {input?.objectives?.includes('vastu') && <p className="ai-meta-line">Vastu direction penalty: {plan.metrics.vastuPenalty?.toFixed(3)} (lower is preferred; geographic placement guidance only).</p>}
+        <button type="button" className={selected === plan.id ? 'primary ai-select-btn' : 'ai-select-btn'} aria-pressed={selected === plan.id} onClick={() => { setSelected(plan.id);setConfirmation(false) }}>Select option {index + 1}</button>
+        <details className="ai-schedule"><summary>Room schedule and assumptions</summary>
           <ol>{plan.rooms.map(room => <li key={room.id}>{room.label}: {aiFeet(room.rect.w).toFixed(2)} × {aiFeet(room.rect.h).toFixed(2)} ft, {aiSquareFeet(room.areaM2).toFixed(2)} ft²</li>)}</ol>
           <ul>{plan.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
           <p>Preview shows clear room rectangles, not a construction drawing. Exterior exposure and centre distances are geometric proxies; no measured ventilation, lighting or pipe route follows.</p>
@@ -313,9 +368,11 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
       </article>)}
     </div>}
     {chosen && <div className="ai-adoption">
-      <p>Use plan replaces rooms, furniture, openings and wall edits on the active floor only, including lifts/stairs according to the requested counts. Stairs attach to the generated internal corridor. Linked discipline records remain for review; old hosts may become unresolved. Other floors and Site are kept.</p>
-      <label><input type="checkbox" disabled={busy || stale} checked={confirmation} onChange={event => setConfirmation(event.target.checked)}/> I confirm replacing the active floor with the selected option</label>
-      <button type="button" disabled={!confirmation || busy || stale} onClick={usePlan}>Use plan</button>
+      <p>Use plan replaces rooms, furniture, openings and wall edits on the active floor only, including lifts/stairs according to the requested counts. Other floors and Site are kept.</p>
+      <div className="ai-adoption-actions">
+        <label><input type="checkbox" disabled={busy || stale} checked={confirmation} onChange={event => setConfirmation(event.target.checked)}/> I confirm replacing the active floor with the selected option</label>
+        <button type="button" className="primary" disabled={!confirmation || busy || stale} onClick={usePlan}>Use plan</button>
+      </div>
       {stale && <p>Generate fresh options before adoption. The existing Design has not been overwritten by preview or selection.</p>}
     </div>}
   </section>

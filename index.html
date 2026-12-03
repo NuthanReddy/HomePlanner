@@ -2882,7 +2882,7 @@ function roomRecalculatePlan(plan,g){
   plan.serviceCorridorOverlap=plan.placed
     .filter(p=>p.req.type==='lift'||p.req.type==='staircase')
     .reduce((s,p)=>s+g.corridors.reduce((a,c)=>a+roomIntersectionArea(p.carpet,c),0),0);
-  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open'&&p.req.type!=='corridor');
+  const walled=plan.placed.filter(p=>p.req.stairEnclosure!=='open'&&p.req.liftEnclosure!=='open'&&p.req.type!=='corridor');
   const moduleWallArea=walled.reduce((s,p)=>s+p.module.w*p.module.h-p.carpet.w*p.carpet.h,0);
   const externalWallOverlap=walled.reduce((sum,p)=>sum+g.externalWalls.reduce((s,w)=>
     s+Math.max(0,roomIntersectionArea(p.module,w)-roomIntersectionArea(p.carpet,w)),0),0);
@@ -3119,7 +3119,8 @@ function roomApplyManualLayout(plan,g,signature,cfg){
         ...(s.stairEnclosure===undefined?{}:{stairEnclosure:s.stairEnclosure}),
         ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge}),
         ...(s.corridorId===undefined?{}:{corridorId:s.corridorId}),
-        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired})}:req;
+        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired})}
+        :req.type==='lift'&&s.liftEnclosure!==undefined?{...req,liftEnclosure:s.liftEnclosure}:req;
       return {req:savedReq,carpet,module:roomCarpetModule(carpet),rotated,
         ...(s.outline?{outline:JSON.parse(JSON.stringify(s.outline))}:{}),
         minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
@@ -3144,6 +3145,7 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       if(s.corridorId!==undefined)p.req={...p.req,corridorId:s.corridorId};
       if(s.corridorRequired!==undefined)p.req={...p.req,corridorRequired:s.corridorRequired};
     }
+    if(p.req.type==='lift'&&s.liftEnclosure!==undefined)p.req={...p.req,liftEnclosure:s.liftEnclosure};
     return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},outline:s.outline,
       module:{x:s.x-INT_WALL/2,y:s.y-INT_WALL/2,w:s.w+INT_WALL,h:s.h+INT_WALL}};
   });
@@ -3364,6 +3366,7 @@ function roomPlacementRecord(p,g){
     ...(p.req.corridorId===undefined?{}:{corridorId:p.req.corridorId}),
     ...(p.req.corridorRequired===undefined?{}:{corridorRequired:p.req.corridorRequired}),
     ...(p.req.stairEnclosure===undefined?{}:{stairEnclosure:p.req.stairEnclosure}),
+    ...(p.req.liftEnclosure===undefined?{}:{liftEnclosure:p.req.liftEnclosure}),
     ...(p.req.stairEnclosure==='open'?{stairEntryEdge:roomStairEntryEdge(p,g)}:
       p.req.stairEntryEdge===undefined?{}:{stairEntryEdge:p.req.stairEntryEdge})};
 }
@@ -3726,7 +3729,7 @@ function roomPlanOpenings(g,plan,cfg){
   plan.circulation=circulation;
 
   plan.placed.forEach(p=>{
-    if(p.req.stairEnclosure==='open'||p.req.type==='corridor')return;
+    if(p.req.stairEnclosure==='open'||p.req.liftEnclosure==='open'||p.req.type==='corridor')return;
     const access=circulation.accessByRoom.get(p.req.id);
     if(!access)return;
     if((plan.wallOpenings||[]).some(opening=>opening.roomId===p.req.id&&opening.width>=ROOM_DOOR_MIN&&

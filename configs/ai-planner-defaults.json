@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "description": "Default AI floor-plan programme, spatial constraints, furniture/appliance presets, and household electrical plug budgets for HomePlanner.",
+  "defaultRoomCounts": {
+    "living": 1,
+    "dining": 0,
+    "bedroom": 3,
+    "kitchen": 1,
+    "bathroom": 3,
+    "pooja": 1,
+    "lift": 1,
+    "staircase": 1
+  },
+  "defaultAdjacency": [
+    { "fromType": "kitchen", "toType": "bathroom", "relation": "forbidden" },
+    { "fromType": "pooja", "toType": "bedroom", "relation": "forbidden" }
+  ],
+  "circulation": {
+    "stairPlacement": "external",
+    "passageWidthM": 0.9144,
+    "liftEnclosure": "open",
+    "groundFloorOpenVerandahRailings": false,
+    "upperFloorOpenVerandahRailings": true,
+    "deadEndResidualAsStoreRoom": true
+  },
+  "architecturalRules": {
+    "bathroomsRequireExteriorWall": true,
+    "poojaRequiresExteriorWindowForSmoke": true,
+    "poojaCannotAdjoinBathroom": true,
+    "kitchenCannotAdjoinBathroom": true,
+    "masterBedroomLargestAttachedBathroom": true,
+    "allDoorsOpenIntoDestinationRoom": true,
+    "bathroomDoorAlwaysOpensIntoBathroom": true,
+    "bedHeadDirectionPreference": "SEWN",
+    "bedHeadDirectionOrder": ["S", "E", "W", "N"]
+  },
+  "defaultObjectives": ["space", "plumbing"],
+  "defaultFurnitureAndAppliances": {
+    "living": ["sofa", "tv"],
+    "bedroom": ["bed", "wardrobe"],
+    "dining": ["dining-table"],
+    "kitchen": [
+      "kitchen-counter",
+      "cupboard",
+      "stove",
+      "chimney",
+      "otg-oven",
+      "air-fryer",
+      "rice-cooker",
+      "mixer-grinder",
+      "refrigerator"
+    ],
+    "workstations": {
+      "count": 2,
+      "hosts": ["study", "bedroom"],
+      "deskSizeFt": { "w": 5, "d": 3 },
+      "monitors": 2,
+      "monitorMount": "dual-arm",
+      "chair": "office-chair"
+    }
+  },
+  "defaultElectricalPlugBudgets": {
+    "note": "Household placement intent targets only; mounting height, circuit sizing, earthing, wet-area protection, and installation require qualified electrical review.",
+    "workstation": 3,
+    "kitchenAndDiningAppliances": 5,
+    "bedroomTotal": 4,
+    "bedroomWithWorkstationBreakdown": { "workstation": 3, "bedside": 1 },
+    "bedroomWithoutWorkstationBreakdown": { "bedside": 2, "general": 2 },
+    "livingTotal": 5,
+    "livingBreakdown": { "tvUnit": 3, "sofaAndGeneral": 2 }
+  }
+}

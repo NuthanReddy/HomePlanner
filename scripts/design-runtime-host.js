@@ -420,14 +420,14 @@
         if(cfg.counts.bathroom>cfg.counts.bedroom+1)throw new Error('This access model supports one shared bathroom plus one ensuite per bedroom.');
         if(input.fillCore){
           const maxSpanW=Math.max(.1,g.core.w-cfg.walls.internal),maxSpanD=Math.max(.1,g.core.h-cfg.walls.internal);
-          for(const [type,factor] of [['living',2.5],['dining',2],['bedroom',2],['kitchen',1.8]]){
+          for(const [type,factor] of [['living',3],['dining',2.5],['bedroom',2.5],['kitchen',2.2]]){
             const key=aiRangeKeys[type],r=cfg[key];
             r.maxW=Math.max(r.maxW,Math.min(maxSpanW,r.minW*factor));
             r.maxD=Math.max(r.maxD,Math.min(maxSpanD,r.minD*factor));
           }
           const bath=cfg.bathroom;
-          bath.maxW=Math.max(bath.maxW,Math.min(maxSpanW,bath.minW+2*FT));
-          bath.maxD=Math.max(bath.maxD,Math.min(maxSpanD,bath.minD+2*FT));
+          bath.maxW=Math.max(bath.maxW,Math.min(maxSpanW,bath.minW+4*FT));
+          bath.maxD=Math.max(bath.maxD,Math.min(maxSpanD,bath.minD+4*FT));
         }
         cfg.counts.corridor=0;
         cfg.stairPassageWidthM=passageWidthM;
@@ -445,7 +445,9 @@
           roomIdentityState=clone(doc.legacy.roomIdentities||{});
           window.HomePlanner=null;
           roomLayoutGeneratorInstance=null;
-          requests=makeRoomRequests(cfg).map(request=>request.type==='lift'?{...request,liftEnclosure:'open'}:request);
+          requests=makeRoomRequests(cfg).map(request=>
+            request.type==='lift'?{...request,liftEnclosure:'open',...(corridorMode==='edge'?{openExterior:true}:{})}
+            :request.type==='staircase'&&stairPlacement==='external'?{...request,openExterior:true}:request);
           const bedrooms=requests.filter(request=>request.type==='bedroom');
           requests.filter(request=>request.type==='bathroom').forEach((request,index)=>{
             request.accessMode=index===0?'shared':'ensuite';
@@ -547,6 +549,7 @@
           try{roomIdentityState=clone(identities);corridorId=roomStableIds('corridor',1)[0];identities=clone(roomIdentityState);}
           finally{roomIdentityState=currentIdentities;}
           const corridorReq={id:corridorId,type:'corridor',label:corridorMode==='edge'?'Open edge corridor':'Internal passage',
+            ...(corridorMode==='edge'?{openExterior:true}:{}),
             range:{minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h},priority:-1,seq:-1};
           const corridor={req:corridorReq,carpet:clone(passage),module:clone(passage),rotated:false,
             minW:passage.w,minD:passage.h,maxW:passage.w,maxD:passage.h};
@@ -614,6 +617,12 @@
           const isEntranceDoor=opening=>opening.kind==='hinged'&&!opening.balconyId;
           const flood=()=>{
             connected.clear();
+            for(const wall of scene.walls){
+              if(wall.exterior&&wall.openEdge){
+                for(const id of wall.roomIds)
+                  if(scene.rooms.some(room=>room.id===id&&room.type==='corridor'))connected.add(id);
+              }
+            }
             for(const door of doors()){
               if(!isEntranceDoor(door))continue;
               const wall=scene.walls.find(item=>item.id===door.wallId);
@@ -656,10 +665,17 @@
               scene=Model.buildScene(context,staged);
               return addDoor(scene.walls.find(item=>item.id===wall.id),room,target,width,label);
             }
+            const swingInto=(dest,w)=>{
+              const wLen=Math.hypot(w.end.x-w.start.x,w.end.y-w.start.y);
+              if(!dest?.rect||wLen<=ROOM_EPS)return 'left';
+              const tx=(w.end.x-w.start.x)/wLen,ty=(w.end.y-w.start.y)/wLen;
+              const cx=dest.rect.x+dest.rect.w/2,cy=dest.rect.y+dest.rect.h/2;
+              return ((cx-w.start.x)*ty+(cy-w.start.y)*(-tx))>=0?'left':'right';
+            };
             const record={id:`ai-door-${plan.customOpenings.length+1}`,type:'door',kind:'hinged',custom:true,
               roomId:room.sourceId,...(target?{targetRoomId:target.sourceId}:{}),wallId:wall.id,
               offsetM:span[0]+(span[1]-span[0]-width)/2,widthM:width,heightM:2.1,sillM:0,
-              hinge:'start',swing:'left',openFraction:0,label};
+              hinge:'start',swing:swingInto(room,wall),openFraction:0,label};
             plan.customOpenings.push(record);context.plan.customOpenings=clone(plan.customOpenings);
             saved.openings=clone(plan.customOpenings);
             staged.floors.find(item=>item.id===staged.activeFloorId).legacy=clone(legacy);
@@ -741,6 +757,13 @@
             failures.push(`${room.label}: staircase or lift was placed inside this room; services must use dedicated non-overlapping space.`);
           if(room.type==='bathroom'&&!scene.walls.some(wall=>wall.exterior&&wall.roomIds.includes(room.id)))
             failures.push(`${room.label}: bathroom requires a physical outer wall; interior placement was rejected.`);
+          if(room.type==='pooja'){
+            const extWalls=scene.walls.filter(wall=>wall.exterior&&wall.roomIds.includes(room.id));
+            if(!extWalls.length)
+              failures.push(`${room.label}: pooja room requires a physical exterior wall and window so pooja smoke can exit outdoors.`);
+            else if(!scene.openings.some(o=>o.kind==='window'&&extWalls.some(w=>w.id===o.wallId)))
+              failures.push(`${room.label}: pooja room requires an exterior window so pooja smoke can exit outdoors.`);
+          }
           if(!input.requireAccess)continue;
           const request=requests.find(item=>item.id===room.sourceId);
           if(room.type==='staircase'){
@@ -834,6 +857,315 @@
         if(JSON.stringify(g.balconies)!==JSON.stringify(source.g.balconies))
           return {candidate:null,failures:[...failures,'This attempt changed a fixed balcony; it was rejected.']};
         if(failures.length)return {candidate:null,failures};
+        // Convert any dead-end derived leftover nook into a usable Store Room instead of a useless "Passage".
+        const aiSpaceAssignments=[];
+        for(const residual of scene.rooms.filter(item=>item.derivedSpace&&item.id!==passageRoom?.id&&item.usableAreaM2>=1.0)){
+          const adjDoors=scene.openings.filter(o=>['hinged','sliding','passage'].includes(o.kind)&&(o.roomId===residual.id||o.targetRoomId===residual.id));
+          if(adjDoors.length<=1){
+            aiSpaceAssignments.push({id:`space-store-${aiSpaceAssignments.length+1}`,spaceKey:residual.spaceKey,
+              classification:'store',regions:clone(residual.usableRegions)});
+          }
+        }
+        if(aiSpaceAssignments.length){
+          floor.spaceAssignments=clone(aiSpaceAssignments);
+          scene=Model.buildScene(context,staged);
+          for(const sa of aiSpaceAssignments){
+            const sr=scene.rooms.find(r=>r.spaceKey===sa.spaceKey);
+            if(!sr)continue;
+            const hasDoor=scene.openings.some(o=>['hinged','sliding','passage'].includes(o.kind)&&(o.roomId===sr.id||o.targetRoomId===sr.id));
+            if(hasDoor)continue;
+            const hostWall=scene.walls.find(w=>!w.exterior&&w.roomIds.includes(sr.id)&&w.roomIds.some(id=>{
+              const other=scene.rooms.find(r=>r.id===id);
+              return other&&['living','dining','corridor','passage','bedroom'].includes(other.type);
+            }));
+            if(!hostWall)continue;
+            const other=scene.rooms.find(r=>r.id===hostWall.roomIds.find(id=>id!==sr.id));
+            const len=Math.hypot(hostWall.end.x-hostWall.start.x,hostWall.end.y-hostWall.start.y);
+            const dw=Math.min(.75,Math.max(.6,len-.2));
+            if(len>=dw+.12){
+              const tx=(hostWall.end.x-hostWall.start.x)/len,ty=(hostWall.end.y-hostWall.start.y)/len;
+              const scx=sr.rect.x+sr.rect.w/2,scy=sr.rect.y+sr.rect.h/2;
+              const storeSwing=((scx-hostWall.start.x)*ty+(scy-hostWall.start.y)*(-tx))>=0?'left':'right';
+              const rec={id:`ai-door-${plan.customOpenings.length+1}`,type:'door',kind:'hinged',custom:true,
+                roomId:other.sourceId,targetRoomId:sr.id,wallId:hostWall.id,offsetM:(len-dw)/2,widthM:dw,
+                heightM:2.1,sillM:0,hinge:'start',swing:storeSwing,openFraction:0,label:'Store Room access'};
+              plan.customOpenings.push(rec);context.plan.customOpenings=clone(plan.customOpenings);
+              saved.openings=clone(plan.customOpenings);
+              staged.floors.find(item=>item.id===staged.activeFloorId).legacy=clone(legacy);
+              scene=Model.buildScene(context,staged);
+            }
+          }
+        }
+        // Populate default furniture (Living: Sofa + TV; Bedrooms: Bed + Wardrobe; Dining: Dining table; Kitchen: Slab + Cupboard).
+        const aiFurniture=[];
+        const doorClearancesFor=roomId=>{
+          const boxes=[];
+          for(const opening of scene.openings){
+            if(opening.roomId!==roomId&&opening.targetRoomId!==roomId)continue;
+            if(opening.kind==='window')continue;
+            const wall=scene.walls.find(w=>w.id===opening.wallId);
+            if(!wall)continue;
+            const p1=Model.wallPoint(wall,opening.offsetM),p2=Model.wallPoint(wall,opening.offsetM+opening.widthM);
+            const pad=.55;
+            boxes.push({x:Math.min(p1.x,p2.x)-pad,y:Math.min(p1.y,p2.y)-pad,
+              w:Math.abs(p2.x-p1.x)+2*pad,h:Math.abs(p2.y-p1.y)+2*pad});
+          }
+          return boxes;
+        };
+        const denseWallCandidates=(c,w,h)=>{
+          const out=[...roomFurnitureWallCandidates(c,w,h)];
+          const steps=6;
+          if(c.w>=w-ROOM_EPS&&c.h>=h-ROOM_EPS){
+            for(let i=0;i<=steps;i++){
+              const t=i/steps;
+              const x=c.x+(c.w-w)*t,y=c.y+(c.h-h)*t;
+              out.push({x,y:c.y,w,h},{x,y:c.y+c.h-h,w,h},{x:c.x,y,w,h},{x:c.x+c.w-w,y,w,h});
+            }
+          }
+          return out;
+        };
+        const tryPlaceFurn=(p,spec,preferredWalls=null)=>{
+          const regions=roomPlacementRegions(p);
+          const roomEntity=scene.rooms.find(r=>r.sourceId===p.req.id&&!r.derivedSpace);
+          const clear=roomEntity?doorClearancesFor(roomEntity.id):[];
+          const existing=aiFurniture.filter(f=>f.roomId===p.req.id);
+          const wallEdgeOf=r=>{
+            const c=p.carpet;
+            const gaps={N:Math.abs(r.y-c.y),S:Math.abs(r.y+r.h-(c.y+c.h)),W:Math.abs(r.x-c.x),E:Math.abs(r.x+r.w-(c.x+c.w))};
+            return Object.entries(gaps).sort((a,b)=>a[1]-b[1])[0][0];
+          };
+          for(const [w,h] of spec.sizes){
+            const cands=[
+              ...denseWallCandidates(p.carpet,w,h).map(r=>({...r,rotated:false})),
+              ...(w!==h?denseWallCandidates(p.carpet,h,w).map(r=>({...r,rotated:true})):[])
+            ].filter(r=>RoomRegions.containsRectangle(regions,r)&&
+              !clear.some(c=>roomIntersects(r,c))&&
+              !existing.some(e=>roomIntersects(r,e)));
+            if(!cands.length)continue;
+            if(preferredWalls?.length){
+              cands.sort((a,b)=>{
+                const ia=preferredWalls.indexOf(wallEdgeOf(a)),ib=preferredWalls.indexOf(wallEdgeOf(b));
+                return (ia<0?9:ia)-(ib<0?9:ib);
+              });
+            }
+            const chosen=cands[0];
+            const chosenEdge=wallEdgeOf(chosen);
+            const item={id:`ai-furn-${spec.type}-${p.req.id}`,type:spec.type,label:spec.label,roomId:p.req.id,custom:true,
+              x:chosen.x,y:chosen.y,w:chosen.w,h:chosen.h,rotated:!!chosen.rotated,
+              ...(spec.type==='bed'?{headLocal:chosenEdge}:{})};
+            aiFurniture.push(item);
+            return {item,edge:chosenEdge};
+          }
+          return null;
+        };
+        const opposite={N:['S','E','W'],S:['N','E','W'],E:['W','N','S'],W:['E','N','S']};
+        // Map geographic bed-head preference (default South > East > West > North) to room-local walls.
+        const bedPrefStr=typeof input.bedHeadPreference==='string'&&/^[NSEW]{4}$/.test(input.bedHeadPreference)?input.bedHeadPreference:'SEWN';
+        const bedGeoOrder=[...bedPrefStr];
+        const bedLocalWalls=['N','E','S','W'].sort((a,b)=>
+          bedGeoOrder.indexOf(roomLocalEdgeGlobal(a,g.frontEdge))-bedGeoOrder.indexOf(roomLocalEdgeGlobal(b,g.frontEdge)));
+        let fridgePlaced=false;
+        for(const p of plan.placed){
+          if(p.req.type==='living'){
+            const sofa=tryPlaceFurn(p,{type:'sofa',label:'Sofa',sizes:[[7*FT,3*FT],[5.5*FT,2.8*FT]]});
+            tryPlaceFurn(p,{type:'tv',label:'TV',sizes:[[4*FT,1*FT],[3*FT,1*FT]]},sofa?opposite[sofa.edge]:null);
+          }else if(p.req.type==='bedroom'){
+            const bed=cfg.furniture?.bed||{w:5*FT,d:6.5*FT,label:'Queen'};
+            tryPlaceFurn(p,{type:'bed',label:`${bed.label||'Queen'} bed`,sizes:[[bed.w,bed.d],[5*FT,6.2*FT]]},bedLocalWalls);
+          }else if(p.req.type==='dining'){
+            tryPlaceFurn(p,{type:'dining-table',label:'Dining table',sizes:[[6*FT,3*FT],[4.5*FT,2.8*FT]]});
+          }else if(p.req.type==='kitchen'){
+            const maxSlab=Math.min(8*FT,Math.max(4*FT,Math.max(p.carpet.w,p.carpet.h)-1*FT));
+            const slab=tryPlaceFurn(p,{type:'kitchen-counter',label:'Kitchen slab (Stove · Chimney · OTG · Air fryer · Rice cooker · Mixer)',sizes:[[maxSlab,2*FT],[6*FT,2*FT],[4*FT,2*FT]]});
+            tryPlaceFurn(p,{type:'cupboard',label:'Kitchen cupboard',sizes:[[4*FT,1.5*FT],[3*FT,1.5*FT]]},slab?opposite[slab.edge]:null);
+            if(tryPlaceFurn(p,{type:'refrigerator',label:'Fridge',sizes:[[2.5*FT,2.5*FT],[2.2*FT,2.2*FT]]}))fridgePlaced=true;
+          }
+        }
+        // Place fridge in Dining if Kitchen did not have room.
+        if(!fridgePlaced){
+          const dining=plan.placed.find(p=>p.req.type==='dining');
+          if(dining)tryPlaceFurn(dining,{type:'refrigerator',label:'Fridge',sizes:[[2.5*FT,2.5*FT],[2.2*FT,2.2*FT]]});
+        }
+        // Place two workstation setups (3x5 ft desk + dual arm-mounted monitors + office chair) in Study / Bedrooms first so wardrobes do not crowd them out.
+        const wsHosts=[
+          ...plan.placed.filter(p=>p.req.type==='study'),
+          ...plan.placed.filter(p=>p.req.type==='bedroom')
+        ];
+        let wsCount=0;
+        const tryPlaceChairForDesk=(p,desk,edge)=>{
+          const regions=roomPlacementRegions(p);
+          const roomEntity=scene.rooms.find(r=>r.sourceId===p.req.id&&!r.derivedSpace);
+          const clear=roomEntity?doorClearancesFor(roomEntity.id):[];
+          const existing=aiFurniture.filter(f=>f.roomId===p.req.id);
+          const cw=1.8*FT,ch=1.8*FT,gap=0.12;
+          const pos=edge==='N'
+            ? {x:desk.x+(desk.w-cw)/2,y:desk.y+desk.h+gap,w:cw,h:ch}
+            : edge==='S'
+              ? {x:desk.x+(desk.w-cw)/2,y:desk.y-ch-gap,w:cw,h:ch}
+              : edge==='W'
+                ? {x:desk.x+desk.w+gap,y:desk.y+(desk.h-ch)/2,w:cw,h:ch}
+                : {x:desk.x-cw-gap,y:desk.y+(desk.h-ch)/2,w:cw,h:ch};
+          if(RoomRegions.containsRectangle(regions,pos)&&!clear.some(c=>roomIntersects(pos,c))&&!existing.some(e=>roomIntersects(pos,e))){
+            aiFurniture.push({id:`ai-furn-office-chair-${p.req.id}`,type:'office-chair',label:'Office chair',
+              roomId:p.req.id,custom:true,x:pos.x,y:pos.y,w:pos.w,h:pos.h,rotated:false});
+          }
+        };
+        for(const p of wsHosts){
+          if(wsCount>=2)break;
+          const ws=tryPlaceFurn(p,{type:'workstation',label:'Workstation (3×5 ft desk, dual monitors)',sizes:[[5*FT,3*FT],[4.5*FT,2.5*FT]]});
+          if(ws){
+            wsCount++;
+            tryPlaceChairForDesk(p,ws.item,ws.edge);
+          }
+        }
+        // Place Bedroom wardrobes on remaining clear wall space.
+        for(const p of plan.placed.filter(item=>item.req.type==='bedroom')){
+          tryPlaceFurn(p,{type:'cupboard',label:'Wardrobe',sizes:[[6*FT,2*FT],[4.5*FT,2*FT],[3.5*FT,1.8*FT]]});
+        }
+        if(aiFurniture.length){
+          plan.furniture=aiFurniture;
+          context.plan.furniture=clone(aiFurniture);
+          saved.furniture=Object.fromEntries(aiFurniture.map(f=>{
+            const parent=plan.placed.find(item=>item.req.id===f.roomId);
+            return [f.id,{id:f.id,type:f.type,label:f.label,roomId:f.roomId,custom:true,
+              ox:f.x-parent.carpet.x,oy:f.y-parent.carpet.y,w:f.w,h:f.h,rotated:!!f.rotated,
+              ...(f.headLocal?{headLocal:f.headLocal}:{})}];
+          }));
+          staged.floors.find(item=>item.id===staged.activeFloorId).legacy=clone(legacy);
+          scene=Model.buildScene(context,staged);
+        }
+        // Populate default electrical plug points (spatial placement intent only; height, sizing & protection require electrical review).
+        const aiElectrical=[];
+        const elecFingerprint=typeof browser.HomePlannerElectrical?.geometryFingerprint==='function'
+          ? browser.HomePlannerElectrical.geometryFingerprint(scene) : null;
+        const usedWallOffsets=new Map();
+        const addRoomPlug=(room,{slug,label,purpose,type='socket',loadCategory='ordinary',aim=null,furnitureId=null})=>{
+          if(!room)return false;
+          const rc={x:room.rect.x+room.rect.w/2,y:room.rect.y+room.rect.h/2};
+          const target=aim||rc;
+          const walls=scene.walls.filter(w=>!w.removed&&!w.openEdge&&Array.isArray(w.roomIds)&&w.roomIds.includes(room.id)&&
+            Array.isArray(w.solidSegments)&&w.solidSegments.length);
+          if(!walls.length)return false;
+          const trySpacing=minGap=>{
+            let best=null;
+            for(const wall of walls){
+              const wLen=Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y);
+              if(wLen<=ROOM_EPS)continue;
+              const tx=(wall.end.x-wall.start.x)/wLen,ty=(wall.end.y-wall.start.y)/wLen;
+              const taken=usedWallOffsets.get(wall.id)||[];
+              const proj=(target.x-wall.start.x)*tx+(target.y-wall.start.y)*ty;
+              for(const seg of wall.solidSegments){
+                const span=seg.endM-seg.startM;
+                if(span<.08)continue;
+                const margin=Math.min(.14,span*.25);
+                const lo=seg.startM+margin,hi=seg.endM-margin;
+                if(hi<lo)continue;
+                const probes=[Math.min(hi,Math.max(lo,proj))];
+                for(let step=1;step<=8;step++){
+                  const d=step*Math.max(minGap,.22);
+                  if(probes[0]-d>=lo)probes.push(probes[0]-d);
+                  if(probes[0]+d<=hi)probes.push(probes[0]+d);
+                }
+                for(const off of probes){
+                  if(taken.some(prev=>Math.abs(prev-off)<minGap))continue;
+                  const pt=Model.wallPoint(wall,off);
+                  const dist=Math.hypot(pt.x-target.x,pt.y-target.y);
+                  if(!best||dist<best.dist)best={wall,off,dist,tx,ty};
+                }
+              }
+            }
+            return best;
+          };
+          const picked=trySpacing(.24)||trySpacing(.12)||trySpacing(.04);
+          if(!picked)return false;
+          const {wall,off,tx,ty}=picked;
+          const face=(rc.x-wall.start.x)*ty+(rc.y-wall.start.y)*(-tx)>=0?'left':'right';
+          const list=usedWallOffsets.get(wall.id)||[];
+          list.push(off);usedWallOffsets.set(wall.id,list);
+          aiElectrical.push({
+            version:1,
+            id:`${scene.floorId}:electrical:ai-${slug}-${aiElectrical.length+1}`,
+            floorId:scene.floorId,
+            roomId:room.id,
+            type,
+            connectionKind:'power',
+            label,
+            purpose,
+            loadCategory,
+            elevationM:null,
+            elevationReference:'plate-centre',
+            anchor:{kind:'wall',wallId:wall.id,face,offsetM:Number(off.toFixed(4)),basis:{start:{...wall.start},end:{...wall.end}}},
+            envelope:{widthM:null,heightM:null,depthM:null,referenceOffsetM:null},
+            inputs:{wetArea:'unknown',furnitureId:furnitureId||null},
+            origin:{kind:'suggestion',context:'ai-default',...(elecFingerprint?{geometryFingerprint:elecFingerprint}:{}),assumptions:['Spatial plug placement intent only; mounting height, circuit sizing, earthing and protection require qualified electrical review.']}
+          });
+          return true;
+        };
+        const furnRectCenter=f=>f?{x:f.rect.x+f.rect.w/2,y:f.rect.y+f.rect.h/2}:null;
+        const sceneFurn=(room,type)=>scene.furniture.find(f=>(f.roomId===room.id||f.roomId===room.sourceId)&&f.type===type)||null;
+        // 1. Living Room: 5 plug points total (3 at TV unit + 2 general/sofa)
+        for(const livingRoom of scene.rooms.filter(r=>r.type==='living'&&!r.derivedSpace)){
+          const tv=sceneFurn(livingRoom,'tv'),sofa=sceneFurn(livingRoom,'sofa');
+          const tvAim=furnRectCenter(tv),sofaAim=furnRectCenter(sofa);
+          addRoomPlug(livingRoom,{slug:'living-tv-1',label:'TV unit plug 1',purpose:'TV display power',aim:tvAim,furnitureId:tv?.id});
+          addRoomPlug(livingRoom,{slug:'living-tv-2',label:'TV unit plug 2',purpose:'Media / set-top box power',aim:tvAim,furnitureId:tv?.id});
+          addRoomPlug(livingRoom,{slug:'living-tv-3',label:'TV unit plug 3',purpose:'Soundbar / router power',aim:tvAim,furnitureId:tv?.id});
+          addRoomPlug(livingRoom,{slug:'living-gen-1',label:'Living sofa plug',purpose:'Sofa-side charging / lamp',aim:sofaAim,furnitureId:sofa?.id});
+          addRoomPlug(livingRoom,{slug:'living-gen-2',label:'Living general plug',purpose:'Living room general power',aim:{x:livingRoom.rect.x+livingRoom.rect.w*.8,y:livingRoom.rect.y+livingRoom.rect.h*.8}});
+        }
+        // 2. Kitchen / Dining appliances: 5 plug points total (Chimney & Stove, OTG, Air fryer, Rice cooker, Mixer & Fridge)
+        const kitchenRoom=scene.rooms.find(r=>r.type==='kitchen'&&!r.derivedSpace);
+        const diningRoom=scene.rooms.find(r=>r.type==='dining'&&!r.derivedSpace);
+        if(kitchenRoom||diningRoom){
+          const hostK=kitchenRoom||diningRoom;
+          const slab=kitchenRoom?sceneFurn(kitchenRoom,'kitchen-counter'):null;
+          const fridgeK=kitchenRoom?sceneFurn(kitchenRoom,'refrigerator'):null;
+          const fridgeD=!fridgeK&&diningRoom?sceneFurn(diningRoom,'refrigerator'):null;
+          const slabAim=furnRectCenter(slab);
+          addRoomPlug(hostK,{slug:'kitchen-chimney',label:'Kitchen Chimney & Stove plug',purpose:'Chimney & stove ignition power',type:'appliance',loadCategory:'ordinary',aim:slabAim,furnitureId:slab?.id});
+          addRoomPlug(hostK,{slug:'kitchen-otg',label:'Kitchen OTG oven plug',purpose:'OTG oven power',type:'appliance',loadCategory:'high',aim:slabAim,furnitureId:slab?.id});
+          addRoomPlug(hostK,{slug:'kitchen-airfryer',label:'Kitchen Air fryer plug',purpose:'Air fryer power',type:'appliance',loadCategory:'high',aim:slabAim,furnitureId:slab?.id});
+          addRoomPlug(hostK,{slug:'kitchen-ricecooker',label:'Kitchen Rice cooker plug',purpose:'Rice cooker & mixer grinder power',type:'appliance',loadCategory:'ordinary',aim:slabAim,furnitureId:slab?.id});
+          const fridgeHost=fridgeD?diningRoom:hostK;
+          const fridgeItem=fridgeK||fridgeD;
+          addRoomPlug(fridgeHost,{slug:'kitchen-fridge',label:'Fridge & Mixer appliance plug',purpose:'Refrigerator / mixer grinder power',type:'appliance',loadCategory:'ordinary',aim:furnRectCenter(fridgeItem)||slabAim,furnitureId:fridgeItem?.id});
+        }
+        // 3. Study rooms with workstation: 3 plug points per workstation
+        for(const studyRoom of scene.rooms.filter(r=>r.type==='study'&&!r.derivedSpace)){
+          const ws=sceneFurn(studyRoom,'workstation');
+          if(!ws)continue;
+          const wsAim=furnRectCenter(ws);
+          addRoomPlug(studyRoom,{slug:`${studyRoom.sourceId}-ws-1`,label:'Workstation plug 1',purpose:'Workstation dual monitors power',aim:wsAim,furnitureId:ws.id});
+          addRoomPlug(studyRoom,{slug:`${studyRoom.sourceId}-ws-2`,label:'Workstation plug 2',purpose:'Workstation PC / dock power',aim:wsAim,furnitureId:ws.id});
+          addRoomPlug(studyRoom,{slug:`${studyRoom.sourceId}-ws-3`,label:'Workstation plug 3',purpose:'Workstation peripherals / lamp power',aim:wsAim,furnitureId:ws.id});
+        }
+        const bedFlanks=bed=>{
+          if(!bed?.rect)return [null,null];
+          const r=bed.rect,h=bed.headLocal||'N';
+          if(h==='N'||h==='S'){
+            const y=h==='N'?r.y:r.y+r.h;
+            return [{x:r.x-.25,y},{x:r.x+r.w+.25,y}];
+          }
+          const x=h==='W'?r.x:r.x+r.w;
+          return [{x,y:r.y-.25},{x,y:r.y+r.h+.25}];
+        };
+        // 4. Bedrooms: 4 plug points total each (3 workstation plugs + 1 bedside when workstation present; else 2 opposite-side bedside + 2 general)
+        for(const bedRoom of scene.rooms.filter(r=>r.type==='bedroom'&&!r.derivedSpace)){
+          const ws=sceneFurn(bedRoom,'workstation'),bed=sceneFurn(bedRoom,'bed');
+          const [bedSide1,bedSide2]=bedFlanks(bed);
+          if(ws){
+            const wsAim=furnRectCenter(ws);
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-ws-1`,label:`${bedRoom.label} workstation plug 1`,purpose:'Workstation dual monitors power',aim:wsAim,furnitureId:ws.id});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-ws-2`,label:`${bedRoom.label} workstation plug 2`,purpose:'Workstation PC / dock power',aim:wsAim,furnitureId:ws.id});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-ws-3`,label:`${bedRoom.label} workstation plug 3`,purpose:'Workstation peripherals / lamp power',aim:wsAim,furnitureId:ws.id});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-bed-1`,label:`${bedRoom.label} bedside plug`,purpose:'Bedside charging / lamp',aim:bedSide1,furnitureId:bed?.id});
+          }else{
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-bed-1`,label:`${bedRoom.label} bedside plug 1`,purpose:'Bedside charging / lamp (side 1)',aim:bedSide1,furnitureId:bed?.id});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-bed-2`,label:`${bedRoom.label} bedside plug 2`,purpose:'Bedside charging / lamp (side 2)',aim:bedSide2,furnitureId:bed?.id});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-gen-3`,label:`${bedRoom.label} general plug 3`,purpose:'Bedroom general power',aim:{x:bedRoom.rect.x+bedRoom.rect.w*.2,y:bedRoom.rect.y+bedRoom.rect.h*.8}});
+            addRoomPlug(bedRoom,{slug:`${bedRoom.sourceId}-gen-4`,label:`${bedRoom.label} general plug 4`,purpose:'Bedroom general power',aim:{x:bedRoom.rect.x+bedRoom.rect.w*.8,y:bedRoom.rect.y+bedRoom.rect.h*.2}});
+          }
+        }
         const rooms=scene.rooms.filter(item=>!item.derivedSpace&&item.type!=='corridor');
         const exteriorExposureM=rooms.reduce((sum,room)=>sum+scene.walls
           .filter(wall=>wall.exterior&&wall.roomIds.includes(room.id))
@@ -874,7 +1206,7 @@
             ...inactiveAdjacency,
             ...accessNotes,...scene.diagnostics.filter(item=>item.level!=='error').map(item=>item.message)]});
         if(aiCandidates.size>=64)throw new Error('This campaign reached the 64-candidate limit. Start a new campaign.');
-        aiCandidates.set(id,{summary,legacy,requests:[...requests,...plan.placed.filter(item=>item.req.type==='corridor').map(item=>item.req)],core:g.core,input:clone(input)});
+        aiCandidates.set(id,{summary,legacy,spaceAssignments:clone(aiSpaceAssignments),electrical:clone(aiElectrical),requests:[...requests,...plan.placed.filter(item=>item.req.type==='corridor').map(item=>item.req)],core:g.core,input:clone(input)});
         return {candidate:summary,failures:[]};
         };
         const rejected=new Set();
@@ -892,6 +1224,9 @@
         if(browser.HomePlannerDrafts?.hasPending(controller))throw new Error('Apply or discard pending Design drafts before using a plan.');
         const staged=clone(controller.getProject());staged.legacy=clone(candidate.legacy);
         const floor=staged.floors.find(item=>item.id===staged.activeFloorId);floor.legacy=clone(candidate.legacy);
+        if(candidate.spaceAssignments?.length)floor.spaceAssignments=clone(candidate.spaceAssignments);
+        else delete floor.spaceAssignments;
+        if(candidate.electrical?.length){staged.electrical=clone(candidate.electrical);floor.electrical=clone(candidate.electrical);}
         for(const key of ['wallEdits','doorEdits','windowEdits','furnitureEdits']){staged[key]={};floor[key]={};}
         const scene=Model.buildScene(candidate.legacy.context,staged);
         const failures=dependencies.Generator.validateCandidate(candidate.legacy.context.plan,candidate.requests,candidate.core,scene,
@@ -899,6 +1234,8 @@
         if(failures.length)throw new Error(`The selected plan failed revalidation: ${failures.join(' ')}`);
         return controller.execute({type:'use-ai-plan',confirmReplacement:true,sourceKey:candidate.summary.sourceKey,
           floorId:candidate.summary.floorId,legacy:candidate.legacy,requests:candidate.requests,
+          ...(candidate.spaceAssignments?.length?{spaceAssignments:candidate.spaceAssignments}:{}),
+          ...(candidate.electrical?.length?{electrical:candidate.electrical}:{}),
           allowRotation:candidate.input.allowRotation,requireAccess:candidate.input.requireAccess});
       }
     };

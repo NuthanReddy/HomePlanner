@@ -122,6 +122,52 @@
   touch-action: none;
 }
 .hp3d button[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+.hp3d .hp3d-walk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+}
+.hp3d .hp3d-walk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.hp3d .hp3d-walk-meta {
+  font-size: 12px;
+  color: var(--dim);
+  padding: 0 4px;
+}
+.hp3d .hp3d-walk-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hp3d .hp3d-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 30px;
+  font-size: 11px;
+  border-radius: 999px;
+}
+.hp3d .hp3d-legend-btn.active {
+  border-color: var(--acc);
+  color: var(--acc);
+  font-weight: 600;
+}
+.hp3d .hp3d-legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
 .hp3d .hp3d-viewport canvas:focus-visible { outline: 2px solid var(--acc); outline-offset: -3px; }
 .hp3d .hp3d-compass {
   position: absolute;

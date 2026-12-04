@@ -1,4 +1,5 @@
 import type { ProjectSnapshot } from '../domain/project/types'
+import aiPlannerDefaults from '../../configs/ai-planner-defaults.json'
 
 export const aiRoomTypes = ['living', 'dining', 'bedroom', 'kitchen', 'bathroom', 'pooja', 'lift', 'staircase'] as const
 export type AIRoomType = typeof aiRoomTypes[number]
@@ -54,6 +55,37 @@ export function validateAIPlanningPreferences(input: Pick<AIPlanInput, 'counts' 
 }
 export type AIStairPlacement = 'external' | 'internal'
 export type AICorridorMode = 'auto' | 'none' | 'edge' | 'internal'
+export type AIBedHeadPreference = 'SEWN' | 'ESWN' | 'WSEN' | 'NEWS'
+export const aiBedHeadOptions: readonly { value: AIBedHeadPreference; label: string }[] = [
+  { value: 'SEWN', label: 'South > East > West > North (Default)' },
+  { value: 'ESWN', label: 'East > South > West > North' },
+  { value: 'WSEN', label: 'West > South > East > North' },
+  { value: 'NEWS', label: 'North > East > West > South' },
+]
+export const aiDefaultRoomCounts: Record<AIRoomType, number> = {
+  living: aiPlannerDefaults.defaultRoomCounts.living,
+  dining: aiPlannerDefaults.defaultRoomCounts.dining,
+  bedroom: aiPlannerDefaults.defaultRoomCounts.bedroom,
+  kitchen: aiPlannerDefaults.defaultRoomCounts.kitchen,
+  bathroom: aiPlannerDefaults.defaultRoomCounts.bathroom,
+  pooja: aiPlannerDefaults.defaultRoomCounts.pooja,
+  lift: aiPlannerDefaults.defaultRoomCounts.lift,
+  staircase: aiPlannerDefaults.defaultRoomCounts.staircase,
+}
+export const aiDefaultAdjacencyRules: AIAdjacency[] = aiPlannerDefaults.defaultAdjacency.map(rule => ({
+  fromType: rule.fromType as AIRoomType,
+  toType: rule.toType as AIRoomType,
+  relation: rule.relation === 'required' ? 'required' : 'forbidden',
+}))
+export const aiDefaultStairPlacement: AIStairPlacement =
+  aiPlannerDefaults.circulation.stairPlacement === 'internal' ? 'internal' : 'external'
+export const aiDefaultPassageWidthM: number = aiPlannerDefaults.circulation.passageWidthM
+export const aiDefaultBedHeadPreference: AIBedHeadPreference =
+  (['SEWN', 'ESWN', 'WSEN', 'NEWS'] as const).includes(aiPlannerDefaults.architecturalRules.bedHeadDirectionPreference as AIBedHeadPreference)
+    ? (aiPlannerDefaults.architecturalRules.bedHeadDirectionPreference as AIBedHeadPreference)
+    : 'SEWN'
+export const aiDefaultObjectives: AIObjective[] = aiPlannerDefaults.defaultObjectives.filter((id): id is AIObjective =>
+  aiObjectives.some(item => item.id === id && item.available))
 export interface AIPlanInput {
   sourceKey: string
   counts: Record<AIRoomType, number>
@@ -63,6 +95,7 @@ export interface AIPlanInput {
   requireAccess: boolean
   passageWidthM?: number
   stairPlacement?: AIStairPlacement
+  bedHeadPreference?: AIBedHeadPreference
   corridorMode?: AICorridorMode
   fillCore?: boolean
   objectives?: AIObjective[]

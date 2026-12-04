@@ -198,7 +198,7 @@
         identity(item.id,'Space assignment id');text(item.spaceKey,'Space boundary identity',100000);
         if(ids.has(item.id)||keys.has(item.spaceKey))fail('Space assignments must have unique identities and boundary keys.');
         ids.add(item.id);keys.add(item.spaceKey);
-        enumValue(item.classification,['passage','living'],'Space classification');
+        enumValue(item.classification,['passage','living','store'],'Space classification');
         if(item.classification==='living')identity(item.livingRoomId,'Assigned living room');
         if(!Array.isArray(item.regions)||!item.regions.length)fail('A space assignment requires exact saved regions.');
         item.regions.forEach((value,index)=>rect(value,`Assigned space region ${index}`));
@@ -759,6 +759,11 @@
         enumValue(req.liftEnclosure, ['open', 'enclosed'], `Room ${sourceId} lift enclosure`);
         room.liftEnclosure = req.liftEnclosure;
       }
+      if (req.openExterior !== undefined) {
+        if (typeof req.openExterior !== 'boolean' || !['corridor', 'staircase', 'lift'].includes(req.type))
+          fail('Only a corridor, staircase or lift can specify an open exterior edge.');
+        room.openExterior = req.openExterior;
+      }
       if (req.stairEntryEdge !== undefined) {
         if (req.type !== 'staircase') fail('Only a staircase can specify a stair entry edge.');
         enumValue(req.stairEntryEdge, Object.keys(DIRECTIONS), `Room ${sourceId} stair entry`);
@@ -928,8 +933,8 @@
     }
     const wallData = new Map();
     for (const group of groups) {
-      for(const corridor of scene.rooms.filter(room=>room.type==='corridor')){
-        const r=corridor.rect,lo=group.axis==='x'?r.x:r.y,hi=group.axis==='x'?r.x+r.w:r.y+r.h;
+      for(const corridor of scene.rooms.filter(room=>room.type==='corridor'||room.openExterior===true)){
+        const r=corridor.reservationFootprint||corridor.rect,lo=group.axis==='x'?r.x:r.y,hi=group.axis==='x'?r.x+r.w:r.y+r.h;
         const a=group.axis==='x'?r.y:r.x,b=group.axis==='x'?r.y+r.h:r.x+r.w;
         if(!group.members.some(member=>member.hi>lo+EPS&&member.lo<hi-EPS&&
           [group.fixed-member.thicknessM/2-EPS*2,group.fixed+member.thicknessM/2+EPS*2]
@@ -1005,6 +1010,22 @@
         }
       }
     }
+    const roomByIdMap=new Map(scene.rooms.map(room=>[room.id,room]));
+    for(const room of scene.rooms.filter(room=>room.openExterior===true&&room.type!=='corridor')){
+      const r=room.reservationFootprint||room.rect;
+      for(const wall of scene.walls){
+        if(!wall.exterior)continue;
+        const data=wallData.get(wall.id),midpoint=wallPoint(wall,wallLength(wall)/2);
+        for(const side of [-1,1]){
+          const p={...midpoint,[data.axis==='x'?'y':'x']:data.fixed+side*(wall.thicknessM/2+EPS*2)};
+          if(p.x>r.x&&p.x<r.x+r.w&&p.y>r.y&&p.y<r.y+r.h)wall.roomIds=unique([...wall.roomIds,room.id]);
+        }
+      }
+    }
+    for(const wall of scene.walls){
+      if(wall.exterior&&wall.roomIds.length&&wall.roomIds.every(id=>roomByIdMap.get(id)?.openExterior===true))
+        wall.openEdge=true;
+    }
     const residualRooms=[];
     if(regions?.connectedComponents&&scene.rooms.length){
       const occupied=scene.rooms.flatMap(room=>{
@@ -1049,11 +1070,12 @@
         const exact=assignment&&JSON.stringify(regions.union(assignment.regions))===JSON.stringify(usableRegions);
         const owner=exact&&assignment.classification==='living'
           ?scene.rooms.find(room=>room.id===assignment.livingRoomId&&room.type==='living'&&!room.derivedSpace):null;
-        const valid=exact&&(assignment.classification==='passage'||owner);
+        const isStore=exact&&assignment.classification==='store';
+        const valid=exact&&(assignment.classification==='passage'||isStore||owner);
         if(valid)matched.add(assignment.id);
         const areaM2=regions.area(usableRegions);
         const room={id,sourceId,spaceKey,derivedSpace:true,service:false,
-          type:owner?'living':'passage',label:owner?`${owner.label} · extension`:'Passage',
+          type:owner?'living':isStore?'store':'passage',label:owner?`${owner.label} · extension`:isStore?'Store Room':'Passage',
           rect:bounds,module:{...bounds},usableRegions,usableAreaM2:areaM2,grossAreaM2:areaM2,reservedAreaM2:0,
           ...(owner?{livingRoomId:owner.id}:{}),...(valid?{assignmentId:assignment.id}:{})};
         residualRooms.push(room);

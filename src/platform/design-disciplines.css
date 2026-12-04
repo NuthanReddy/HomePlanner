@@ -21,6 +21,19 @@
 .native-design-disciplines :is(.hp-structure-warning,.hp-service-warning,.hp-facade-warning) { padding: .5rem; font-size: .875rem; }
 .native-design-disciplines button:focus-visible,
 .native-design-disciplines summary:focus-visible { outline: 2px solid var(--acc,#3478a5); outline-offset: 3px; }
+.report-workspace .report-schedule-card {
+  margin-block: 1rem;
+  padding: 1rem 1.15rem;
+  background: var(--hp-surface, #fff);
+  border: 1px solid var(--hp-border, #d8dfe7);
+  border-radius: 10px;
+}
+.report-workspace .report-schedule-card h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.report-workspace .report-note { margin: 0 0 .75rem; font-size: .85rem; color: var(--hp-muted, #52606d); }
+.report-workspace .table-scroll { max-width: 100%; overflow-x: auto; }
+.report-workspace .data-table { border-collapse: collapse; width: 100%; min-width: 36rem; font-size: .86rem; }
+.report-workspace .data-table :is(th, td) { text-align: left; padding: .48rem .6rem; border-bottom: 1px solid var(--hp-border, #d8dfe7); vertical-align: top; }
+.report-workspace .data-table th { font-weight: 600; color: var(--hp-ink, #17212b); background: var(--hp-surface-subtle, #f7f9fb); }
 @media (max-width: 55rem) {
   .native-design-disciplines :is(.elec-layout,.hp-structure-form,.hp-service-form,.hp-facade-form,.hp-view-form) { display: grid; grid-template-columns: minmax(0,1fr); }
   .native-design-disciplines :is(input,select,textarea) { max-width: 100%; min-width: 0; }

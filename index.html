@@ -2162,9 +2162,9 @@ const ROOM_DOOR_MIN = .68;
 const ROOM_PASSAGE_MIN = .9;
 const ROOM_COLORS = {
   living:'#1f6feb', dining:'#b77926', bedroom:'#238636', kitchen:'#9e6a03', bathroom:'#8957e5',
-  pooja:'#c05a9d',lift:'#6e7681', staircase:'#b35900', balcony:'#1b7c83', corridor:'var(--plan-corridor)',
+  pooja:'#c05a9d',lift:'#6e7681', staircase:'#b35900', balcony:'#1b7c83', corridor:'var(--plan-corridor)', store:'#7c6a5a',
   bed:'#7ee787',cupboard:'#d2a8ff',sofa:'#f2cc60','dining-table':'#ffa657','study-table':'#79c0ff',chair:'#ff7b72',
-  'kitchen-counter':'#a5d6ff',
+  'kitchen-counter':'#a5d6ff',tv:'#4a5568',workstation:'#5b8def','office-chair':'#64748b',refrigerator:'#94a3b8',
   window:'#58a6ff', door:'#d29922', flex:'var(--plan-flex)'
 };
 const ROOM_BED_SIZES={
@@ -2203,13 +2203,13 @@ const ROOM_LIBRARY_CONFIG = {
 
 const ROOM_COMPONENTS = {
   bed:{rooms:['bedroom']},
-  cupboard:{label:'Cupboard',rooms:['bedroom','living']},
+  cupboard:{label:'Cupboard',rooms:['bedroom','living','kitchen']},
   sofa:{label:'Sofa',rooms:['living'],w:7*FT,h:3*FT},
   'dining-table':{label:'Dining table',rooms:['dining','living','kitchen'],w:6*FT,h:3*FT},
   'study-table':{label:'Study table',rooms:['bedroom','living'],w:4*FT,h:2*FT},
   chair:{label:'Chair',rooms:['dining','living','bedroom','kitchen'],w:1.7*FT,h:1.7*FT},
-  workstation:{label:'Table / workstation',rooms:['living','bedroom'],w:4*FT,h:2*FT},
-  'office-chair':{label:'Office chair',rooms:['living','bedroom'],w:2*FT,h:2*FT},
+  workstation:{label:'Workstation (3×5 ft desk, dual monitors)',rooms:['study','bedroom','living'],w:5*FT,h:3*FT},
+  'office-chair':{label:'Office chair',rooms:['study','bedroom','living'],w:2*FT,h:2*FT},
   projector:{label:'Projector',rooms:['living','bedroom'],w:1.5*FT,h:1*FT},
   'table-rack':{label:'Table rack / shelving',rooms:['living','bedroom','kitchen'],w:3*FT,h:1.5*FT},
   stool:{label:'Stool',rooms:['living','bedroom','kitchen','bathroom'],w:1.5*FT,h:1.5*FT},
@@ -2219,7 +2219,7 @@ const ROOM_COMPONENTS = {
   shower:{label:'Shower',rooms:['bathroom'],w:3*FT,h:3*FT},
   'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT},
   fan:{label:'Fan',rooms:['dining','living','bedroom','kitchen'],w:4*FT,h:4*FT},
-  refrigerator:{label:'Refrigerator',rooms:['kitchen','living'],w:3*FT,h:2.5*FT},
+  refrigerator:{label:'Refrigerator',rooms:['kitchen','dining','living'],w:2.5*FT,h:2.5*FT},
   'washing-machine':{label:'Washing machine',rooms:['kitchen','bathroom','living'],w:2*FT,h:2*FT},
   dishwasher:{label:'Dishwasher',rooms:['kitchen'],w:2*FT,h:2*FT},
   cooker:{label:'Cooker',rooms:['kitchen'],w:2*FT,h:2*FT},
@@ -3119,8 +3119,12 @@ function roomApplyManualLayout(plan,g,signature,cfg){
         ...(s.stairEnclosure===undefined?{}:{stairEnclosure:s.stairEnclosure}),
         ...(s.stairEntryEdge===undefined?{}:{stairEntryEdge:s.stairEntryEdge}),
         ...(s.corridorId===undefined?{}:{corridorId:s.corridorId}),
-        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired})}
-        :req.type==='lift'&&s.liftEnclosure!==undefined?{...req,liftEnclosure:s.liftEnclosure}:req;
+        ...(s.corridorRequired===undefined?{}:{corridorRequired:s.corridorRequired}),
+        ...(s.openExterior===undefined?{}:{openExterior:s.openExterior})}
+        :req.type==='lift'?{...req,
+          ...(s.liftEnclosure===undefined?{}:{liftEnclosure:s.liftEnclosure}),
+          ...(s.openExterior===undefined?{}:{openExterior:s.openExterior})}
+        :req.type==='corridor'&&s.openExterior!==undefined?{...req,openExterior:s.openExterior}:req;
       return {req:savedReq,carpet,module:roomCarpetModule(carpet),rotated,
         ...(s.outline?{outline:JSON.parse(JSON.stringify(s.outline))}:{}),
         minW:rotated?range.minD:range.minW,minD:rotated?range.minW:range.minD,
@@ -3146,6 +3150,7 @@ function roomApplyManualLayout(plan,g,signature,cfg){
       if(s.corridorRequired!==undefined)p.req={...p.req,corridorRequired:s.corridorRequired};
     }
     if(p.req.type==='lift'&&s.liftEnclosure!==undefined)p.req={...p.req,liftEnclosure:s.liftEnclosure};
+    if(['corridor','staircase','lift'].includes(p.req.type)&&s.openExterior!==undefined)p.req={...p.req,openExterior:s.openExterior};
     return {p,carpet:{x:s.x,y:s.y,w:s.w,h:s.h},outline:s.outline,
       module:{x:s.x-INT_WALL/2,y:s.y-INT_WALL/2,w:s.w+INT_WALL,h:s.h+INT_WALL}};
   });
@@ -3367,6 +3372,7 @@ function roomPlacementRecord(p,g){
     ...(p.req.corridorRequired===undefined?{}:{corridorRequired:p.req.corridorRequired}),
     ...(p.req.stairEnclosure===undefined?{}:{stairEnclosure:p.req.stairEnclosure}),
     ...(p.req.liftEnclosure===undefined?{}:{liftEnclosure:p.req.liftEnclosure}),
+    ...(p.req.openExterior===undefined?{}:{openExterior:p.req.openExterior}),
     ...(p.req.stairEnclosure==='open'?{stairEntryEdge:roomStairEntryEdge(p,g)}:
       p.req.stairEntryEdge===undefined?{}:{stairEntryEdge:p.req.stairEntryEdge})};
 }

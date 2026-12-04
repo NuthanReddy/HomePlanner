@@ -27,7 +27,10 @@ module.exports = function classicPlannerAssets(root) {
     'planner-elevation-ui.js', 'planner-elevation-ui.css',
     'planner-facade-ui.js', 'planner-facade-ui.css',
     'electrical-planner.js', 'electrical-planner.css',
-    'planner-drawing-ui.js', 'planner-drawing-ui.css', 'vendor/pdf/pdf-lib-1.17.1.min.js',
+    'planner-drawing-ui.js', 'planner-drawing-ui.css',
+    'planner-package.js', 'planner-package-ui.js', 'planner-package-ui.css',
+    'prohibited-properties.js', 'prohibited-properties.css',
+    'vendor/pdf/pdf-lib-1.17.1.min.js',
   ];
   const allowed = new Set(files);
   const filename = url => {

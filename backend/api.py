@@ -33,6 +33,7 @@ from .materials import Materials, MaterialsRequest, PRESETS as MATERIAL_PRESETS,
 from .design import DesignSave, read_design, save_design
 from . import cfd
 from .ai_plans import SolveInput, solve_plans
+from .prohibited import create_prohibited_router
 from cfd_runtime import CfdError, CfdService, LocalRuntime, RuntimeConfig
 
 logger = logging.getLogger("homeplanner.platform")
@@ -686,4 +687,5 @@ def create_app(
             "exports": False,
         }
 
+    app.include_router(create_prohibited_router())
     return app

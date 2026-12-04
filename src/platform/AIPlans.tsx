@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { PlannerApi } from '../domain/project/planner-api'
 import { loadDesignRuntime } from './design-runtime'
-import { aiRoomTypes, aiObjectives, aiDefaultAdjacency, isAIAdjacencyActive, validateAIPlanningPreferences, aiFeet, aiSquareFeet, aiRangesInFeet, aiRangesInMetres, rankAIPlans, parseAISolveResult, type AIPlan, type AIPlanInput, type AIPlanOwner, type AIRoomType, type AIRange, type AIRect } from './ai-plans'
+import { aiRoomTypes, aiObjectives, aiDefaultAdjacency, aiDefaultRoomCounts, aiDefaultAdjacencyRules, aiDefaultStairPlacement, aiDefaultPassageWidthM, aiDefaultBedHeadPreference, aiDefaultObjectives, aiBedHeadOptions, isAIAdjacencyActive, validateAIPlanningPreferences, aiFeet, aiSquareFeet, aiRangesInFeet, aiRangesInMetres, rankAIPlans, parseAISolveResult, type AIPlan, type AIPlanInput, type AIPlanOwner, type AIRoomType, type AIRange, type AIRect, type AIBedHeadPreference } from './ai-plans'
 import { request, ApiError } from './api'
 import './ai-plans.css'
 
@@ -40,9 +40,20 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
       if (api.apiVersion !== 6) throw new Error('The open editor uses an older AI runtime without current Dining, lift/stair and passage controls. Save or export your Design, then reload the application. Your current Design was not changed.')
       const brief = api.describe()
       setCore(brief.core)
-      setOwner(api); setInput({ ...brief, ranges: aiRangesInFeet(brief.ranges), counts: { ...brief.counts, living: 1 }, seed: 1,
-        allowRotation: true, requireAccess: true, passageWidthM: .9144, stairPlacement: 'external', fillCore: true,
-        objectives: ['space', 'plumbing'], adjacency: [] })
+      setOwner(api); setInput({
+        ...brief,
+        ranges: aiRangesInFeet(brief.ranges),
+        counts: { ...brief.counts, ...aiDefaultRoomCounts },
+        seed: 1,
+        allowRotation: true,
+        requireAccess: true,
+        passageWidthM: aiDefaultPassageWidthM,
+        stairPlacement: aiDefaultStairPlacement,
+        bedHeadPreference: aiDefaultBedHeadPreference,
+        fillCore: true,
+        objectives: [...aiDefaultObjectives],
+        adjacency: aiDefaultAdjacencyRules.map(rule => ({ ...rule }))
+      })
       setError('')
     }).catch(failure => { if (live) setError(failure instanceof Error ? failure.message : String(failure)) })
     const unsubscribe = planner.subscribe(() => {
@@ -175,17 +186,23 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
           <input type="number" min={0} max={limits[type]} step={1} required value={Number.isFinite(input.counts[type]) ? input.counts[type] : ''}
             onChange={event => change({ ...input, counts: { ...input.counts, [type]: event.target.value === '' ? NaN : Number(event.target.value) } })}/>
         </label>)}</div>
-        {(input.counts.staircase ?? 0) > 0 && <div className="ai-service-options">
-          <label className="ai-stair-mode">Staircase placement
+        <div className="ai-service-options">
+          {(input.counts.staircase ?? 0) > 0 && <label className="ai-stair-mode">Staircase placement
             <select aria-label="Staircase placement" value={input.stairPlacement ?? 'external'}
               onChange={event => change({ ...input, stairPlacement: event.target.value === 'internal' ? 'internal' : 'external' })}>
               <option value="external">External (open front-edge corridor, opens to entrance &amp; Living)</option>
               <option value="internal">Internal (compact interior passage, opens to entrance &amp; Living)</option>
             </select>
-          </label>
-        </div>}
+          </label>}
+          {(input.counts.bedroom ?? 0) > 0 && <label className="ai-stair-mode">Bed head direction preference
+            <select aria-label="Bed head direction preference" value={input.bedHeadPreference ?? 'SEWN'}
+              onChange={event => change({ ...input, bedHeadPreference: event.target.value as AIBedHeadPreference })}>
+              {aiBedHeadOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </select>
+          </label>}
+        </div>
       </fieldset>
-      <p className="ai-policy-note">Built-in rules: bathrooms require an outer wall; stairs and open lifts use dedicated non-overlapping enclosures (never inside rooms) with the lift beside stairs opening onto the corridor. Without stairs/lifts, the main entrance opens directly into Living with no unnecessary middle corridor.</p>
+      <p className="ai-policy-note">Built-in rules: bathrooms and pooja rooms require an exterior wall (pooja receives an exterior smoke-vent window); the master bedroom prioritizes the largest attached bathroom; stairs and open lifts use dedicated non-overlapping enclosures beside the corridor. Defaults are configured in <code>configs/ai-planner-defaults.json</code>.</p>
       <details className="ai-optimization"><summary>Optimize for — select multiple</summary>
       <fieldset disabled={busy}><legend>Additional optimization objectives</legend>
         <div className="ai-objectives">{aiObjectives.filter(objective => objective.id !== 'perimeter').map(objective => <div key={objective.id}>
@@ -279,7 +296,7 @@ export function AIPlans({ planner, active, onUse, projectId, csrf }: { planner: 
                   }}/>
               </label>)}
           </div>)}
-          <p>When "Expand flexible rooms to fill buildup area" is checked, upper bounds expand above your minimums (up to 2.5× Living, 2× Dining/Bedroom, 1.8× Kitchen, and +2 ft Bathroom) to fill the buildup core; uncheck it to lock your exact displayed maxima and fixed bathroom sizes. Lifts and staircases always stay fixed; one shared bathroom plus at most one ensuite per bedroom.</p>
+          <p>When "Expand flexible rooms to fill buildup area" is checked, upper bounds expand above your minimums (up to 3× Living, 2.5× Dining/Bedroom, 2.2× Kitchen, and +4 ft Bathroom, plus open front-edge corridor width) to absorb remaining gaps; uncheck it to lock your exact displayed maxima and fixed bathroom sizes. Lifts and staircases always stay fixed; one shared bathroom plus at most one ensuite per bedroom.</p>
           <label><input type="checkbox" checked={input.fillCore ?? true} onChange={event => change({ ...input, fillCore: event.target.checked })}/> Expand flexible rooms to fill buildup area</label>
           <label><input type="checkbox" checked={input.allowRotation} onChange={event => change({ ...input, allowRotation: event.target.checked })}/> Allow room rotation</label>
           <label><input type="checkbox" checked={input.requireAccess} onChange={event => change({ ...input, requireAccess: event.target.checked })}/> Require modeled entrance and door access</label>

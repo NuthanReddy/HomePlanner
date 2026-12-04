@@ -471,6 +471,9 @@
           throw new Error('AI adoption cannot change the source plate or building envelope.');
         const staged=clone(project);staged.legacy=clone(expected);
         ['wallEdits','doorEdits','windowEdits','furnitureEdits'].forEach(key=>{staged[key]={};});
+        if(Array.isArray(command.spaceAssignments))active(staged).spaceAssignments=clone(command.spaceAssignments);
+        else delete active(staged).spaceAssignments;
+        if(Array.isArray(command.electrical))staged.electrical=clone(command.electrical);
         syncActive(staged);Model.validateProject(staged);
         const expectedScene=Model.buildScene(expected.context,staged);
         const failures=generator.validateCandidate(expected.context.plan,command.requests,core,expectedScene,
@@ -479,6 +482,9 @@
         return commit('Use AI plan',doc=>{
           doc.legacy=clone(expected);
           ['wallEdits','doorEdits','windowEdits','furnitureEdits'].forEach(key=>{doc[key]={};});
+          if(Array.isArray(command.spaceAssignments))active(doc).spaceAssignments=clone(command.spaceAssignments);
+          else delete active(doc).spaceAssignments;
+          if(Array.isArray(command.electrical))doc.electrical=clone(command.electrical);
           selection=null;
         },{restore:true,verify:()=>assertHistoryLayout(expectedScene,getScene())});
       }
@@ -590,11 +596,15 @@
           doc.environment={...doc.environment,...patch(command.patch,'analysis configuration')};
         }else if(type==='classify-space'){
           if(!entity.derivedSpace)throw new Error('Choose a connected leftover floor space.');
-          if(!['passage','living'].includes(command.classification))throw new Error('Choose passage or a living-room assignment.');
+          if(!['passage','living','store'].includes(command.classification))throw new Error('Choose passage, store room, or a living-room assignment.');
           const floor=active(doc),list=floor.spaceAssignments||(floor.spaceAssignments=[]);
           const index=list.findIndex(item=>item.spaceKey===entity.spaceKey);
           if(command.classification==='passage'){
             if(index>=0)list.splice(index,1);
+          }else if(command.classification==='store'){
+            const record={id:index>=0?list[index].id:freshId('space-assignment'),spaceKey:entity.spaceKey,
+              classification:'store',regions:clone(entity.usableRegions)};
+            if(index>=0)list[index]=record;else list.push(record);
           }else{
             const scene=getScene(),living=scene.rooms.find(room=>room.id===command.livingRoomId&&room.type==='living'&&!room.derivedSpace);
             if(!living)throw new Error('Choose an existing living room on this floor.');
@@ -1366,14 +1376,20 @@
         const length=Math.hypot(wall.end.x-wall.start.x,wall.end.y-wall.start.y);
         const segments=wall.removed?[{startM:0,endM:length}]:wall.solidSegments;
         const openPartition=wall.removed&&!scene.openings.some(opening=>opening.wallId===wall.id&&opening.kind!=='passage');
-        out+=`<g ${attrs('wall',wall.id,wall.exterior?'Exterior wall':'Internal partition')}>`;
+        const openEdge=!!wall.openEdge&&!wall.removed;
+        out+=`<g ${attrs('wall',wall.id,openEdge?'Open verandah edge':wall.exterior?'Exterior wall':'Internal partition')}>`;
         segments.forEach(part=>{
           const a=Model.wallPoint(wall,part.startM),b=Model.wallPoint(wall,part.endM),s={x1:a.x,y1:a.y,x2:b.x,y2:b.y};
-          out+=line(s,wall.removed?(openPartition?'var(--ok)':'transparent'):color,wall.removed?1.2:Math.max(1,wall.thicknessM*scale),
-            openPartition?'stroke-dasharray="5 4"':'stroke-linecap="butt"');
+          if(openEdge){
+            out+=line(s,'var(--svg-bg)',Math.max(1,wall.thicknessM*scale),'stroke-linecap="butt"');
+            out+=line(s,selected?.kind==='wall'&&selected.id===wall.id?'var(--acc)':'var(--svg-line-strong)',2,'stroke-dasharray="5 4"');
+          }else{
+            out+=line(s,wall.removed?(openPartition?'var(--ok)':'transparent'):color,wall.removed?1.2:Math.max(1,wall.thicknessM*scale),
+              openPartition?'stroke-dasharray="5 4"':'stroke-linecap="butt"');
+          }
           out+=line(s,'transparent',Math.max(12,wall.thicknessM*scale),'pointer-events="stroke"');
         });
-        out+=`<title>${escape(openPartition?'Open partition: select to inspect':wall.exterior?'Exterior wall':'Internal boundary: structural role unverified')}</title></g>`;
+        out+=`<title>${escape(openEdge?'Open verandah / corridor railing edge':openPartition?'Open partition: select to inspect':wall.exterior?'Exterior wall':'Internal boundary: structural role unverified')}</title></g>`;
       });
       return out;
     }

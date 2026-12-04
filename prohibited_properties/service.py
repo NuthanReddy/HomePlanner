@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import logging
 import threading
 import uuid
@@ -8,13 +9,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from typing import Any, Callable
 
-import pymupdf
-
 from telangana_prohibited_properties import TelanganaPortal
 
 from .catalog import CATEGORIES, Catalog, Selection
 from .documents import court_markdown
-from .ocr import TesseractOCR
+from .ocr import OCRError, TesseractOCR
 from .store import CacheError, ReportStore, SavedReport, now_iso
 
 
@@ -225,6 +224,10 @@ class ReportService:
                 fetched_at = now_iso()
                 source, digest = self.store.source_pdf(selection, pdf)
                 pages = ocr.parse_pdf(source, progress=progress)
+                try:
+                    pymupdf = importlib.import_module("pymupdf")
+                except (ImportError, OSError):
+                    raise OCRError("PDF extraction requires PyMuPDF in the application's Python environment.") from None
                 with pymupdf.open(source) as document:
                     expected_pages = len(document)
                 if not pages or [page.number for page in pages] != list(range(1, expected_pages + 1)):

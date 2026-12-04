@@ -32,11 +32,11 @@ export function scopedDocument(host: HTMLElement, planner: PlannerApi, runtime: 
 export const scripts = [
   'planner-structure', 'planner-services', 'planner-drainage', 'planner-drawing',
   'planner-structure-drawing', 'planner-services-drawing', 'planner-drainage-drawing',
-  'planner-elevation', 'planner-drawing-export', 'planner-structure-ui',
+  'planner-elevation', 'planner-drawing-export', 'planner-package', 'planner-structure-ui',
   'planner-services-ui', 'planner-drainage-ui', 'planner-elevation-ui',
-  'planner-facade-ui', 'electrical-planner', 'planner-drawing-ui',
+  'planner-facade-ui', 'electrical-planner', 'planner-drawing-ui', 'planner-package-ui',
 ];
 export const styles = [
   'planner-structure-ui', 'planner-services-ui', 'planner-elevation-ui',
-  'planner-facade-ui', 'electrical-planner', 'planner-drawing-ui',
+  'planner-facade-ui', 'electrical-planner', 'planner-drawing-ui', 'planner-package-ui',
 ];

@@ -11,6 +11,7 @@ SCALE = 10000  # 0.1 mm public lattice; internal model uses half-ticks (0.05 mm)
 HALF = 2
 UNIT = SCALE * HALF
 TOTAL_SECONDS = 12
+FIRST_SOLVE_SECONDS = 6.0
 PER_SOLVE_SECONDS = 2.5
 
 
@@ -275,7 +276,7 @@ def solve_plans(value: SolveInput):
             model.add_bool_or([flush, far, sliver])
             objective_terms.append(-6000 * sliver)
 
-        if room.type == "bathroom":
+        if room.type in ("bathroom", "pooja"):
             model.add_bool_or(list(entry["exterior"].values()))
         if room.type == "staircase" and value.stairPlacement == "external":
             model.add_bool_or(list(entry["exterior"].values()))
@@ -294,14 +295,16 @@ def solve_plans(value: SolveInput):
             model.add_hint(y, max(0, depth - ld - pad) if "S" in edges else 0)
 
         # Maximize room area (for rooms that can expand) to fill the buildup area.
-        if not service and (hw_r > lw or hd_r > ld):
+        if not service and (hw_r > lw or hd_r > ld or room.type == "bathroom"):
             cw = model.new_int_var(0, max_cw, f"cw{index}")
             cd = model.new_int_var(0, max_cd, f"cd{index}")
             model.add_division_equality(cw, w + pad, block)
             model.add_division_equality(cd, d + pad, block)
             area = model.new_int_var(0, max_cw * max_cd, f"area{index}")
             model.add_multiplication_equality(area, [cw, cd])
-            objective_terms.append(45 * area)
+            entry["area"] = area
+            if hw_r > lw or hd_r > ld:
+                objective_terms.append(45 * area)
 
     passage = None
     if corr_mode == "edge":
@@ -330,10 +333,7 @@ def solve_plans(value: SolveInput):
         ord_iy.append(model.new_fixed_size_interval_var(0, ord_pye, "edge-corr-ord-iy"))
         svc_ix.append(model.new_interval_var(px, pw_var, pxe, "edge-corr-svc-ix"))
         svc_iy.append(model.new_fixed_size_interval_var(0, pd, "edge-corr-svc-iy"))
-        # Prefer compact front-edge corridor width (no wasted dead extension) & avoid side slivers.
-        p_cw = model.new_int_var(0, max_cw, "edge-corr-cw")
-        model.add_division_equality(p_cw, pw_var, block)
-        objective_terms.append(-6 * max(1, pd // block) * p_cw)
+        # In edge mode, prefer the open front-edge verandah spanning cleanly flush to adjacent rooms/edges (no dead front gap).
         for edge_name, gap_expr in (("W", px), ("E", width - pxe)):
             eflush = model.new_bool_var(f"edge-corr-flush:{edge_name}")
             model.add(gap_expr == 0).only_enforce_if(eflush)
@@ -761,6 +761,30 @@ def solve_plans(value: SolveInput):
         if hi - lo < needed:
             model.add(False)
 
+    # Master bedroom (first bedroom) should generally have the biggest attached bathroom.
+    master_bed = next((r["request"] for r in rooms if r["request"].type == "bedroom"), None)
+    master_bath_idx = (
+        next(
+            (i for i, r in enumerate(rooms)
+             if r["request"].type == "bathroom"
+             and r["request"].accessMode == "ensuite"
+             and r["request"].bedroomId == master_bed.id),
+            None,
+        )
+        if master_bed is not None
+        else None
+    )
+    if master_bath_idx is not None and "area" in rooms[master_bath_idx]:
+        mb_area = rooms[master_bath_idx]["area"]
+        objective_terms.append(25 * mb_area)
+        for j, other in enumerate(rooms):
+            if j == master_bath_idx or other["request"].type != "bathroom" or "area" not in other:
+                continue
+            mb_ge = model.new_bool_var(f"master-bath-ge:{j}")
+            model.add(mb_area >= other["area"]).only_enforce_if(mb_ge)
+            model.add(mb_area <= other["area"] - 1).only_enforce_if(mb_ge.Not())
+            objective_terms.append(4000 * mb_ge)
+
     if objective_terms:
         model.maximize(sum(objective_terms))
 
@@ -777,8 +801,8 @@ def solve_plans(value: SolveInput):
             forbidden_type_pairs.add(frozenset((rule.fromType, rule.toType)))
     balcony_pinned = {(next(idx for idx, r in enumerate(rooms) if r["request"].id == b.roomId), b.edge) for b in value.balconies}
 
-    def close_gaps(boxes, corr_ord_box):
-        """Deterministically expand flexible ordinary rooms flush into adjacent empty voids."""
+    def close_gaps(boxes, corr_state):
+        """Deterministically expand flexible rooms and open edge corridor flush into adjacent empty voids."""
         def conflicts_forbidden(idx, nx, ny, nxe, nye):
             t_i = rooms[idx]["request"].type
             for j, bj in enumerate(boxes):
@@ -796,15 +820,36 @@ def solve_plans(value: SolveInput):
                     return True
             return False
 
-        for _ in range(4):
+        def corr_ord_box():
+            if corr_state is None:
+                return None
+            cx, cw_c, cye = corr_state[0], corr_state[1], corr_state[2]
+            cxe = cx + cw_c
+            if corr_state[3] == "edge":
+                return (max(0, cx - hw), 0, min(width, cxe + hw), min(depth, cye + hw))
+            return (cx - hw, 0, cxe + hw, min(depth, cye + hw))
+
+        # Expand primary rooms first (bedrooms/living/dining/kitchen/pooja), then master bathroom, then other bathrooms, then open edge corridor.
+        order = (
+            [i for i in range(len(boxes)) if not boxes[i][7] and rooms[i]["request"].type != "bathroom"]
+            + ([master_bath_idx] if master_bath_idx is not None and not boxes[master_bath_idx][7] else [])
+            + [i for i in range(len(boxes)) if not boxes[i][7] and rooms[i]["request"].type == "bathroom" and i != master_bath_idx]
+        )
+        for _ in range(6):
             moved = False
-            for i, b in enumerate(boxes):
-                if b[7]:  # service (stair/lift) keeps exact dimensions
-                    continue
+            cbox = corr_ord_box()
+            for i in order:
+                b = boxes[i]
                 lw_i, ld_i, hw_i, hd_i = domains[i]
                 rot = b[6]
                 max_w = hd_i if rot else hw_i
                 max_d = hw_i if rot else hd_i
+                is_secondary_bath = (
+                    master_bath_idx is not None
+                    and i != master_bath_idx
+                    and rooms[i]["request"].type == "bathroom"
+                )
+                mb_area_cap = boxes[master_bath_idx][4] * boxes[master_bath_idx][5] if is_secondary_bath else None
                 for side in ("E", "W", "S", "N"):
                     if (i, side) in balcony_pinned:
                         continue
@@ -815,7 +860,6 @@ def solve_plans(value: SolveInput):
                             continue
                         limit = (width - xe) if side == "E" else x
                         limit = min(limit, budget)
-                        # Check blockers overlapping vertically (y < other_ye and ye > other_y).
                         for j, bj in enumerate(boxes):
                             if j == i:
                                 continue
@@ -827,13 +871,17 @@ def solve_plans(value: SolveInput):
                                     limit = min(limit, ox0 - xe)
                                 elif side == "W" and ox1 <= x:
                                     limit = min(limit, x - ox1)
-                        if corr_ord_box is not None:
-                            cx0, cy0, cx1, cy1 = corr_ord_box
+                        if cbox is not None:
+                            cx0, cy0, cx1, cy1 = cbox
                             if y < cy1 and ye > cy0:
                                 if side == "E" and cx0 >= xe:
                                     limit = min(limit, cx0 - xe)
                                 elif side == "W" and cx1 <= x:
                                     limit = min(limit, x - cx1)
+                        if limit <= 0:
+                            continue
+                        if mb_area_cap is not None and (w + limit) * d > mb_area_cap:
+                            limit = max(0, (mb_area_cap // max(1, d)) - w)
                         if limit <= 0:
                             continue
                         nx = x - limit if side == "W" else x
@@ -859,13 +907,17 @@ def solve_plans(value: SolveInput):
                                     limit = min(limit, oy0 - ye)
                                 elif side == "N" and oy1 <= y:
                                     limit = min(limit, y - oy1)
-                        if corr_ord_box is not None:
-                            cx0, cy0, cx1, cy1 = corr_ord_box
+                        if cbox is not None:
+                            cx0, cy0, cx1, cy1 = cbox
                             if x < cx1 and xe > cx0:
                                 if side == "S" and cy0 >= ye:
                                     limit = min(limit, cy0 - ye)
                                 elif side == "N" and cy1 <= y:
                                     limit = min(limit, y - cy1)
+                        if limit <= 0:
+                            continue
+                        if mb_area_cap is not None and w * (d + limit) > mb_area_cap:
+                            limit = max(0, (mb_area_cap // max(1, w)) - d)
                         if limit <= 0:
                             continue
                         ny = y - limit if side == "N" else y
@@ -874,6 +926,36 @@ def solve_plans(value: SolveInput):
                             continue
                         b[1], b[3], b[5] = ny, nye, d + limit
                         moved = True
+            # In open front-edge corridor mode, extend the front verandah horizontally flush to adjacent rooms/edges so no front strip is left empty.
+            if corr_state is not None and corr_state[3] == "edge":
+                cx, cw_c, cye = corr_state[0], corr_state[1], corr_state[2]
+                cxe = cx + cw_c
+                # Expand East
+                lim_e = width - cxe
+                for bj in boxes:
+                    if bj[7]:
+                        if 0 < bj[3] and cye > bj[1] and bj[0] >= cxe:
+                            lim_e = min(lim_e, bj[0] - cxe)
+                    else:
+                        if 0 < bj[3] and (cye + hw) > bj[1] and (bj[0] - hw) >= cxe:
+                            lim_e = min(lim_e, (bj[0] - hw) - cxe)
+                if lim_e > 0:
+                    corr_state[1] += lim_e
+                    cxe += lim_e
+                    moved = True
+                # Expand West
+                lim_w = cx
+                for bj in boxes:
+                    if bj[7]:
+                        if 0 < bj[3] and cye > bj[1] and bj[2] <= cx:
+                            lim_w = min(lim_w, cx - bj[2])
+                    else:
+                        if 0 < bj[3] and (cye + hw) > bj[1] and (bj[2] + hw) <= cx:
+                            lim_w = min(lim_w, cx - (bj[2] + hw))
+                if lim_w > 0:
+                    corr_state[0] -= lim_w
+                    corr_state[1] += lim_w
+                    moved = True
             if not moved:
                 break
 
@@ -886,7 +968,7 @@ def solve_plans(value: SolveInput):
         solver = cp_model.CpSolver()
         solver.parameters.num_workers = 1
         solver.parameters.random_seed = (value.seed + attempt * 7919) % 2147483647
-        solver.parameters.max_time_in_seconds = min(PER_SOLVE_SECONDS, remaining)
+        solver.parameters.max_time_in_seconds = min(FIRST_SOLVE_SECONDS if attempt == 0 else PER_SOLVE_SECONDS, remaining)
         solver.parameters.randomize_search = attempt > 0
         status = solver.solve(model)
         name = solver.status_name(status)
@@ -904,14 +986,14 @@ def solve_plans(value: SolveInput):
             ]
             for room in rooms
         ]
-        corr_ord_box = (
-            (val_of(passage["ord_x"]), 0, val_of(passage["ord_xe"]), val_of(passage["ord_ye"]))
+        corr_state = (
+            [val_of(passage["x"]), val_of(passage["w"]), val_of(passage["ye"]), passage["mode"]]
             if passage else None
         )
-        close_gaps(boxes, corr_ord_box)
+        close_gaps(boxes, corr_state)
         sig = (
             tuple((b[0], b[1], b[4], b[5]) for b in boxes),
-            (val_of(passage["x"]), val_of(passage["w"]), val_of(passage["ye"])) if passage else None,
+            (corr_state[0], corr_state[1], corr_state[2]) if corr_state else None,
         )
         if sig not in emitted_signatures:
             emitted_signatures.add(sig)
@@ -933,12 +1015,12 @@ def solve_plans(value: SolveInput):
                             break
                 placements.append(item)
             candidate = {"placements": placements, "status": name}
-            if passage:
+            if corr_state:
                 candidate["passage"] = {
-                    "x": value.core.x + val_of(passage["x"]) / UNIT,
+                    "x": value.core.x + corr_state[0] / UNIT,
                     "y": value.core.y,
-                    "w": val_of(passage["w"]) / UNIT,
-                    "h": val_of(passage["ye"]) / UNIT,
+                    "w": corr_state[1] / UNIT,
+                    "h": corr_state[2] / UNIT,
                 }
             candidates.append(candidate)
         if len(candidates) >= value.maxCandidates:

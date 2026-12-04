@@ -368,6 +368,19 @@ class SolverTests(unittest.TestCase):
         with self.assertRaisesRegex(HTTPException, "not eligible"):
             solve_plans(SolveInput(**data))
 
+    def test_master_bedroom_gets_largest_attached_bathroom(self):
+        data = brief(12, 10)
+        for room in data["rooms"]:
+            if room["type"] == "bathroom":
+                room["range"] = {"minW": 1.4, "minD": 1.6, "maxW": 2.8, "maxD": 2.8}
+        result = solve_plans(SolveInput(**data))
+        self.assertEqual(result["status"], "FEASIBLE", result)
+        for candidate in result["candidates"]:
+            by_id = {p["id"]: p["carpet"] for p in candidate["placements"]}
+            master_area = by_id["bath-2"]["w"] * by_id["bath-2"]["h"]
+            other_area = by_id["bath-1"]["w"] * by_id["bath-1"]["h"]
+            self.assertGreaterEqual(master_area + 1e-6, other_area)
+
 
 class SolverApiTests(unittest.TestCase):
     setUp = platform_fixture.PlatformApiTests.setUp

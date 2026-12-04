@@ -7,10 +7,11 @@ import { AIPlans } from './AIPlans'
 import type { PlannerApi } from '../domain/project/planner-api'
 import { DesignStorage, type DesignStorageState } from './DesignStorage'
 import { DesignDisciplineTabs } from './DesignDisciplineTabs'
+import { ReportWorkspace } from './ReportWorkspace'
 import type { SolarResult } from './solar-api'
 
-type Workspace = 'Site' | 'Design' | 'Analyze' | 'Compare'
-const workspaces: Workspace[] = ['Site', 'Design', 'Analyze', 'Compare']
+type Workspace = 'Site' | 'Design' | 'Analyze' | 'Report' | 'Compare'
+const workspaces: Workspace[] = ['Site', 'Design', 'Analyze', 'Report', 'Compare']
 
 function SignIn({ onSignedIn }: { onSignedIn: (session: AccountSession) => void }) {
   const [phone, setPhone] = useState('')
@@ -113,6 +114,7 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
   const [workspace, setWorkspace] = useState<Workspace>('Site')
   const [tab, setTab] = useState('Layout')
   const [study, setStudy] = useState('Solar')
+  const [reportTab, setReportTab] = useState('Drawings')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState(name === project.name ? 'Saved' : 'Unsaved name')
   const [error, setError] = useState('')
@@ -151,7 +153,8 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
   }
   const tabs = workspace === 'Design'
     ? ['Layout', 'AI Plans', 'Structure', 'Elevations', 'Plumbing', 'Drainage', 'Electrical', 'Review']
-    : workspace === 'Analyze' ? ['Solar', 'Light', 'Materials', 'Airflow', 'Pressure / CFD', 'Thermal & energy', 'Ergonomics', 'Costs', 'Utilization'] : []
+    : workspace === 'Analyze' ? ['Solar', 'Light', 'Materials', 'Airflow', 'Pressure / CFD', 'Thermal & energy', 'Ergonomics', 'Costs', 'Utilization']
+    : workspace === 'Report' ? ['Drawings', 'Document Package', 'Schedules', 'Exports'] : []
   return <div className="project-layout">
     <header className="project-header">
       <strong>HomePlanner</strong>
@@ -176,8 +179,8 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
     <main className={`project-workspace${workspace==='Site'?' site-workspace':workspace==='Analyze'?' analysis-workspace':''}`}>
       {tabs.length > 0 && <nav className="local-tabs" aria-label={`${workspace} sections`}>
         {tabs.map(item => <button key={item}
-          aria-current={(workspace === 'Design' ? tab : study) === item ? 'page' : undefined}
-          onClick={() => workspace === 'Design' ? setTab(item) : setStudy(item)}>{item}</button>)}
+          aria-current={(workspace === 'Design' ? tab : workspace === 'Report' ? reportTab : study) === item ? 'page' : undefined}
+          onClick={() => workspace === 'Design' ? setTab(item) : workspace === 'Report' ? setReportTab(item) : setStudy(item)}>{item}</button>)}
       </nav>}
       <div className={workspace==='Site'||workspace==='Analyze'?'visually-hidden':'workspace-tools'}>
         <h1 ref={heading} tabIndex={-1}>{workspace}</h1>
@@ -197,6 +200,8 @@ function ProjectWorkspace({ project, name, onNameDraft, csrf, onUpdate, onBack, 
         airflowContext={applied.record?{record:applied.record,csrf,blocked:applied.blocked}:null}
         solarSource={applied.record?{record:applied.record,result:solarResult,blocked:applied.blocked}:null}
         onNavigate={()=>{setWorkspace('Design');setTab('Layout')}}/>
+      <ReportWorkspace planner={designPlanner} projectName={project.name} active={workspace==='Report'} activeTab={reportTab}
+        onOpenDesign={()=>{setWorkspace('Design');setTab('Layout')}}/>
     </main>
     {jobsOpen && <aside id="project-jobs" className="jobs-panel" aria-labelledby="jobs-heading">
       <div className="actions"><h2 id="jobs-heading">Jobs</h2><button onClick={() => setJobsOpen(false)}>Close</button></div>

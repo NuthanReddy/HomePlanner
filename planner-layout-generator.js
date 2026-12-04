@@ -361,6 +361,12 @@
       if (requireAccess && failures.length === 0) {
         const graph = new Map(scene.rooms.map(room => [room.id,new Set()]));
         const entry = new Set();
+        for (const wall of scene.walls || []) {
+          if (wall.exterior && wall.openEdge) {
+            for (const id of wall.roomIds || [])
+              if (scene.rooms.some(room => room.id === id && room.type === 'corridor')) entry.add(id);
+          }
+        }
         for (const opening of scene.openings.filter(item => ['hinged','sliding','passage'].includes(item.kind))) {
           if (!graph.has(opening.roomId)) continue;
           if (graph.has(opening.targetRoomId)) {

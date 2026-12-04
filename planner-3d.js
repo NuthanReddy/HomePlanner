@@ -531,6 +531,25 @@
           const key = `${scene.floorId}\u0000${wall.id}`;
           if (seenWalls.has(key)) continue;
           seenWalls.add(key);
+          if (wall.openEdge) {
+            // Ground floor open verandah / corridor has no railings; upper floors render schematic parapet + open railing.
+            if (base <= groundScene.floorElevationM + EPS) continue;
+            const len = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+            if (len <= EPS) continue;
+            const ref = { kind: 'wall', id: wall.id };
+            const info = detail('Open verandah edge', 'Schematic upper-floor open balcony/corridor parapet and railing; not engineered guarding.');
+            const curbMat = material(0xd7d1c3), railMat = material(0x5b6770, { roughness: 0.45, metalness: 0.25 });
+            bar(owner, scene, wall.start, wall.end, wall.thicknessM, base, 0.14, curbMat, ref, info);
+            bar(owner, scene, wall.start, wall.end, 0.05, base + 0.98, 0.05, railMat, ref, info);
+            const posts = Math.max(2, Math.ceil(len / 1.2) + 1);
+            for (let i = 0; i < posts; i++) {
+              const t = posts === 1 ? 0.5 : i / (posts - 1);
+              const px = wall.start.x + (wall.end.x - wall.start.x) * t;
+              const py = wall.start.y + (wall.end.y - wall.start.y) * t;
+              localBox(owner, scene, { x: px - 0.02, y: py - 0.02, w: 0.04, h: 0.04 }, base + 0.14, 0.84, railMat, ref, info);
+            }
+            continue;
+          }
           const positions = wallSurfaceData(wall, hosted.get(wall.id), scene);
           if (!positions.length) continue;
           const geometry = new THREE.BufferGeometry();
@@ -585,19 +604,128 @@
           if (!validRect(item.rect)) continue;
           const ref = { kind: 'furniture', id: item.id }, type = String(item.type || '').toLowerCase();
           const info = detail(item.label || item.type || 'Furniture', 'Furniture height and detailing are assumed preview dimensions.');
+          const r = item.rect;
           if (type === 'bed') {
-            localBox(owner, scene, item.rect, base + 0.04, 0.22, material(0x837465), ref, info);
-            const inset = { x: item.rect.x + item.rect.w * 0.03, y: item.rect.y + item.rect.h * 0.03,
-              w: item.rect.w * 0.94, h: item.rect.h * 0.94 };
+            localBox(owner, scene, r, base + 0.04, 0.22, material(0x837465), ref, info);
+            const inset = { x: r.x + r.w * 0.03, y: r.y + r.h * 0.03, w: r.w * 0.94, h: r.h * 0.94 };
             localBox(owner, scene, inset, base + 0.26, 0.2, material(0xc0c8d2), ref, info);
-            const pillows = bedPillows(item.rect, item.headLocal), pillowMaterial = material(0xf3eee1);
+            const pillows = bedPillows(r, item.headLocal), pillowMaterial = material(0xf3eee1);
             if (!pillows.length) warnings.push(`${item.label || 'Bed'} has no known head direction; no pillows were inferred.`);
             pillows.forEach(rect => localBox(owner, scene, rect, base + 0.46, 0.09, pillowMaterial, ref, info));
             if (!pillows.length) pillowMaterial.dispose();
+          } else if (type === 'sofa') {
+            const seatMat = material(0x637a8c), frameMat = material(0x4b5c6b);
+            localBox(owner, scene, r, base + PREVIEW.finishM, 0.22, frameMat, ref, info);
+            const horiz = r.w >= r.h;
+            const backT = Math.min(0.22, (horiz ? r.h : r.w) * 0.28);
+            const armT = Math.min(0.18, (horiz ? r.w : r.h) * 0.12);
+            if (horiz) {
+              localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: backT }, base + 0.22, 0.56, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x + r.w - armT, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x + armT, y: r.y + backT, w: Math.max(EPS, r.w - 2 * armT), h: Math.max(EPS, r.h - backT) },
+                base + 0.22, 0.22, seatMat, ref, info);
+            } else {
+              localBox(owner, scene, { x: r.x, y: r.y, w: backT, h: r.h }, base + 0.22, 0.56, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x, y: r.y + r.h - armT, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+              localBox(owner, scene, { x: r.x + backT, y: r.y + armT, w: Math.max(EPS, r.w - backT), h: Math.max(EPS, r.h - 2 * armT) },
+                base + 0.22, 0.22, seatMat, ref, info);
+            }
+          } else if (type === 'tv') {
+            const consoleMat = material(0x6b5644), screenMat = material(0x1b222c, { roughness: 0.25, metalness: 0.2 });
+            localBox(owner, scene, r, base + PREVIEW.finishM, 0.42, consoleMat, ref, info);
+            const horiz = r.w >= r.h;
+            const scr = horiz
+              ? { x: r.x + r.w * 0.08, y: r.y + r.h * 0.38, w: r.w * 0.84, h: Math.max(0.06, r.h * 0.24) }
+              : { x: r.x + r.w * 0.38, y: r.y + r.h * 0.08, w: Math.max(0.06, r.w * 0.24), h: r.h * 0.84 };
+            localBox(owner, scene, scr, base + 0.48, 0.62, screenMat, ref, info);
+          } else if (/cupboard|wardrobe/.test(type)) {
+            localBox(owner, scene, r, base + PREVIEW.finishM, 0.08, material(0x6d5a46), ref, info);
+            localBox(owner, scene, r, base + PREVIEW.finishM + 0.08, 1.88, material(0xa88f71), ref, info);
+          } else if (/counter|kitchen|slab/.test(type)) {
+            localBox(owner, scene, r, base + PREVIEW.finishM, 0.82, material(0xc7c2b6), ref, info);
+            localBox(owner, scene, r, base + PREVIEW.finishM + 0.82, 0.06, material(0x3b4147, { roughness: 0.35 }), ref, info);
+            // Countertop kitchen appliances: 4-burner stove + overhead chimney + OTG oven + mixer grinder.
+            const topY = base + PREVIEW.finishM + 0.88;
+            const horiz = r.w >= r.h;
+            const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
+            const subRect = (t0, t1, d0, d1) => horiz
+              ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
+              : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
+            const darkMetal = material(0x1f252c, { roughness: 0.35, metalness: 0.45 });
+            const steel = material(0xb9c2c9, { roughness: 0.3, metalness: 0.55 });
+            const otgGlass = material(0x27313d, { roughness: 0.2, metalness: 0.3 });
+            // Stove hob + 4 burner grates
+            localBox(owner, scene, subRect(0.32, 0.64, 0.14, 0.86), topY, 0.045, darkMetal, ref, info);
+            for (const [bt, bd] of [[0.38, 0.28], [0.54, 0.28], [0.38, 0.62], [0.54, 0.62]]) {
+              localBox(owner, scene, subRect(bt, bt + 0.08, bd, bd + 0.16), topY + 0.045, 0.02, steel, ref, info);
+            }
+            // Overhead chimney hood + stainless vertical duct
+            localBox(owner, scene, subRect(0.30, 0.66, 0.08, 0.84), base + 1.58, 0.14, steel, ref, info);
+            localBox(owner, scene, subRect(0.41, 0.55, 0.10, 0.50), base + 1.72, Math.max(0.35, scene.wallHeightM - 1.74), steel, ref, info);
+            // OTG oven on one side of the slab
+            if (longLen >= 1.1) {
+              localBox(owner, scene, subRect(0.03, 0.17, 0.16, 0.80), topY, 0.30, steel, ref, info);
+              localBox(owner, scene, subRect(0.05, 0.15, 0.78, 0.83), topY + 0.06, 0.18, otgGlass, ref, info);
+              // Air fryer beside OTG
+              localBox(owner, scene, subRect(0.19, 0.28, 0.20, 0.76), topY, 0.31, darkMetal, ref, info);
+              localBox(owner, scene, subRect(0.21, 0.26, 0.74, 0.82), topY + 0.08, 0.14, steel, ref, info);
+            }
+            // Rice cooker + Mixer grinder on the opposite side of the slab
+            if (longLen >= 1.1) {
+              localBox(owner, scene, subRect(0.67, 0.77, 0.22, 0.76), topY, 0.22, material(0xeef2f6), ref, info);
+              localBox(owner, scene, subRect(0.69, 0.75, 0.28, 0.70), topY + 0.22, 0.05, steel, ref, info);
+              localBox(owner, scene, subRect(0.81, 0.93, 0.28, 0.72), topY, 0.16, material(0xeef2f6), ref, info);
+              localBox(owner, scene, subRect(0.84, 0.90, 0.34, 0.66), topY + 0.16, 0.20, steel, ref, info);
+              localBox(owner, scene, subRect(0.83, 0.91, 0.33, 0.67), topY + 0.36, 0.03, darkMetal, ref, info);
+            }
+          } else if (/refrigerator|fridge/.test(type)) {
+            const bodyMat = material(0xbcc4cc, { roughness: 0.28, metalness: 0.45 });
+            const seamMat = material(0x47525e, { roughness: 0.4, metalness: 0.4 });
+            localBox(owner, scene, r, base + PREVIEW.finishM, 1.80, bodyMat, ref, info);
+            localBox(owner, scene, { x: r.x - 0.005, y: r.y - 0.005, w: r.w + 0.01, h: r.h + 0.01 }, base + 1.24, 0.02, seamMat, ref, info);
+          } else if (type === 'workstation') {
+            // 3x5 ft desk + dual arm-mounted monitors
+            const topMat = material(0x9a7b5c), legMat = material(0x2f3742, { roughness: 0.4, metalness: 0.45 });
+            const screenMat = material(0x161c24, { roughness: 0.2, metalness: 0.25 });
+            localBox(owner, scene, r, base + 0.72, 0.05, topMat, ref, info);
+            const leg = Math.min(0.06, r.w * 0.08, r.h * 0.08);
+            for (const [lx, ly] of [[r.x + 0.03, r.y + 0.03], [r.x + r.w - leg - 0.03, r.y + 0.03],
+              [r.x + 0.03, r.y + r.h - leg - 0.03], [r.x + r.w - leg - 0.03, r.y + r.h - leg - 0.03]]) {
+              localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
+            }
+            const horiz = r.w >= r.h;
+            const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
+            const subRect = (t0, t1, d0, d1) => horiz
+              ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
+              : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
+            // Monitor clamp pole + dual articulated arms + two side-by-side widescreen displays
+            localBox(owner, scene, subRect(0.47, 0.53, 0.08, 0.16), base + 0.77, 0.42, legMat, ref, info);
+            localBox(owner, scene, subRect(0.22, 0.78, 0.12, 0.22), base + 1.04, 0.04, legMat, ref, info);
+            localBox(owner, scene, subRect(0.08, 0.47, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
+            localBox(owner, scene, subRect(0.53, 0.92, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
+          } else if (type === 'office-chair') {
+            const metalMat = material(0x2f3742, { roughness: 0.4, metalness: 0.5 });
+            const cushionMat = material(0x3a4856);
+            const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+            const stem = Math.min(0.08, r.w * 0.2, r.h * 0.2);
+            localBox(owner, scene, { x: r.x + r.w * 0.1, y: cy - stem / 2, w: r.w * 0.8, h: stem }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
+            localBox(owner, scene, { x: cx - stem / 2, y: r.y + r.h * 0.1, w: stem, h: r.h * 0.8 }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
+            localBox(owner, scene, { x: cx - stem / 2, y: cy - stem / 2, w: stem, h: stem }, base + 0.06, 0.38, metalMat, ref, info);
+            localBox(owner, scene, { x: r.x + r.w * 0.12, y: r.y + r.h * 0.12, w: r.w * 0.76, h: r.h * 0.76 }, base + 0.44, 0.07, cushionMat, ref, info);
+            localBox(owner, scene, { x: r.x + r.w * 0.14, y: r.y + r.h * 0.76, w: r.w * 0.72, h: Math.max(0.07, r.h * 0.14) }, base + 0.51, 0.48, cushionMat, ref, info);
+          } else if (/dining|table/.test(type)) {
+            const topMat = material(0x8c6d51), legMat = material(0x654c38);
+            localBox(owner, scene, r, base + 0.72, 0.06, topMat, ref, info);
+            const leg = Math.min(0.08, r.w * 0.12, r.h * 0.12);
+            for (const [lx, ly] of [[r.x, r.y], [r.x + r.w - leg, r.y], [r.x, r.y + r.h - leg], [r.x + r.w - leg, r.y + r.h - leg]]) {
+              localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
+            }
           } else {
-            const height = /cupboard|wardrobe|fridge/.test(type) ? 1.9 : /counter|kitchen|sink|basin/.test(type) ? 0.88 :
-              /table|desk|dining/.test(type) ? 0.75 : /sofa|chair|toilet|wc/.test(type) ? 0.48 : 0.6;
-            localBox(owner, scene, item.rect, base + PREVIEW.finishM, height, material(0x9aa6a4), ref, info);
+            const height = /fridge/.test(type) ? 1.9 : /sink|basin/.test(type) ? 0.88 :
+              /desk/.test(type) ? 0.75 : /chair|toilet|wc/.test(type) ? 0.48 : 0.6;
+            localBox(owner, scene, r, base + PREVIEW.finishM, height, material(0x9aa6a4), ref, info);
           }
         }
         for (const obstacle of scene.obstacles || []) {
@@ -765,6 +893,183 @@
     }
   }
 
+  function buildWalkthroughWaypoints(scene) {
+    if (!scene || !Array.isArray(scene.rooms) || !scene.rooms.length) return { waypoints: [], legend: [] };
+    const eyeY = finite(scene.floorElevationM, 0) + 1.62;
+    const wallsById = new Map((scene.walls || []).map(w => [w.id, w]));
+    const rooms = scene.rooms.filter(r => validRect(r.rect));
+    const roomsById = new Map(rooms.map(r => [r.id, r]));
+    const roomColors = {
+      living: '#d4a373', dining: '#c9a66b', bedroom: '#8a94c8', bathroom: '#5ca4b8',
+      kitchen: '#7cb587', store: '#a68c72', pooja: '#d99b4e', study: '#7c9eb2',
+      corridor: '#c4b8a3', passage: '#b5aa98', staircase: '#9c8a72', lift: '#7c8b99'
+    };
+    const colorOf = type => roomColors[String(type || '').toLowerCase()] || '#8f9aa6';
+    const roomCenter = room => {
+      const regions = roomFloorRegions(room).sort((a, b) => (b.w * b.h) - (a.w * a.h));
+      const r = regions[0] || room.rect;
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    };
+    const doorMid = opening => {
+      const wall = wallsById.get(opening.wallId);
+      if (!wall) return null;
+      const len = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+      if (len <= EPS) return null;
+      const t = (opening.offsetM + opening.widthM / 2) / len;
+      return {
+        x: wall.start.x + (wall.end.x - wall.start.x) * t,
+        y: wall.start.y + (wall.end.y - wall.start.y) * t,
+        wall
+      };
+    };
+    const doors = (scene.openings || []).filter(o =>
+      !o.unresolved && o.resolved !== false && ['hinged', 'sliding', 'passage'].includes(o.kind));
+    const doorBetween = (aId, bId) => doors.find(o =>
+      (o.roomId === aId && o.targetRoomId === bId) || (o.roomId === bId && o.targetRoomId === aId)) || null;
+    const furnInRoom = room => (scene.furniture || []).filter(f =>
+      validRect(f.rect) && (f.roomId === room.sourceId || f.roomId === room.id));
+    const living = rooms.find(r => r.type === 'living' && !r.derivedSpace) || rooms.find(r => r.type === 'living') || rooms[0];
+    const corridor = rooms.find(r => r.type === 'corridor');
+    const entranceDoor =
+      doors.find(o => /main entrance/i.test(String(o.label || ''))) ||
+      (corridor && living ? doorBetween(corridor.id, living.id) : null) ||
+      doors.find(o => !o.targetRoomId && (o.roomId === living?.id || o.roomId === corridor?.id)) ||
+      doors.find(o => !o.targetRoomId) || null;
+    const makeStop = (id, label, roomId, color, posLocal, lookLocal, inTour = true) => {
+      const pos = toThree(posLocal, scene, eyeY);
+      const lookAt = toThree(lookLocal, scene, eyeY - 0.12);
+      if (Math.hypot(lookAt.x - pos.x, lookAt.z - pos.z) < 0.05) {
+        lookAt.z += 1;
+      }
+      return { id, label, roomId, color, pos, lookAt, inTour };
+    };
+    const livingCenter = living ? roomCenter(living) : { x: 0, y: 0 };
+    const eMid = entranceDoor ? doorMid(entranceDoor) : null;
+    // Compute exterior/corridor vantage just outside the main entrance looking into Living.
+    let entrancePos, entranceLook;
+    if (eMid && living) {
+      const dx = livingCenter.x - eMid.x, dy = livingCenter.y - eMid.y;
+      const dist = Math.max(EPS, Math.hypot(dx, dy));
+      const ux = dx / dist, uy = dy / dist;
+      entrancePos = { x: eMid.x - ux * 1.85, y: eMid.y - uy * 1.85 };
+      entranceLook = livingCenter;
+    } else if (corridor && living) {
+      entrancePos = roomCenter(corridor);
+      entranceLook = livingCenter;
+    } else {
+      const f = validRect(scene.floor) ? scene.floor : living.rect;
+      entrancePos = { x: livingCenter.x, y: Math.min(f.y - 1.2, living.rect.y - 1.2) };
+      entranceLook = livingCenter;
+    }
+    const waypoints = [];
+    const legend = [];
+    const addedLegendRoomIds = new Set();
+    const pushStop = (stop, addToLegend = true) => {
+      const idx = waypoints.length;
+      if (stop.inTour) waypoints.push(stop);
+      if (addToLegend) {
+        legend.push({ id: stop.id, label: stop.label, color: stop.color, stop, tourIndex: stop.inTour ? idx : -1 });
+        if (stop.roomId) addedLegendRoomIds.add(stop.roomId);
+      }
+    };
+    // 1. Main Entrance
+    pushStop(makeStop('main-entrance', 'Main Entrance', null, '#0f5b78', entrancePos, entranceLook, true), true);
+    // 2. Living Room (face TV or Sofa if present, else center of home)
+    if (living) {
+      const livingFurn = furnInRoom(living);
+      const tv = livingFurn.find(f => String(f.type || '').toLowerCase() === 'tv');
+      const sofa = livingFurn.find(f => String(f.type || '').toLowerCase() === 'sofa');
+      const livingPos = eMid
+        ? { x: eMid.x + (livingCenter.x - eMid.x) * 0.25, y: eMid.y + (livingCenter.y - eMid.y) * 0.25 }
+        : livingCenter;
+      const livingLook = tv
+        ? { x: tv.rect.x + tv.rect.w / 2, y: tv.rect.y + tv.rect.h / 2 }
+        : sofa
+          ? { x: sofa.rect.x + sofa.rect.w / 2, y: sofa.rect.y + sofa.rect.h / 2 }
+          : { x: livingCenter.x + (livingCenter.x - entrancePos.x) * 0.4, y: livingCenter.y + (livingCenter.y - entrancePos.y) * 0.4 };
+      pushStop(makeStop(`room-${living.id}`, living.label || 'Living Room', living.id, colorOf('living'), livingPos, livingLook, true), true);
+    }
+    // 3. Bedrooms + corresponding attached (ensuite) bathrooms
+    const visitedBaths = new Set();
+    const bedrooms = rooms.filter(r => r.type === 'bedroom' && !r.derivedSpace);
+    const bathrooms = rooms.filter(r => r.type === 'bathroom' && !r.derivedSpace);
+    for (const bed of bedrooms) {
+      const c = roomCenter(bed);
+      const entryDoor = doors.find(o => (o.roomId === bed.id || o.targetRoomId === bed.id) &&
+        !bathrooms.some(b => b.id === o.roomId || b.id === o.targetRoomId));
+      const dMid = entryDoor ? doorMid(entryDoor) : null;
+      const bedPos = dMid ? { x: dMid.x + (c.x - dMid.x) * 0.24, y: dMid.y + (c.y - dMid.y) * 0.24 } : c;
+      const bedFurn = furnInRoom(bed).find(f => String(f.type || '').toLowerCase() === 'bed');
+      const bedLook = bedFurn
+        ? { x: bedFurn.rect.x + bedFurn.rect.w / 2, y: bedFurn.rect.y + bedFurn.rect.h / 2 }
+        : { x: c.x + (c.x - bedPos.x) * 0.5 || c.x + 0.6, y: c.y + (c.y - bedPos.y) * 0.5 };
+      pushStop(makeStop(`room-${bed.id}`, bed.label || 'Bedroom', bed.id, colorOf('bedroom'), bedPos, bedLook, true), true);
+      // Attached ensuite bathroom(s) linked by a shared door to this bedroom
+      for (const bath of bathrooms) {
+        if (visitedBaths.has(bath.id)) continue;
+        const ensuiteDoor = doorBetween(bed.id, bath.id);
+        if (!ensuiteDoor) continue;
+        visitedBaths.add(bath.id);
+        const bc = roomCenter(bath);
+        const em = doorMid(ensuiteDoor);
+        const bathPos = em ? { x: em.x + (bc.x - em.x) * 0.22, y: em.y + (bc.y - em.y) * 0.22 } : bc;
+        pushStop(makeStop(`room-${bath.id}`, `${bath.label || 'Bathroom'} (Attached)`, bath.id, colorOf('bathroom'), bathPos, bc, true), true);
+      }
+    }
+    // Shared / non-ensuite bathrooms
+    for (const bath of bathrooms) {
+      if (visitedBaths.has(bath.id)) continue;
+      visitedBaths.add(bath.id);
+      const bc = roomCenter(bath);
+      const bd = doors.find(o => o.roomId === bath.id || o.targetRoomId === bath.id);
+      const bm = bd ? doorMid(bd) : null;
+      const bathPos = bm ? { x: bm.x + (bc.x - bm.x) * 0.22, y: bm.y + (bc.y - bm.y) * 0.22 } : bc;
+      pushStop(makeStop(`room-${bath.id}`, bath.label || 'Bathroom', bath.id, colorOf('bathroom'), bathPos, bc, true), true);
+    }
+    // 4. Dining (if present) & Kitchen
+    for (const room of rooms.filter(r => r.type === 'dining' && !r.derivedSpace)) {
+      const c = roomCenter(room);
+      const table = furnInRoom(room).find(f => /dining|table/i.test(String(f.type || '')));
+      const dDoor = doors.find(o => o.roomId === room.id || o.targetRoomId === room.id);
+      const dm = dDoor ? doorMid(dDoor) : null;
+      const pos = dm ? { x: dm.x + (c.x - dm.x) * 0.24, y: dm.y + (c.y - dm.y) * 0.24 } : c;
+      const look = table ? { x: table.rect.x + table.rect.w / 2, y: table.rect.y + table.rect.h / 2 } : c;
+      pushStop(makeStop(`room-${room.id}`, room.label || 'Dining', room.id, colorOf('dining'), pos, look, true), true);
+    }
+    for (const kitchen of rooms.filter(r => r.type === 'kitchen' && !r.derivedSpace)) {
+      const kc = roomCenter(kitchen);
+      const kd = doors.find(o => o.roomId === kitchen.id || o.targetRoomId === kitchen.id);
+      const km = kd ? doorMid(kd) : null;
+      const slab = furnInRoom(kitchen).find(f => /counter|kitchen|slab/i.test(String(f.type || '')));
+      const kPos = km ? { x: km.x + (kc.x - km.x) * 0.24, y: km.y + (kc.y - km.y) * 0.24 } : kc;
+      const kLook = slab ? { x: slab.rect.x + slab.rect.w / 2, y: slab.rect.y + slab.rect.h / 2 } : kc;
+      pushStop(makeStop(`room-${kitchen.id}`, kitchen.label || 'Kitchen', kitchen.id, colorOf('kitchen'), kPos, kLook, true), true);
+    }
+    // Extra navigable rooms (Store Room, Pooja, Study, Open Corridor) in clickable legend
+    for (const room of rooms) {
+      if (addedLegendRoomIds.has(room.id) || ['staircase', 'lift'].includes(room.type)) continue;
+      if (room.derivedSpace && room.type !== 'store') continue;
+      const rc = roomCenter(room);
+      const rd = doors.find(o => o.roomId === room.id || o.targetRoomId === room.id);
+      const rm = rd ? doorMid(rd) : null;
+      const rPos = rm ? { x: rm.x + (rc.x - rm.x) * 0.4, y: rm.y + (rc.y - rm.y) * 0.4 } : rc;
+      const rLook = Math.hypot(rc.x - rPos.x, rc.y - rPos.y) > 0.1 ? rc : { x: rc.x + 0.6, y: rc.y };
+      pushStop(makeStop(`room-${room.id}`, room.label || room.type, room.id, colorOf(room.type), rPos, rLook, false), true);
+    }
+    // 5. Return through Living Room -> Exit
+    if (living) {
+      pushStop(makeStop('living-return', 'Living (Return)', living.id, colorOf('living'), livingCenter, entrancePos, true), false);
+    }
+    const exitPos = eMid && living
+      ? {
+          x: eMid.x - (livingCenter.x - eMid.x) / Math.max(EPS, Math.hypot(livingCenter.x - eMid.x, livingCenter.y - eMid.y)) * 1.75,
+          y: eMid.y - (livingCenter.y - eMid.y) / Math.max(EPS, Math.hypot(livingCenter.x - eMid.x, livingCenter.y - eMid.y)) * 1.75
+        }
+      : entrancePos;
+    pushStop(makeStop('exit', 'Exit', null, '#475569', exitPos, livingCenter, true), true);
+    return { waypoints, legend };
+  }
+
   function loadEngine() {
     if (root.location?.protocol === 'file:') return Promise.reject(new Error(
       '3D needs HTTP or HTTPS: browsers block these local ES modules on file://. Serve the complete HomePlanner folder with a local static server, then open its localhost address. The 2D plan still works here.'
@@ -808,9 +1113,21 @@
           <label><input type="checkbox" data-hp3d="cutaway" checked> Cutaway: hide roof / ceiling caps</label>
           <div class="hp3d-actions"><button type="button" data-hp3d="rotate" aria-pressed="true">Rotate</button>
             <button type="button" data-hp3d="pan" aria-pressed="false">Pan</button>
+            <button type="button" data-hp3d="walkthrough" aria-pressed="false">Walkthrough</button>
             <button type="button" data-hp3d="in" aria-label="Zoom in">Zoom +</button>
             <button type="button" data-hp3d="out" aria-label="Zoom out">Zoom −</button>
             <button type="button" data-hp3d="reset">Reset view</button></div>
+        </div>
+        <div class="hp3d-walk-bar" data-hp3d="walk-bar" hidden>
+          <div class="hp3d-walk-controls">
+            <button type="button" data-hp3d="walk-play" aria-pressed="false">Play tour</button>
+            <button type="button" data-hp3d="walk-prev">Prev</button>
+            <button type="button" data-hp3d="walk-next">Next</button>
+            <span class="hp3d-walk-meta" data-hp3d="walk-stop">Main Entrance</span>
+            <span class="hp3d-walk-meta" data-hp3d="walk-zoom">Zoom 1.0×</span>
+            <button type="button" data-hp3d="walk-exit">Exit walkthrough</button>
+          </div>
+          <div class="hp3d-walk-legend" data-hp3d="walk-legend" role="group" aria-label="Click a room to navigate"></div>
         </div>
         <div class="hp3d-layer-controls" role="group" aria-label="Show existing model layers">
           <div><label><input type="checkbox" data-hp3d="structure"> Show structure <span data-hp3d="structure-count"></span></label><button type="button" data-hp3d="structure-setup">Open Structure</button></div>
@@ -1121,6 +1438,7 @@
           r.renderer.renderLists.dispose();
         }
         r.content = content;
+        if (walkState.active) refreshWalkthroughData();
         lightDetails(content.lightStudy);
         r.world.add(content.group);
         const radius = content.bounds.getSize(new r.THREE.Vector3()).length();
@@ -1186,6 +1504,7 @@
       requestRender();
     }
     function setCameraMode(mode) {
+      if (walkState.active) exitWalkthrough();
       cameraMode = mode;
       ui.rotate.setAttribute('aria-pressed', String(mode === 'rotate'));
       ui.pan.setAttribute('aria-pressed', String(mode === 'pan'));
@@ -1196,9 +1515,227 @@
         canvas.style.cursor = mode === 'pan' ? 'move' : 'grab';
       }
     }
+    const WALK_REF_FOV = 48;
+    const WALK_DEFAULT_FOV = 96; // 0.5x wide-angle architectural interior view by default
+    const walkState = {
+      active: false, playing: false, index: 0, waypoints: [], legend: [],
+      yaw: 0, pitch: 0, eyeY: 1.62, fov: WALK_DEFAULT_FOV,
+      anim: null, raf: null, backup: null, drag: null, currentId: null
+    };
+    function stopWalkAnim() {
+      if (walkState.raf !== null) {
+        window.cancelAnimationFrame(walkState.raf);
+        walkState.raf = null;
+      }
+      walkState.anim = null;
+    }
+    function updateWalkHud() {
+      const stop = walkState.waypoints[walkState.index];
+      ui['walk-play'].textContent = walkState.playing ? 'Pause tour' : 'Play tour';
+      ui['walk-play'].setAttribute('aria-pressed', String(walkState.playing));
+      const label = walkState.currentLabel || stop?.label || 'Free navigate';
+      const stepText = walkState.waypoints.length ? ` (${walkState.index + 1}/${walkState.waypoints.length})` : '';
+      ui['walk-stop'].textContent = `${label}${walkState.playing ? stepText : ''}`;
+      ui['walk-zoom'].textContent = `Zoom ${(WALK_REF_FOV / Math.max(10, walkState.fov)).toFixed(1)}×`;
+      for (const btn of ui['walk-legend'].querySelectorAll('button[data-walk-id]')) {
+        const active = btn.dataset.walkId === walkState.currentId;
+        btn.setAttribute('aria-current', active ? 'location' : 'false');
+        btn.classList.toggle('active', active);
+      }
+    }
+    function applyWalkPose(pos, lookAt) {
+      const r = runtime;
+      if (!r?.camera) return;
+      r.camera.position.set(pos.x, pos.y, pos.z);
+      walkState.eyeY = pos.y;
+      const dx = lookAt.x - pos.x, dy = lookAt.y - pos.y, dz = lookAt.z - pos.z;
+      const horiz = Math.max(EPS, Math.hypot(dx, dz));
+      walkState.yaw = Math.atan2(-dx, -dz);
+      walkState.pitch = clamp(Math.atan2(dy, horiz), -1.12, 1.12);
+      applyWalkAngles();
+    }
+    function applyWalkAngles() {
+      const r = runtime;
+      if (!r?.camera) return;
+      const cp = Math.cos(walkState.pitch), sp = Math.sin(walkState.pitch);
+      const sy = Math.sin(walkState.yaw), cy = Math.cos(walkState.yaw);
+      const target = new r.THREE.Vector3(
+        r.camera.position.x - sy * cp,
+        r.camera.position.y + sp,
+        r.camera.position.z - cy * cp
+      );
+      r.camera.fov = walkState.fov;
+      r.camera.updateProjectionMatrix();
+      r.camera.lookAt(target);
+      if (r.controls) r.controls.target.copy(target);
+      requestRender();
+    }
+    function startWalkGlide(targetStop, durationMs = 1200, onDone = null) {
+      const r = runtime;
+      if (!r?.camera || !targetStop) return;
+      stopWalkAnim();
+      const fromPos = { x: r.camera.position.x, y: r.camera.position.y, z: r.camera.position.z };
+      const cp = Math.cos(walkState.pitch), sp = Math.sin(walkState.pitch);
+      const fromLook = {
+        x: fromPos.x - Math.sin(walkState.yaw) * cp * 3,
+        y: fromPos.y + sp * 3,
+        z: fromPos.z - Math.cos(walkState.yaw) * cp * 3
+      };
+      walkState.currentId = targetStop.id;
+      walkState.currentLabel = targetStop.label;
+      updateWalkHud();
+      const start = window.performance ? window.performance.now() : Date.now();
+      const step = now => {
+        if (!walkState.active || !runtime) { walkState.raf = null; return; }
+        const t = clamp(((now || Date.now()) - start) / Math.max(1, durationMs), 0, 1);
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const pos = {
+          x: fromPos.x + (targetStop.pos.x - fromPos.x) * e,
+          y: fromPos.y + (targetStop.pos.y - fromPos.y) * e,
+          z: fromPos.z + (targetStop.pos.z - fromPos.z) * e
+        };
+        const look = {
+          x: fromLook.x + (targetStop.lookAt.x - fromLook.x) * e,
+          y: fromLook.y + (targetStop.lookAt.y - fromLook.y) * e,
+          z: fromLook.z + (targetStop.lookAt.z - fromLook.z) * e
+        };
+        applyWalkPose(pos, look);
+        if (t < 1) {
+          walkState.raf = window.requestAnimationFrame(step);
+        } else {
+          walkState.raf = null;
+          if (typeof onDone === 'function') onDone();
+        }
+      };
+      walkState.raf = window.requestAnimationFrame(step);
+    }
+    function scheduleNextTourStop() {
+      if (!walkState.active || !walkState.playing || !walkState.waypoints.length) return;
+      if (walkState.index >= walkState.waypoints.length - 1) {
+        walkState.playing = false;
+        updateWalkHud();
+        return;
+      }
+      const nextIdx = walkState.index + 1;
+      const timerStart = window.performance ? window.performance.now() : Date.now();
+      const dwell = now => {
+        if (!walkState.active || !walkState.playing) { walkState.raf = null; return; }
+        if (((now || Date.now()) - timerStart) < 750) {
+          walkState.raf = window.requestAnimationFrame(dwell);
+          return;
+        }
+        walkState.raf = null;
+        walkState.index = nextIdx;
+        startWalkGlide(walkState.waypoints[nextIdx], 2100, scheduleNextTourStop);
+      };
+      walkState.raf = window.requestAnimationFrame(dwell);
+    }
+    function refreshWalkthroughData() {
+      const activeScene = bridge().getScene();
+      const built = buildWalkthroughWaypoints(activeScene);
+      walkState.waypoints = built.waypoints;
+      walkState.legend = built.legend;
+      walkState.index = clamp(walkState.index, 0, Math.max(0, built.waypoints.length - 1));
+      ui['walk-legend'].replaceChildren();
+      for (const item of built.legend) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hp3d-legend-btn';
+        btn.dataset.walkId = item.id;
+        btn.innerHTML = `<span class="hp3d-legend-swatch" style="background:${item.color}"></span><span></span>`;
+        btn.lastElementChild.textContent = item.label;
+        btn.addEventListener('click', () => {
+          if (!walkState.active) enterWalkthrough({ autoPlay: false });
+          walkState.playing = false;
+          if (item.tourIndex >= 0) walkState.index = item.tourIndex;
+          startWalkGlide(item.stop, 850);
+          runtime?.canvas?.focus({ preventScroll: true });
+        });
+        ui['walk-legend'].appendChild(btn);
+      }
+      updateWalkHud();
+    }
+    function enterWalkthrough({ autoPlay = false } = {}) {
+      const r = runtime;
+      if (!r?.camera) return;
+      refreshWalkthroughData();
+      if (!walkState.waypoints.length) {
+        message('No rooms available for 3D walkthrough on the active floor.', true);
+        return;
+      }
+      if (!walkState.active) {
+        walkState.backup = {
+          position: r.camera.position.toArray(),
+          target: r.controls.target.toArray(),
+          fov: r.camera.fov
+        };
+      }
+      walkState.active = true;
+      walkState.playing = autoPlay;
+      walkState.fov = WALK_DEFAULT_FOV;
+      walkState.index = 0;
+      r.controls.enabled = false;
+      r.canvas.style.cursor = 'grab';
+      ui.walkthrough.setAttribute('aria-pressed', 'true');
+      ui.rotate.setAttribute('aria-pressed', 'false');
+      ui.pan.setAttribute('aria-pressed', 'false');
+      ui['walk-bar'].hidden = false;
+      const first = walkState.waypoints[0];
+      walkState.currentId = first.id;
+      walkState.currentLabel = first.label;
+      applyWalkPose(first.pos, first.lookAt);
+      updateWalkHud();
+      message('Walkthrough active: click Play tour for the guided route (Main Entrance → Living → Bedrooms & Attached Baths → Kitchen → Living → Exit), click any room in the legend, or drag/WASD to explore freely. Scroll or Zoom +/− adjusts camera zoom.');
+      if (autoPlay) scheduleNextTourStop();
+      r.canvas.focus({ preventScroll: true });
+    }
+    function exitWalkthrough() {
+      stopWalkAnim();
+      const wasActive = walkState.active;
+      walkState.active = false;
+      walkState.playing = false;
+      walkState.drag = null;
+      ui.walkthrough.setAttribute('aria-pressed', 'false');
+      ui['walk-bar'].hidden = true;
+      ui.rotate.setAttribute('aria-pressed', String(cameraMode === 'rotate'));
+      ui.pan.setAttribute('aria-pressed', String(cameraMode === 'pan'));
+      const r = runtime;
+      if (wasActive && r?.camera && r.controls) {
+        r.camera.fov = walkState.backup?.fov || 42;
+        if (walkState.backup) {
+          r.camera.position.fromArray(walkState.backup.position);
+          r.controls.target.fromArray(walkState.backup.target);
+        }
+        r.camera.updateProjectionMatrix();
+        r.controls.enabled = true;
+        r.controls.update();
+        r.canvas.style.cursor = cameraMode === 'pan' ? 'move' : 'grab';
+        requestRender();
+      }
+    }
+    function walkMove(forward, right) {
+      const r = runtime;
+      if (!walkState.active || !r?.camera) return;
+      walkState.playing = false;
+      stopWalkAnim();
+      const sy = Math.sin(walkState.yaw), cy = Math.cos(walkState.yaw);
+      r.camera.position.x += (-sy * forward + cy * right);
+      r.camera.position.z += (-cy * forward - sy * right);
+      r.camera.position.y = walkState.eyeY;
+      walkState.currentLabel = 'Free navigate';
+      walkState.currentId = null;
+      applyWalkAngles();
+      updateWalkHud();
+    }
     function zoom(factor) {
       const r = runtime;
       if (!r) return;
+      if (walkState.active) {
+        walkState.fov = clamp(walkState.fov * factor, 24, 108);
+        applyWalkAngles();
+        updateWalkHud();
+        return;
+      }
       const distance = r.camera.position.distanceTo(r.controls.target);
       const wanted = clamp(distance * factor, r.controls.minDistance, r.controls.maxDistance);
       r.camera.position.sub(r.controls.target).multiplyScalar(wanted / Math.max(EPS, distance)).add(r.controls.target);
@@ -1206,6 +1743,7 @@
       requestRender();
     }
     function close({ preserveMessage = false, focus = true } = {}) {
+      exitWalkthrough();
       ticket++;
       phase = 'closed';
       const r = runtime;
@@ -1345,20 +1883,71 @@
           down.add(event.pointerId);
           pointer = down.size === 1 && event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey ?
             { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : null;
+          if (walkState.active && pointer) {
+            walkState.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            canvas.style.cursor = 'grabbing';
+          }
           canvas.focus({ preventScroll: true });
         }, false, r.cleanup);
         listen(canvas, 'pointermove', event => {
           if (pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 5) pointer.moved = true;
+          if (walkState.active && walkState.drag?.id === event.pointerId) {
+            const dx = event.clientX - walkState.drag.x, dy = event.clientY - walkState.drag.y;
+            walkState.drag.x = event.clientX;
+            walkState.drag.y = event.clientY;
+            if (Math.abs(dx) + Math.abs(dy) > 0) {
+              walkState.playing = false;
+              stopWalkAnim();
+              walkState.yaw -= dx * 0.0055;
+              walkState.pitch = clamp(walkState.pitch - dy * 0.0045, -1.12, 1.12);
+              applyWalkAngles();
+              updateWalkHud();
+            }
+          }
         }, false, r.cleanup);
         listen(canvas, 'pointerup', event => {
+          if (walkState.drag?.id === event.pointerId) {
+            walkState.drag = null;
+            if (walkState.active) canvas.style.cursor = 'grab';
+          }
           if (pointer?.id === event.pointerId && !pointer.moved &&
             Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 5) pick(event);
           down.delete(event.pointerId);
           pointer = null;
         }, false, r.cleanup);
-        listen(canvas, 'pointercancel', event => { down.delete(event.pointerId); pointer = null; }, false, r.cleanup);
+        listen(canvas, 'pointercancel', event => {
+          if (walkState.drag?.id === event.pointerId) walkState.drag = null;
+          down.delete(event.pointerId);
+          pointer = null;
+        }, false, r.cleanup);
+        listen(canvas, 'wheel', event => {
+          if (!walkState.active) return;
+          event.preventDefault();
+          zoom(event.deltaY < 0 ? 0.9 : 1.11);
+        }, { passive: false }, r.cleanup);
         listen(canvas, 'keydown', event => {
           if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (walkState.active) {
+            const k = event.key.toLowerCase();
+            if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', '+', '=', '-', '_', 'escape'].includes(k)) {
+              event.preventDefault();
+            }
+            if (k === 'w' || k === 'arrowup') { walkMove(0.42, 0); return; }
+            if (k === 's' || k === 'arrowdown') { walkMove(-0.42, 0); return; }
+            if (k === 'a' || k === 'arrowleft') { walkMove(0, -0.42); return; }
+            if (k === 'd' || k === 'arrowright') { walkMove(0, 0.42); return; }
+            if (k === ' ') {
+              walkState.playing = !walkState.playing;
+              stopWalkAnim();
+              updateWalkHud();
+              if (walkState.playing) scheduleNextTourStop();
+              return;
+            }
+            if (event.key === '+' || event.key === '=') { zoom(0.85); return; }
+            if (event.key === '-' || event.key === '_') { zoom(1.18); return; }
+            if (event.key === 'Escape') { exitWalkthrough(); return; }
+            return;
+          }
           if (['+', '=', '-', '_', 'r', 'R', 'Escape'].includes(event.key)) event.preventDefault();
           if (event.key === '+' || event.key === '=') zoom(0.8);
           if (event.key === '-' || event.key === '_') zoom(1.25);
@@ -1472,11 +2061,44 @@
       runtime?.content?.roofs.forEach(roof => { roof.visible = !ui.cutaway.checked; });
       requestRender();
     });
-    listen(ui.reset, 'click', resetView);
-    listen(ui.in, 'click', () => zoom(0.8));
-    listen(ui.out, 'click', () => zoom(1.25));
+    listen(ui.reset, 'click', () => { if (walkState.active) exitWalkthrough(); resetView(); });
+    listen(ui.in, 'click', () => zoom(0.82));
+    listen(ui.out, 'click', () => zoom(1.22));
     listen(ui.rotate, 'click', () => setCameraMode('rotate'));
     listen(ui.pan, 'click', () => setCameraMode('pan'));
+    listen(ui.walkthrough, 'click', () => {
+      if (walkState.active) exitWalkthrough();
+      else enterWalkthrough({ autoPlay: false });
+    });
+    listen(ui['walk-exit'], 'click', exitWalkthrough);
+    listen(ui['walk-play'], 'click', () => {
+      if (!walkState.active) { enterWalkthrough({ autoPlay: true }); return; }
+      walkState.playing = !walkState.playing;
+      stopWalkAnim();
+      if (walkState.playing) {
+        if (walkState.index >= walkState.waypoints.length - 1) {
+          walkState.index = 0;
+          startWalkGlide(walkState.waypoints[0], 1100, scheduleNextTourStop);
+        } else {
+          updateWalkHud();
+          scheduleNextTourStop();
+        }
+      } else {
+        updateWalkHud();
+      }
+    });
+    listen(ui['walk-prev'], 'click', () => {
+      if (!walkState.active || !walkState.waypoints.length) return;
+      walkState.playing = false;
+      walkState.index = (walkState.index - 1 + walkState.waypoints.length) % walkState.waypoints.length;
+      startWalkGlide(walkState.waypoints[walkState.index], 900);
+    });
+    listen(ui['walk-next'], 'click', () => {
+      if (!walkState.active || !walkState.waypoints.length) return;
+      walkState.playing = false;
+      walkState.index = (walkState.index + 1) % walkState.waypoints.length;
+      startWalkGlide(walkState.waypoints[walkState.index], 900);
+    });
     for (const [key, route] of [['structure', 'design/structure'], ['services', 'design/plumbing'],
       ['drainage', 'design/drainage'], ['lightStudy', 'environment/light']]) {
       listen(ui[`${key}-setup`], 'click', () => {
@@ -1503,5 +2125,5 @@
   }
 
   return { THREE_VERSION, PREVIEW, toThree, wallGrid, wallSurfaceData, bedPillows, doorLeaf, layerCounts,
-    buildContent, buildLight, currentLight, disposeObject, resolveSun, mount };
+    buildContent, buildLight, buildWalkthroughWaypoints, currentLight, disposeObject, resolveSun, mount };
 });

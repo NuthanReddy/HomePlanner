@@ -1577,18 +1577,19 @@
         const section=group(selectionFields,'Connected leftover floor');
         const assignment=field(inspector,section,{
           id:'hp-editor-space-classification',key:'space-classification',label:'Count this space as',
-          options:[{value:'passage',label:'Passage (default)'},...ctx.scene.rooms.filter(room=>room.type==='living'&&!room.derivedSpace&&
+          options:[{value:'passage',label:'Passage (default)'},{value:'store',label:'Store Room'},...ctx.scene.rooms.filter(room=>room.type==='living'&&!room.derivedSpace&&
             ctx.scene.walls.some(wall=>wall.roomIds.includes(room.id)&&wall.roomIds.includes(ctx.entity.id)))
             .map(room=>({value:room.id,label:`Part of ${room.label}`}))],
           commit:value=>{
             const current=selectedContext(key);
-            planner.execute({type:'classify-space',id:current.entity.id,classification:value==='passage'?'passage':'living',
-              ...(value==='passage'?{}:{livingRoomId:value})});
+            planner.execute({type:'classify-space',id:current.entity.id,
+              classification:value==='passage'?'passage':value==='store'?'store':'living',
+              ...(value==='passage'||value==='store'?{}:{livingRoomId:value})});
           }
         });
         const area=readout(section,'Exact usable floor area');
         updates.push(current=>{
-          assignment.update(current.entity.livingRoomId||'passage',current);
+          assignment.update(current.entity.livingRoomId||(current.entity.type==='store'?'store':'passage'),current);
           text(area,`${Number(current.entity.usableAreaM2).toFixed(2)} m²`);
         });
         element('p','hp-editor-help','All connected portions count in whole-house studies. Living assignment is an area classification, not wall demolition or proof of airflow/circulation. Edit neighbouring rooms to change these boundaries. Changed topology retains saved assignments for explicit review.',section);

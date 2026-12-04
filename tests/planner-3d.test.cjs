@@ -432,3 +432,81 @@ test('3D builds schematic two-flight staircases and open lift frames as pickable
     assert.ok(lift.objects.every(mesh => content.pickables.includes(mesh)));
   } finally { View.disposeObject(content.group); }
 });
+
+test('3D omits openEdge railings on ground floor and renders low open railing on upper floors', async () => {
+  const THREE = await import('../vendor/three/three.module.min.js');
+  const { scene, wall } = fixture();
+  const openWallG = { ...wall, id: 'ground:open-edge', exterior: true, openEdge: true, start: { x: 1, y: 1 }, end: { x: 5, y: 1 }, solidSegments: [{ startM: 0, endM: 4 }] };
+  const openWallU = { ...openWallG, id: 'first:open-edge', baseM: 3.15 };
+  const project = freeze({
+    activeFloorId: 'ground',
+    building: { roofThicknessM: .15 },
+    floors: [{ id: 'ground', name: 'Ground' }, { id: 'first', name: 'First' }]
+  });
+  const groundScene = freeze({ ...scene, floorId: 'ground', floorElevationM: 0, walls: [openWallG] });
+  const upperScene = freeze({ ...scene, floorId: 'first', floorElevationM: 3.15, walls: [openWallU] });
+  const content = View.buildContent(THREE, [groundScene, upperScene], project, Model, { cutaway: true });
+  try {
+    assert.equal(content.refs.get('wall\0ground:open-edge'), undefined,
+      'Ground floor open verandah should have no railings.');
+    const upperEntry = content.refs.get('wall\0first:open-edge');
+    assert.ok(upperEntry && upperEntry.objects.length >= 4, 'Upper floor open verandah should render curb, rail and posts.');
+    assert.ok(upperEntry.objects.every(mesh => mesh.position.y + mesh.geometry.parameters.height / 2 <= 3.15 + 1.1),
+      'Upper floor open verandah edge must stay at railing height, not full 3 m masonry.');
+  } finally { View.disposeObject(content.group); }
+});
+
+test('3D renders detailed furniture, kitchen appliances (stove, chimney, OTG, mixer, fridge), and dual-monitor workstation setups', async () => {
+  const THREE = await import('../vendor/three/three.module.min.js');
+  const { scene } = fixture();
+  const project = freeze({ activeFloorId: 'ground', building: { roofThicknessM: .15 }, floors: [{ id: 'ground', name: 'Ground' }] });
+  const floor = freeze({ ...scene, furniture: [
+    { id: 'f-sofa', type: 'sofa', label: 'Sofa', rect: { x: 1, y: 1, w: 2.1, h: 0.9 } },
+    { id: 'f-tv', type: 'tv', label: 'TV', rect: { x: 1, y: 3.5, w: 1.2, h: 0.3 } },
+    { id: 'f-slab', type: 'kitchen-counter', label: 'Kitchen slab', rect: { x: 4, y: 1, w: 2.4, h: 0.6 } },
+    { id: 'f-fridge', type: 'refrigerator', label: 'Fridge', rect: { x: 6.6, y: 1, w: 0.75, h: 0.75 } },
+    { id: 'f-ws', type: 'workstation', label: 'Workstation', rect: { x: 4, y: 3, w: 1.524, h: 0.914 } },
+    { id: 'f-chair', type: 'office-chair', label: 'Office chair', rect: { x: 4.5, y: 4.05, w: 0.55, h: 0.55 } }
+  ] });
+  const content = View.buildContent(THREE, [floor], project, Model, { cutaway: true });
+  try {
+    assert.ok(content.refs.get('furniture\0f-sofa').objects.length >= 4, 'Sofa should have frame, back, arms and seat.');
+    assert.ok(content.refs.get('furniture\0f-tv').objects.length === 2, 'TV should have console and screen.');
+    const slab = content.refs.get('furniture\0f-slab');
+    assert.ok(slab.objects.length >= 12, 'Kitchen slab should render base, granite top, 4-burner stove, chimney, OTG oven and mixer grinder.');
+    assert.ok(slab.objects.some(mesh => mesh.position.y > 1.7), 'Kitchen slab should include overhead chimney duct.');
+    assert.ok(content.refs.get('furniture\0f-fridge').objects.length >= 2, 'Fridge should render body and door seam.');
+    const ws = content.refs.get('furniture\0f-ws');
+    assert.ok(ws.objects.length >= 9, 'Workstation should render 3x5 desk, 4 legs, monitor clamp pole, arm and two screens.');
+    assert.ok(content.refs.get('furniture\0f-chair').objects.length >= 5, 'Office chair should render base, stem, seat and backrest.');
+  } finally { View.disposeObject(content.group); }
+});
+
+test('buildWalkthroughWaypoints sequences Main Entrance -> Living -> Bedroom + Attached Bath -> Kitchen -> Living -> Exit and exposes clickable room legend', () => {
+  const { scene } = fixture();
+  const sample = {
+    ...scene,
+    rooms: [
+      { id: 'ground:living', sourceId: 'living', type: 'living', label: 'Living Room', rect: { x: 1, y: 1, w: 4, h: 3.5 } },
+      { id: 'ground:bed-1', sourceId: 'bed-1', type: 'bedroom', label: 'Bedroom 1', rect: { x: 5, y: 1, w: 3.5, h: 3.5 } },
+      { id: 'ground:bath-1', sourceId: 'bath-1', type: 'bathroom', label: 'Bathroom 1', rect: { x: 5, y: 4.5, w: 2.2, h: 1.8 } },
+      { id: 'ground:kitchen', sourceId: 'kitchen', type: 'kitchen', label: 'Kitchen', rect: { x: 1, y: 4.5, w: 3, h: 2.5 } },
+      { id: 'ground:store', sourceId: 'store', type: 'store', label: 'Store Room', derivedSpace: true, rect: { x: 7.2, y: 4.5, w: 1.3, h: 1.8 } }
+    ],
+    walls: [
+      { id: 'w-front', start: { x: 1, y: 1 }, end: { x: 5, y: 1 }, exterior: true, roomIds: ['ground:living'] },
+      { id: 'w-ensuite', start: { x: 5, y: 4.5 }, end: { x: 7.2, y: 4.5 }, exterior: false, roomIds: ['ground:bed-1', 'ground:bath-1'] }
+    ],
+    openings: [
+      { id: 'd-main', wallId: 'w-front', kind: 'hinged', offsetM: 1.5, widthM: 0.9, roomId: 'ground:living', targetRoomId: null, label: 'AI main entrance' },
+      { id: 'd-ensuite', wallId: 'w-ensuite', kind: 'hinged', offsetM: 0.5, widthM: 0.75, roomId: 'ground:bath-1', targetRoomId: 'ground:bed-1', label: 'Bathroom 1 ensuite access' }
+    ]
+  };
+  const { waypoints, legend } = View.buildWalkthroughWaypoints(sample);
+  assert.deepEqual(
+    waypoints.map(w => w.label),
+    ['Main Entrance', 'Living Room', 'Bedroom 1', 'Bathroom 1 (Attached)', 'Kitchen', 'Living (Return)', 'Exit']
+  );
+  assert.ok(legend.some(item => item.label === 'Store Room'), 'Clickable legend should include Store Room for direct navigation.');
+  assert.ok(waypoints.every(w => Number.isFinite(w.pos.x) && Number.isFinite(w.pos.y) && Number.isFinite(w.pos.z)));
+});

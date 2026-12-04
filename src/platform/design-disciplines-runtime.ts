@@ -14,6 +14,7 @@ export interface DisciplineRuntime extends Window {
   HomePlannerElevationUI: { mount(document: Document): IncumbentController | null }
   HomePlannerFacadeUI: { mount(document: Document): IncumbentController | null }
   HomePlannerDrawingUI: { mount(document: Document): IncumbentController | null }
+  HomePlannerPackageUI: { mount(document: Document): IncumbentController | null }
   HomePlannerElectrical: { mount(host: HTMLElement, planner: unknown, model: unknown): IncumbentController }
   HomePlannerModel: unknown
 }
@@ -45,7 +46,7 @@ export function loadDisciplineRuntime() {
     }
     const runtime = window as unknown as DisciplineRuntime
     for (const key of ['HomePlannerStructureUI', 'HomePlannerServicesUI', 'HomePlannerDrainageUI',
-      'HomePlannerElevationUI', 'HomePlannerFacadeUI', 'HomePlannerDrawingUI', 'HomePlannerElectrical'] as const) {
+      'HomePlannerElevationUI', 'HomePlannerFacadeUI', 'HomePlannerDrawingUI', 'HomePlannerPackageUI', 'HomePlannerElectrical'] as const) {
       if (typeof runtime[key]?.mount !== 'function')
         throw new Error(`${key} is unavailable. Check the classic asset allowlist and retry.`)
     }

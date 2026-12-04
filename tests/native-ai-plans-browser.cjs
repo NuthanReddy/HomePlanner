@@ -35,8 +35,8 @@ async function main({compact=false,bands=false}={}){
     assert(route.request().url().endsWith('/ai-plans/solve'),'Solver generated an unexpected project write.');
     const data=route.request().postDataJSON();
     assert(!JSON.stringify(data).includes('sourceKey'),'Full source identity/project JSON was transmitted to solver.');
-    assert.deepEqual(data.adjacency,[{fromType:'kitchen',toType:'living',relation:'required'},
-      {fromType:'kitchen',toType:'bathroom',relation:'forbidden'}]);
+    assert.deepEqual(data.adjacency,[{fromType:'kitchen',toType:'bathroom',relation:'forbidden'},
+      {fromType:'kitchen',toType:'living',relation:'required'}]);
     assert.equal(data.rooms.find(room=>room.type==='kitchen').requiredEdges.length,2);
     assert(data.rooms.filter(room=>room.type!=='kitchen').every(room=>room.requiredEdges.length===0));
     if(missingRoute)return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({detail:'Not Found'})});
@@ -141,18 +141,20 @@ async function main({compact=false,bands=false}={}){
     assert.equal(await objectives.getByRole('checkbox',{name:'Usable room area',exact:true}).isChecked(),true);
     assert.match(await objectives.innerText(),/not distance to the building centre/);
     await scope.locator('details.ai-adjacency > summary').click();
+    assert.equal(await scope.getByLabel('Adjacency 1 from room type',{exact:true}).inputValue(),'kitchen');
+    assert.equal(await scope.getByLabel('Adjacency 2 from room type',{exact:true}).inputValue(),'pooja');
     await scope.getByLabel('Kitchens',{exact:true}).fill('0');
     await scope.getByRole('button',{name:'Add adjacency constraint',exact:true}).click();
-    const diningOption=scope.getByLabel('Adjacency 1 from room type',{exact:true}).locator('option[value="dining"]');
+    const diningOption=scope.getByLabel('Adjacency 3 from room type',{exact:true}).locator('option[value="dining"]');
     assert.equal(await diningOption.evaluate(option=>option.disabled),true);
     assert.match(await diningOption.textContent(),/count 0; increase above/);
     await scope.getByLabel('Dining',{exact:true}).fill('1');
-    await page.waitForFunction(()=>document.querySelector('[aria-label="Adjacency 1 from room type"] option[value="dining"]')?.disabled===false);
+    await page.waitForFunction(()=>document.querySelector('[aria-label="Adjacency 3 from room type"] option[value="dining"]')?.disabled===false);
     assert.equal(await diningOption.evaluate(option=>option.disabled),false);
     await scope.getByLabel('Dining',{exact:true}).fill('0');
-    assert.notEqual(await scope.getByLabel('Adjacency 1 from room type',{exact:true}).inputValue(),'kitchen',
+    assert.notEqual(await scope.getByLabel('Adjacency 3 from room type',{exact:true}).inputValue(),'kitchen',
       'Adding an optional constraint selected a zero-count kitchen.');
-    await scope.getByRole('button',{name:'Remove adjacency 1',exact:true}).click();
+    await scope.getByRole('button',{name:'Remove adjacency 3',exact:true}).click();
     await scope.getByLabel('Kitchens',{exact:true}).fill('1');
     await scope.getByRole('button',{name:'Add adjacency constraint',exact:true}).click();
     await scope.getByRole('button',{name:'Add adjacency constraint',exact:true}).click();
@@ -160,9 +162,9 @@ async function main({compact=false,bands=false}={}){
     await scope.getByRole('button',{name:'Generate plans',exact:true}).click();
     assert.match(await scope.getByRole('alert').innerText(),/duplicate|conflicting/);
     assert.equal(await page.evaluate(()=>aiPlanner.exportProject()),preflightBefore);
-    await scope.getByRole('button',{name:'Remove adjacency 2',exact:true}).click();
+    await scope.getByRole('button',{name:'Remove adjacency 4',exact:true}).click();
     await scope.getByLabel('Kitchens',{exact:true}).fill('0');
-    assert.match(await scope.getByRole('note').innerText(),/Inactive for this campaign/);
+    assert.match(await scope.getByRole('note').first().innerText(),/Inactive for this campaign/);
     const inactiveBrief=await page.evaluate(async()=>{
       const {loadDesignRuntime}=await import('/src/platform/design-runtime.ts');
       const owner=(await loadDesignRuntime()).Design.getAIPlans(aiPlanner),brief=owner.describe();
@@ -210,6 +212,12 @@ async function main({compact=false,bands=false}={}){
     assert.equal(pending,true,'Fixture did not establish a real numeric Design draft.');
     await scope.getByLabel('Living',{exact:true}).fill('1');
     await scope.getByLabel('Bedrooms',{exact:true}).fill('2');
+    await scope.getByLabel('Bathrooms',{exact:true}).fill('2');
+    await scope.getByLabel('Pooja rooms',{exact:true}).fill('0');
+    if(!expanded){
+      await scope.getByLabel('Lifts',{exact:true}).fill('0');
+      await scope.getByLabel('Staircases',{exact:true}).fill('0');
+    }
     if(expanded){
       await scope.getByLabel('Dining',{exact:true}).fill('1');
       await scope.getByLabel('Lifts',{exact:true}).fill('1');

@@ -13,6 +13,142 @@ const freeze = value => {
   return value;
 };
 
+function walkthroughFixture() {
+  return {
+    floorId: 'ground', headingDeg: 0, floorElevationM: 0,
+    floor: { x: 0, y: 0, w: 8, h: 6 }, building: { x: 0, y: 0, w: 8, h: 6 },
+    rooms: [
+      { id: 'living', type: 'living', rect: { x: 0, y: 0, w: 3.9, h: 6 } },
+      { id: 'bedroom', type: 'bedroom', rect: { x: 4.1, y: 0, w: 3.9, h: 6 } }
+    ],
+    walls: [{ id: 'partition', start: { x: 4, y: 0 }, end: { x: 4, y: 6 },
+      thicknessM: .2, heightM: 3, baseM: 0 }],
+    openings: [{ id: 'door', wallId: 'partition', roomId: 'living', targetRoomId: 'bedroom',
+      kind: 'hinged', offsetM: 4.5, widthM: 1, sillM: 0, heightM: 2.1 }],
+    furniture: [], obstacles: []
+  };
+}
+
+function runWalkGlide(scene, from, to) {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(require.resolve('../planner-3d.js'), 'utf8');
+  const start = source.indexOf('    function startWalkGlide(');
+  const end = source.indexOf('    function scheduleNextTourStop(', start);
+  let frame, time = 0;
+  const samples = [{ time, pos: from }];
+  const walkState = { active: true, playing: false, yaw: 0, pitch: 0, index: 0 };
+  const context = {
+    runtime: { camera: { position: { ...from } } }, walkState, EPS: 1e-7,
+    clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)),
+    bridge: () => ({ getScene: () => scene }),
+    buildWalkNavigation: View.buildWalkNavigation, walkMotion: View.walkMotion,
+    stopWalkAnim() {}, updateWalkHud() {}, message() {},
+    applyWalkPose(pos) { samples.push({ time, pos }); },
+    window: { performance: { now: () => time }, requestAnimationFrame(callback) { frame = callback; return 1; } }
+  };
+  vm.runInNewContext(`${source.slice(start, end)}\nstartWalkGlide(target);`,
+    { ...context, target: { id: 'bedroom', label: 'Bedroom', pos: to, lookAt: { ...to, z: to.z + 1 } } });
+  while (frame && time < 120000) {
+    const callback = frame; frame = null; time += 50; callback(time);
+  }
+  return { samples, walkState };
+}
+
+test('the actual walkthrough glide crosses the partition only through its door at a gentle speed', () => {
+  const scene = walkthroughFixture();
+  const from = View.toThree({ x: 2, y: 1 }, scene, 1.62);
+  const to = View.toThree({ x: 6, y: 1 }, scene, 1.62);
+  const { samples } = runWalkGlide(scene, from, to);
+  assert.ok(samples.length > 1);
+  let maxSpeed = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1], b = samples[i];
+    const distance = Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
+    maxSpeed = Math.max(maxSpeed, distance / ((b.time - a.time) / 1000));
+    if (a.pos.x <= 0 && b.pos.x >= 0 && b.pos.x > a.pos.x) {
+      const t = -a.pos.x / (b.pos.x - a.pos.x);
+      const y = a.pos.z + (b.pos.z - a.pos.z) * t + 3;
+      assert.ok(y > 4.5 && y < 5.5, `crossed a solid wall at y=${y}, not the door`);
+    }
+  }
+  close(samples.at(-1).pos.x, to.x);
+  close(samples.at(-1).pos.z, to.z);
+  assert.ok(maxSpeed <= .81, 'camera speed must stay below 0.8 m/s');
+});
+
+test('door routing follows an intermediate passage and keeps rotated, frozen scenes unchanged', () => {
+  for (const headingDeg of [0, 37, 90, 180, 270]) {
+    const scene = walkthroughFixture();
+    scene.headingDeg = headingDeg;
+    scene.walls.push({ id: 'cross-wall', start: { x: 4, y: 3 }, end: { x: 8, y: 3 },
+      thicknessM: .2, heightM: 3 });
+    scene.openings.push({ id: 'second-door', wallId: 'cross-wall', kind: 'passage',
+      offsetM: 2.5, widthM: 1, sillM: 0, heightM: 3 });
+    freeze(scene);
+    const before = JSON.stringify(scene), nav = View.buildWalkNavigation(scene);
+    const from = View.toThree({ x: 2, y: 1 }, scene, 1.62);
+    const to = View.toThree({ x: 6, y: 1 }, scene, 1.62);
+    const route = nav.route(from, to);
+    assert.equal(route.status, 'ready');
+    assert.ok(route.lengthM > 8, 'must go around both partitions via the passage');
+    route.points.slice(1).forEach((point, i) => assert.ok(nav.canMove(route.points[i], point)));
+    View.buildWalkthroughWaypoints(scene, nav);
+    assert.equal(JSON.stringify(scene), before);
+  }
+});
+
+test('missing doors, windows, unresolved hosts and inadequate openings never become walkthrough shortcuts', () => {
+  for (const patch of [null, { kind: 'window' }, { unresolved: true }, { resolved: false },
+    { sillM: .5 }, { heightM: 1.5 }, { widthM: .3 }]) {
+    const scene = walkthroughFixture();
+    scene.openings = patch === null ? [] : [{ ...scene.openings[0], ...patch }];
+    const from = View.toThree({ x: 2, y: 1 }, scene, 1.62);
+    const to = View.toThree({ x: 6, y: 1 }, scene, 1.62);
+    const nav = View.buildWalkNavigation(scene);
+    assert.equal(nav.route(from, to).status, 'unavailable');
+    assert.equal(nav.canMove(from, to), false);
+    const { samples, walkState } = runWalkGlide(scene, from, to);
+    assert.equal(samples.length, 1, 'unreachable stops must leave the camera where it is');
+    assert.equal(walkState.playing, false);
+  }
+});
+
+test('walkthrough avoids furniture and full service footprints and does not fill empty usable regions', () => {
+  const scene = walkthroughFixture();
+  scene.furniture = [{ id: 'sofa', roomId: 'living', rect: { x: 1.2, y: 2, w: 1.6, h: 1.2 } }];
+  scene.rooms.push({ id: 'lift', type: 'lift', rect: { x: 1, y: 3.5, w: 1, h: 1 },
+    reservationFootprint: { x: .8, y: 3.3, w: 1.4, h: 1.4 } });
+  scene.rooms.push({ id: 'empty', type: 'study', rect: { x: 5, y: 2, w: 1, h: 1 }, usableRegions: [] });
+  freeze(scene);
+  const nav = View.buildWalkNavigation(scene);
+  const from = View.toThree({ x: 2, y: 1 }, scene, 1.62);
+  const to = View.toThree({ x: 3, y: 5 }, scene, 1.62);
+  assert.equal(nav.route(from, to).status, 'ready');
+  assert.equal(nav.canMove(from, to), false, 'direct movement intersects the sofa');
+  assert.equal(nav.freeLocal({ x: .9, y: 3.4 }), false, 'wall-inclusive service footprint is blocked');
+  const { legend } = View.buildWalkthroughWaypoints(scene, nav);
+  assert.ok(!legend.some(item => ['lift', 'empty'].includes(item.stop.roomId)));
+});
+
+test('walkthrough easing keeps turns gentle and every interpolated step on its collision-checked segment', () => {
+  const scene = walkthroughFixture(), nav = View.buildWalkNavigation(scene);
+  const from = View.toThree({ x: 2, y: 1 }, scene, 1.62);
+  const to = View.toThree({ x: 6, y: 1 }, scene, 1.62);
+  const route = nav.route(from, to);
+  const motion = View.walkMotion(route, { ...from, z: from.z - 3 }, { ...to, z: to.z + 1 });
+  let previous = motion.sample(0);
+  for (let time = 10; time < motion.durationMs; time += 10) {
+    const next = motion.sample(time);
+    assert.ok(nav.canMove(previous.pos, next.pos), 'interpolation must not cut across route corners');
+    const yaw = pose => Math.atan2(-(pose.lookAt.x - pose.pos.x), -(pose.lookAt.z - pose.pos.z));
+    const delta = Math.atan2(Math.sin(yaw(next) - yaw(previous)), Math.cos(yaw(next) - yaw(previous)));
+    assert.ok(Math.abs(delta) / .01 < Math.PI / 2 + .01, 'turns must stay below 90 degrees/second');
+    previous = next;
+  }
+  close(motion.sample(motion.durationMs).pos.x, to.x);
+  close(motion.sample(motion.durationMs).lookAt.z, to.z + 1);
+});
+
 test('layer inventory counts authored records without inventing missing geometry or running analysis', () => {
   const project = freeze({ floors: [
     { authored: { structural: [{ id: 'column', heightM: null }], fixtures: [{ id: 'basin' }],
@@ -494,12 +630,12 @@ test('buildWalkthroughWaypoints sequences Main Entrance -> Living -> Bedroom + A
       { id: 'ground:store', sourceId: 'store', type: 'store', label: 'Store Room', derivedSpace: true, rect: { x: 7.2, y: 4.5, w: 1.3, h: 1.8 } }
     ],
     walls: [
-      { id: 'w-front', start: { x: 1, y: 1 }, end: { x: 5, y: 1 }, exterior: true, roomIds: ['ground:living'] },
-      { id: 'w-ensuite', start: { x: 5, y: 4.5 }, end: { x: 7.2, y: 4.5 }, exterior: false, roomIds: ['ground:bed-1', 'ground:bath-1'] }
+      { id: 'w-front', start: { x: 1, y: 1 }, end: { x: 5, y: 1 }, heightM: 3, thicknessM: .2, exterior: true, roomIds: ['ground:living'] },
+      { id: 'w-ensuite', start: { x: 5, y: 4.5 }, end: { x: 7.2, y: 4.5 }, heightM: 3, thicknessM: .1, exterior: false, roomIds: ['ground:bed-1', 'ground:bath-1'] }
     ],
     openings: [
-      { id: 'd-main', wallId: 'w-front', kind: 'hinged', offsetM: 1.5, widthM: 0.9, roomId: 'ground:living', targetRoomId: null, label: 'AI main entrance' },
-      { id: 'd-ensuite', wallId: 'w-ensuite', kind: 'hinged', offsetM: 0.5, widthM: 0.75, roomId: 'ground:bath-1', targetRoomId: 'ground:bed-1', label: 'Bathroom 1 ensuite access' }
+      { id: 'd-main', wallId: 'w-front', kind: 'hinged', offsetM: 1.5, widthM: 0.9, sillM: 0, heightM: 2.1, roomId: 'ground:living', targetRoomId: null, label: 'AI main entrance' },
+      { id: 'd-ensuite', wallId: 'w-ensuite', kind: 'hinged', offsetM: 0.5, widthM: 0.75, sillM: 0, heightM: 2.1, roomId: 'ground:bath-1', targetRoomId: 'ground:bed-1', label: 'Bathroom 1 ensuite access' }
     ]
   };
   const { waypoints, legend } = View.buildWalkthroughWaypoints(sample);

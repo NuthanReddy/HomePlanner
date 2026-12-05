@@ -901,12 +901,208 @@
     }
   }
 
-  function buildWalkthroughWaypoints(scene) {
+  function buildWalkNavigation(scene) {
+    // This is camera navigation over the compiled scene, not an authored wall/access graph.
+    const clearance = 0.18, margin = 0.002, eyeY = finite(scene.floorElevationM) + 1.62;
+    const doors = (scene.openings || []).filter(o => !o.unresolved && o.resolved !== false &&
+      ['hinged', 'sliding', 'passage'].includes(o.kind) && o.sillM <= EPS && o.heightM >= 1.8);
+    const obstacles = [], nodes = [], approaches = [];
+    const frame = scene.coordinateSpace === 'site-local' ? scene.plot : scene.floor;
+    const angle = finite(scene.headingDeg) * Math.PI / 180;
+    const local = p => ({
+      x: p.x * Math.cos(angle) + p.z * Math.sin(angle) + frame.w / 2,
+      y: -p.x * Math.sin(angle) + p.z * Math.cos(angle) + frame.h / 2
+    });
+    const contains = (r, p) => p.x >= r.x - EPS && p.x <= r.x + r.w + EPS &&
+      p.y >= r.y - EPS && p.y <= r.y + r.h + EPS;
+    const inflate = r => ({ x: r.x - clearance, y: r.y - clearance,
+      w: r.w + clearance * 2, h: r.h + clearance * 2 });
+    const floor = validRect(scene.building) ? scene.building : scene.floor;
+    const domain = { x: floor.x + clearance, y: floor.y + clearance,
+      w: floor.w - clearance * 2, h: floor.h - clearance * 2 };
+    for (const wall of scene.walls || []) {
+      if (![wall.heightM, wall.thicknessM].every(Number.isFinite))
+        throw new Error('Walkthrough needs supplied wall heights and thicknesses.');
+      if (!(wall.heightM > 0)) continue;
+      const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
+      const length = Math.hypot(dx, dy);
+      if (length <= EPS) continue;
+      if (Math.abs(dx) > EPS && Math.abs(dy) > EPS)
+        throw new Error('Walkthrough requires the current orthogonal wall geometry.');
+      const ux = dx / length, uy = dy / length, half = finite(wall.thicknessM) / 2;
+      const rect = (a, b, depth = half) => ({
+        x: Math.min(wall.start.x + ux * a, wall.start.x + ux * b) - Math.abs(uy) * depth,
+        y: Math.min(wall.start.y + uy * a, wall.start.y + uy * b) - Math.abs(ux) * depth,
+        w: Math.abs(ux) * (b - a) + Math.abs(uy) * depth * 2,
+        h: Math.abs(uy) * (b - a) + Math.abs(ux) * depth * 2
+      });
+      const openings = (scene.openings || []).filter(o => o.wallId === wall.id);
+      const grid = wallGrid(wall, openings);
+      const spans = [];
+      for (const cell of grid.cells) {
+        if (cell.bottomM < 1.8 && cell.topM > EPS)
+          spans.push([cell.startM, cell.endM]);
+      }
+      // Windows, raised openings and undersized doors are not camera passages,
+      // even when the rendered wall surface has an aperture.
+      for (const opening of openings) {
+        if (!doors.includes(opening) && !opening.unresolved && opening.resolved !== false)
+          spans.push([opening.offsetM, opening.offsetM + opening.widthM]);
+      }
+      const merged = [];
+      for (const span of spans.sort((a, b) => a[0] - b[0])) {
+        const last = merged.at(-1);
+        if (last && span[0] <= last[1] + EPS) last[1] = Math.max(last[1], span[1]);
+        else merged.push([...span]);
+      }
+      for (const [start, end] of merged) obstacles.push(inflate(rect(start, end)));
+      for (const door of doors.filter(o => o.wallId === wall.id)) {
+        const offset = door.offsetM + door.widthM / 2;
+        const center = { x: wall.start.x + ux * offset, y: wall.start.y + uy * offset };
+        const depth = half + clearance + margin;
+        for (const sign of [-1, 1]) nodes.push({
+          x: center.x - uy * depth * sign, y: center.y + ux * depth * sign
+        });
+        if (!door.targetRoomId && door.widthM > clearance * 2) approaches.push(rect(door.offsetM + clearance,
+          door.offsetM + door.widthM - clearance, half + 0.9));
+      }
+    }
+    for (const room of scene.rooms || []) {
+      if (room.reservationFootprint) obstacles.push(inflate(room.reservationFootprint));
+      else if (['lift', 'staircase'].includes(room.type) && validRect(room.rect)) obstacles.push(inflate(room.rect));
+    }
+    for (const item of [...(scene.furniture || []), ...(scene.obstacles || [])]) {
+      if (validRect(item.rect)) obstacles.push(inflate(item.rect));
+    }
+    const free = p => (contains(domain, p) || approaches.some(r => contains(r, p))) &&
+      !obstacles.some(r => contains(r, p));
+    const intersects = (a, b, r) => {
+      let lo = 0, hi = 1;
+      for (const [axis, size] of [['x', 'w'], ['y', 'h']]) {
+        const delta = b[axis] - a[axis];
+        if (Math.abs(delta) < EPS) {
+          if (a[axis] < r[axis] || a[axis] > r[axis] + r[size]) return false;
+        } else {
+          const t1 = (r[axis] - a[axis]) / delta, t2 = (r[axis] + r[size] - a[axis]) / delta;
+          lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+          if (lo > hi) return false;
+        }
+      }
+      return [lo, hi];
+    };
+    const clear = (a, b) => {
+      if (!free(a) || !free(b) || obstacles.some(r => intersects(a, b, r))) return false;
+      const coverage = [domain, ...approaches].map(r => intersects(a, b, r)).filter(Boolean)
+        .sort((x, y) => x[0] - y[0]);
+      let end = 0;
+      for (const [lo, hi] of coverage) {
+        if (lo > end + EPS) return false;
+        end = Math.max(end, hi);
+      }
+      return end >= 1 - EPS;
+    };
+    for (const r of obstacles) for (const x of [r.x - margin, r.x + r.w + margin])
+      for (const y of [r.y - margin, r.y + r.h + margin]) nodes.push({ x, y });
+    const vertices = [...new Map(nodes.filter(free).map(p => [`${p.x},${p.y}`, p])).values()];
+    const links = vertices.map(() => []);
+    for (let i = 0; i < vertices.length; i++) for (let j = i + 1; j < vertices.length; j++) {
+      if (!clear(vertices[i], vertices[j])) continue;
+      const distance = Math.hypot(vertices[i].x - vertices[j].x, vertices[i].y - vertices[j].y);
+      links[i].push([j, distance]); links[j].push([i, distance]);
+    }
+    const route = (from, to) => {
+      const start = local(from), end = local(to);
+      const unavailable = { status: 'unavailable', reason: 'No clear door route to this stop on the active floor.' };
+      if (!free(start) || !free(end)) return unavailable;
+      const points = [start, end, ...vertices], graph = [[], [], ...links.map(list =>
+        list.map(([index, distance]) => [index + 2, distance]))];
+      for (let i = 0; i < 2; i++) for (let j = i + 1; j < points.length; j++) {
+        if (!clear(points[i], points[j])) continue;
+        const distance = Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y);
+        graph[i].push([j, distance]); graph[j].push([i, distance]);
+      }
+      const distances = points.map(() => Infinity), previous = [], visited = new Set();
+      distances[0] = 0;
+      while (visited.size < points.length) {
+        let nearest = -1;
+        for (let i = 0; i < points.length; i++)
+          if (!visited.has(i) && (nearest < 0 || distances[i] < distances[nearest])) nearest = i;
+        if (nearest < 0 || !Number.isFinite(distances[nearest])) return unavailable;
+        if (nearest === 1) break;
+        visited.add(nearest);
+        for (const [next, distance] of graph[nearest]) {
+          if (distances[nearest] + distance < distances[next]) {
+            distances[next] = distances[nearest] + distance; previous[next] = nearest;
+          }
+        }
+      }
+      const path = [];
+      for (let i = 1; i !== undefined; i = previous[i]) path.unshift(toThree(points[i], scene, eyeY));
+      return { status: 'ready', points: path, lengthM: distances[1] };
+    };
+    const stopPoint = (room, preferred) => {
+      const regions = roomFloorRegions(room);
+      const candidates = [preferred, ...regions.flatMap(r => {
+        const inset = clearance + margin;
+        if (r.w <= inset * 2 || r.h <= inset * 2) return [];
+        return [{ x: r.x + r.w / 2, y: r.y + r.h / 2 },
+          ...[r.x + inset, r.x + r.w - inset].flatMap(x =>
+            [r.y + inset, r.y + r.h - inset].map(y => ({ x, y })))];
+      })].filter(p => p && regions.some(r => contains(r, p)) && free(p));
+      return candidates[0] || null;
+    };
+    return { route, stopPoint, canMove: (from, to) => clear(local(from), local(to)), freeLocal: free };
+  }
+
+  function walkMotion(route, fromLook, targetLook) {
+    const phases = [], speed = 0.8, turnMs = 900;
+    const direction = (a, b) => Math.atan2(-(b.x - a.x), -(b.z - a.z));
+    const initial = route.points[0];
+    let yaw = direction(initial, fromLook), time = 0;
+    const add = (duration, a, b, nextYaw, moving) => {
+      const delta = Math.atan2(Math.sin(nextYaw - yaw), Math.cos(nextYaw - yaw));
+      if (!moving) duration = Math.max(duration, Math.abs(delta) * 1500 / (Math.PI / 2));
+      phases.push({ start: time, duration, a, b, yaw, delta, moving });
+      yaw += delta; time += duration;
+    };
+    for (let i = 1; i < route.points.length; i++) {
+      const a = route.points[i - 1], b = route.points[i], nextYaw = direction(a, b);
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length <= EPS) continue;
+      add(turnMs, a, a, nextYaw, false);
+      // Smoothstep peaks at 1.5; use that factor to cap the actual speed.
+      add(Math.max(1200, length * 1500 / speed), a, b, nextYaw, true);
+    }
+    add(1200, route.points.at(-1), route.points.at(-1),
+      direction(route.points.at(-1), targetLook), false);
+    const sample = elapsed => {
+      const phase = phases.find(p => elapsed < p.start + p.duration) || phases.at(-1);
+      const t = clamp((elapsed - phase.start) / phase.duration, 0, 1), eased = t * t * (3 - 2 * t);
+      const pos = {
+        x: phase.a.x + (phase.b.x - phase.a.x) * eased,
+        y: phase.a.y + (phase.b.y - phase.a.y) * eased,
+        z: phase.a.z + (phase.b.z - phase.a.z) * eased
+      };
+      const viewYaw = phase.yaw + phase.delta * eased;
+      const pitch = Math.atan2(targetLook.y - route.points.at(-1).y,
+        Math.max(EPS, Math.hypot(targetLook.x - route.points.at(-1).x, targetLook.z - route.points.at(-1).z)));
+      const initialPitch = Math.atan2(fromLook.y - initial.y,
+        Math.max(EPS, Math.hypot(fromLook.x - initial.x, fromLook.z - initial.z)));
+      const viewPitch = phase === phases[0] ? initialPitch * (1 - eased) :
+        phase === phases.at(-1) ? pitch * eased : 0;
+      return { pos, lookAt: { x: pos.x - Math.sin(viewYaw) * Math.cos(viewPitch),
+        y: pos.y + Math.sin(viewPitch), z: pos.z - Math.cos(viewYaw) * Math.cos(viewPitch) } };
+    };
+    return { durationMs: time, sample };
+  }
+
+  function buildWalkthroughWaypoints(scene, navigation = null) {
     if (!scene || !Array.isArray(scene.rooms) || !scene.rooms.length) return { waypoints: [], legend: [] };
     const eyeY = finite(scene.floorElevationM, 0) + 1.62;
     const wallsById = new Map((scene.walls || []).map(w => [w.id, w]));
-    const rooms = scene.rooms.filter(r => validRect(r.rect));
-    const roomsById = new Map(rooms.map(r => [r.id, r]));
+    navigation ||= buildWalkNavigation(scene);
+    const rooms = scene.rooms.filter(r => validRect(r.rect) && roomFloorRegions(r).length &&
+      !['lift', 'staircase'].includes(r.type));
     const roomColors = {
       living: '#d4a373', dining: '#c9a66b', bedroom: '#8a94c8', bathroom: '#5ca4b8',
       kitchen: '#7cb587', store: '#a68c72', pooja: '#d99b4e', study: '#7c9eb2',
@@ -914,7 +1110,7 @@
     };
     const colorOf = type => roomColors[String(type || '').toLowerCase()] || '#8f9aa6';
     const roomCenter = room => {
-      const regions = roomFloorRegions(room).sort((a, b) => (b.w * b.h) - (a.w * a.h));
+      const regions = [...roomFloorRegions(room)].sort((a, b) => (b.w * b.h) - (a.w * a.h));
       const r = regions[0] || room.rect;
       return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     };
@@ -944,6 +1140,12 @@
       doors.find(o => !o.targetRoomId && (o.roomId === living?.id || o.roomId === corridor?.id)) ||
       doors.find(o => !o.targetRoomId) || null;
     const makeStop = (id, label, roomId, color, posLocal, lookLocal, inTour = true) => {
+      const room = rooms.find(r => r.id === roomId);
+      if (room) posLocal = navigation.stopPoint(room, posLocal);
+      if (!posLocal || !navigation.freeLocal(posLocal)) return {
+        id, label, roomId, color, inTour: false, unavailable: true,
+        reason: 'No unobstructed camera stop is available in the current usable floor space.'
+      };
       const pos = toThree(posLocal, scene, eyeY);
       const lookAt = toThree(lookLocal, scene, eyeY - 0.12);
       if (Math.hypot(lookAt.x - pos.x, lookAt.z - pos.z) < 0.05) {
@@ -955,24 +1157,24 @@
     const eMid = entranceDoor ? doorMid(entranceDoor) : null;
     // Compute exterior/corridor vantage just outside the main entrance looking into Living.
     let entrancePos, entranceLook;
-    if (eMid && living) {
-      const dx = livingCenter.x - eMid.x, dy = livingCenter.y - eMid.y;
+    if (eMid && living && !entranceDoor.targetRoomId) {
+      const dx = eMid.wall.end.x - eMid.wall.start.x, dy = eMid.wall.end.y - eMid.wall.start.y;
       const dist = Math.max(EPS, Math.hypot(dx, dy));
-      const ux = dx / dist, uy = dy / dist;
-      entrancePos = { x: eMid.x - ux * 1.85, y: eMid.y - uy * 1.85 };
+      const sign = (-dy * (livingCenter.x - eMid.x) + dx * (livingCenter.y - eMid.y)) >= 0 ? 1 : -1;
+      entrancePos = { x: eMid.x + dy / dist * sign * 0.65, y: eMid.y - dx / dist * sign * 0.65 };
       entranceLook = livingCenter;
     } else if (corridor && living) {
       entrancePos = roomCenter(corridor);
       entranceLook = livingCenter;
     } else {
-      const f = validRect(scene.floor) ? scene.floor : living.rect;
-      entrancePos = { x: livingCenter.x, y: Math.min(f.y - 1.2, living.rect.y - 1.2) };
+      entrancePos = living ? navigation.stopPoint(living, livingCenter) : null;
       entranceLook = livingCenter;
     }
     const waypoints = [];
     const legend = [];
     const addedLegendRoomIds = new Set();
     const pushStop = (stop, addToLegend = true) => {
+      if (!stop) return;
       const idx = waypoints.length;
       if (stop.inTour) waypoints.push(stop);
       if (addToLegend) {
@@ -981,7 +1183,7 @@
       }
     };
     // 1. Main Entrance
-    pushStop(makeStop('main-entrance', 'Main Entrance', null, '#0f5b78', entrancePos, entranceLook, true), true);
+    pushStop(makeStop('main-entrance', eMid ? 'Main Entrance' : 'Start', null, '#0f5b78', entrancePos, entranceLook, true), true);
     // 2. Living Room (face TV or Sofa if present, else center of home)
     if (living) {
       const livingFurn = furnInRoom(living);
@@ -1068,12 +1270,7 @@
     if (living) {
       pushStop(makeStop('living-return', 'Living (Return)', living.id, colorOf('living'), livingCenter, entrancePos, true), false);
     }
-    const exitPos = eMid && living
-      ? {
-          x: eMid.x - (livingCenter.x - eMid.x) / Math.max(EPS, Math.hypot(livingCenter.x - eMid.x, livingCenter.y - eMid.y)) * 1.75,
-          y: eMid.y - (livingCenter.y - eMid.y) / Math.max(EPS, Math.hypot(livingCenter.x - eMid.x, livingCenter.y - eMid.y)) * 1.75
-        }
-      : entrancePos;
+    const exitPos = entrancePos;
     pushStop(makeStop('exit', 'Exit', null, '#475569', exitPos, livingCenter, true), true);
     return { waypoints, legend };
   }
@@ -1580,10 +1777,17 @@
       if (r.controls) r.controls.target.copy(target);
       requestRender();
     }
-    function startWalkGlide(targetStop, durationMs = 1200, onDone = null) {
+    function startWalkGlide(targetStop, onDone = null) {
       const r = runtime;
       if (!r?.camera || !targetStop) return;
       stopWalkAnim();
+      if (targetStop.unavailable) {
+        walkState.playing = false;
+        walkState.destination = null;
+        message(`${targetStop.label}: ${targetStop.reason}`, true);
+        updateWalkHud();
+        return;
+      }
       const fromPos = { x: r.camera.position.x, y: r.camera.position.y, z: r.camera.position.z };
       const cp = Math.cos(walkState.pitch), sp = Math.sin(walkState.pitch);
       const fromLook = {
@@ -1591,29 +1795,33 @@
         y: fromPos.y + sp * 3,
         z: fromPos.z - Math.cos(walkState.yaw) * cp * 3
       };
+      const navigation = walkState.navigation || buildWalkNavigation(bridge().getScene());
+      const route = navigation.route(fromPos, targetStop.pos);
+      if (route.status !== 'ready') {
+        walkState.playing = false;
+        walkState.destination = null;
+        message(`${targetStop.label}: ${route.reason}`, true);
+        updateWalkHud();
+        return;
+      }
+      const motion = walkMotion(route, fromLook, targetStop.lookAt);
+      walkState.destination = targetStop;
       walkState.currentId = targetStop.id;
       walkState.currentLabel = targetStop.label;
       updateWalkHud();
       const start = window.performance ? window.performance.now() : Date.now();
+      let elapsed = 0, previous = start;
       const step = now => {
         if (!walkState.active || !runtime) { walkState.raf = null; return; }
-        const t = clamp(((now || Date.now()) - start) / Math.max(1, durationMs), 0, 1);
-        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-        const pos = {
-          x: fromPos.x + (targetStop.pos.x - fromPos.x) * e,
-          y: fromPos.y + (targetStop.pos.y - fromPos.y) * e,
-          z: fromPos.z + (targetStop.pos.z - fromPos.z) * e
-        };
-        const look = {
-          x: fromLook.x + (targetStop.lookAt.x - fromLook.x) * e,
-          y: fromLook.y + (targetStop.lookAt.y - fromLook.y) * e,
-          z: fromLook.z + (targetStop.lookAt.z - fromLook.z) * e
-        };
-        applyWalkPose(pos, look);
-        if (t < 1) {
+        // A background tab or slow frame must not jump across several route corners.
+        elapsed += clamp(now - previous, 0, 50); previous = now;
+        const pose = motion.sample(elapsed);
+        applyWalkPose(pose.pos, pose.lookAt);
+        if (elapsed < motion.durationMs) {
           walkState.raf = window.requestAnimationFrame(step);
         } else {
           walkState.raf = null;
+          walkState.destination = null;
           if (typeof onDone === 'function') onDone();
         }
       };
@@ -1621,6 +1829,10 @@
     }
     function scheduleNextTourStop() {
       if (!walkState.active || !walkState.playing || !walkState.waypoints.length) return;
+      if (walkState.destination) {
+        startWalkGlide(walkState.destination, scheduleNextTourStop);
+        return;
+      }
       if (walkState.index >= walkState.waypoints.length - 1) {
         walkState.playing = false;
         updateWalkHud();
@@ -1630,19 +1842,30 @@
       const timerStart = window.performance ? window.performance.now() : Date.now();
       const dwell = now => {
         if (!walkState.active || !walkState.playing) { walkState.raf = null; return; }
-        if (((now || Date.now()) - timerStart) < 750) {
+        if (((now || Date.now()) - timerStart) < 2400) {
           walkState.raf = window.requestAnimationFrame(dwell);
           return;
         }
         walkState.raf = null;
         walkState.index = nextIdx;
-        startWalkGlide(walkState.waypoints[nextIdx], 2100, scheduleNextTourStop);
+        startWalkGlide(walkState.waypoints[nextIdx], scheduleNextTourStop);
       };
       walkState.raf = window.requestAnimationFrame(dwell);
     }
     function refreshWalkthroughData() {
       const activeScene = bridge().getScene();
-      const built = buildWalkthroughWaypoints(activeScene);
+      if (walkState.active) {
+        stopWalkAnim();
+        walkState.playing = false;
+        walkState.destination = null;
+        message('The plan changed. The tour is paused; routes now use the current active floor.');
+      }
+      walkState.navigation = buildWalkNavigation(activeScene);
+      const built = buildWalkthroughWaypoints(activeScene, walkState.navigation);
+      if (walkState.active && !walkState.navigation.canMove(runtime.camera.position, runtime.camera.position)) {
+        exitWalkthrough();
+        message('The plan changed around the camera. Re-enter walkthrough to start on the updated floor.', true);
+      }
       walkState.waypoints = built.waypoints;
       walkState.legend = built.legend;
       walkState.index = clamp(walkState.index, 0, Math.max(0, built.waypoints.length - 1));
@@ -1658,7 +1881,7 @@
           if (!walkState.active) enterWalkthrough({ autoPlay: false });
           walkState.playing = false;
           if (item.tourIndex >= 0) walkState.index = item.tourIndex;
-          startWalkGlide(item.stop, 850);
+          startWalkGlide(item.stop);
           runtime?.canvas?.focus({ preventScroll: true });
         });
         ui['walk-legend'].appendChild(btn);
@@ -1695,7 +1918,7 @@
       walkState.currentLabel = first.label;
       applyWalkPose(first.pos, first.lookAt);
       updateWalkHud();
-      message('Walkthrough active: click Play tour for the guided route (Main Entrance → Living → Bedrooms & Attached Baths → Kitchen → Living → Exit), click any room in the legend, or drag/WASD to explore freely. Scroll or Zoom +/− adjusts camera zoom.');
+      message('Walkthrough active: a gentle door-routed tour with pauses in each room. Door apertures are assumed open; this is camera navigation, not a verified clearance review. Click Play tour or a room in the legend; drag to look or use WASD to move without crossing walls. Scroll or Zoom +/− adjusts camera zoom.');
       if (autoPlay) scheduleNextTourStop();
       r.canvas.focus({ preventScroll: true });
     }
@@ -1704,6 +1927,7 @@
       const wasActive = walkState.active;
       walkState.active = false;
       walkState.playing = false;
+      walkState.destination = null;
       walkState.drag = null;
       ui.walkthrough.setAttribute('aria-pressed', 'false');
       ui['walk-bar'].hidden = true;
@@ -1728,9 +1952,17 @@
       if (!walkState.active || !r?.camera) return;
       walkState.playing = false;
       stopWalkAnim();
+      walkState.destination = null;
       const sy = Math.sin(walkState.yaw), cy = Math.cos(walkState.yaw);
-      r.camera.position.x += (-sy * forward + cy * right);
-      r.camera.position.z += (-cy * forward - sy * right);
+      const from = { x: r.camera.position.x, y: walkState.eyeY, z: r.camera.position.z };
+      const to = { x: from.x - sy * forward + cy * right, y: from.y, z: from.z - cy * forward - sy * right };
+      if (!walkState.navigation?.canMove(from, to)) {
+        message('Movement blocked by a wall or obstacle. Use a door opening.', true);
+        updateWalkHud();
+        return;
+      }
+      r.camera.position.x = to.x;
+      r.camera.position.z = to.z;
       r.camera.position.y = walkState.eyeY;
       walkState.currentLabel = 'Free navigate';
       walkState.currentId = null;
@@ -2086,9 +2318,9 @@
       walkState.playing = !walkState.playing;
       stopWalkAnim();
       if (walkState.playing) {
-        if (walkState.index >= walkState.waypoints.length - 1) {
+        if (!walkState.destination && walkState.index >= walkState.waypoints.length - 1) {
           walkState.index = 0;
-          startWalkGlide(walkState.waypoints[0], 1100, scheduleNextTourStop);
+          startWalkGlide(walkState.waypoints[0], scheduleNextTourStop);
         } else {
           updateWalkHud();
           scheduleNextTourStop();
@@ -2101,13 +2333,13 @@
       if (!walkState.active || !walkState.waypoints.length) return;
       walkState.playing = false;
       walkState.index = (walkState.index - 1 + walkState.waypoints.length) % walkState.waypoints.length;
-      startWalkGlide(walkState.waypoints[walkState.index], 900);
+      startWalkGlide(walkState.waypoints[walkState.index]);
     });
     listen(ui['walk-next'], 'click', () => {
       if (!walkState.active || !walkState.waypoints.length) return;
       walkState.playing = false;
       walkState.index = (walkState.index + 1) % walkState.waypoints.length;
-      startWalkGlide(walkState.waypoints[walkState.index], 900);
+      startWalkGlide(walkState.waypoints[walkState.index]);
     });
     for (const [key, route] of [['structure', 'design/structure'], ['services', 'design/plumbing'],
       ['drainage', 'design/drainage'], ['lightStudy', 'environment/light']]) {
@@ -2135,5 +2367,5 @@
   }
 
   return { THREE_VERSION, PREVIEW, toThree, wallGrid, wallSurfaceData, bedPillows, doorLeaf, layerCounts,
-    buildContent, buildLight, buildWalkthroughWaypoints, currentLight, disposeObject, resolveSun, mount };
+    buildContent, buildLight, buildWalkNavigation, walkMotion, buildWalkthroughWaypoints, currentLight, disposeObject, resolveSun, mount };
 });

@@ -177,10 +177,14 @@ function fixture() {
       id: 'ground:window', wallId: 'ground:wall', kind: 'window',
       offsetM: 2, widthM: 2, sillM: 1, heightM: 1, openFraction: 0
     }
+  };
+}
 
     test('window styles use their saved operating input for distinct sashes without mutating apertures', async () => {
       const THREE = await import('../vendor/three/three.module.min.js');
       const { scene, wall, opening } = fixture();
+      const a = View.toThree(wall.start, scene), b = View.toThree(wall.end, scene);
+      const closedYaw = -Math.atan2(b.z - a.z, b.x - a.x);
       const project = { activeFloorId: 'ground', floors: [{ id: 'ground' }], building: {} };
       for (const windowType of ['casement', 'sealed', 'awning', 'hopper', 'pivot', 'sliding2', 'sliding3', 'louvered']) {
         const supplied = freeze({ ...scene, walls: [wall], openings: [{ ...opening, windowType, openFraction: .5 }] });
@@ -194,7 +198,7 @@ function fixture() {
           if (windowType === 'sealed') close(rotation.x, 0);
           if (windowType === 'awning') close(rotation.x, -Math.PI / 8);
           if (windowType === 'hopper') close(rotation.x, Math.PI / 8);
-          if (windowType === 'casement' || windowType === 'pivot') close(rotation.y, Math.PI / 4);
+          if (windowType === 'casement' || windowType === 'pivot') close(rotation.y, closedYaw + Math.PI / 4);
           if (windowType === 'sliding2' || windowType === 'sliding3')
             assert.notEqual(panes[0].parent.position.z, panes[1].parent.position.z, 'sliding tracks must not z-fight');
           assert.equal(JSON.stringify(supplied), before);
@@ -252,8 +256,6 @@ function fixture() {
       View.disposeObject(content.group);
       assert.ok([...counts.values()].every(count => count === 1));
     });
-  };
-}
 
 function stackedFixture() {
   const { scene, wall, opening } = fixture();

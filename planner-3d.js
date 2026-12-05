@@ -975,7 +975,7 @@
               owner.add(pivot);
               const anchor = toThree(at(offset + (hinge === 'side' ? 0 : span / 2)), scene, bottom +
                 (hinge === 'top' ? tall : hinge === 'bottom' ? 0 : tall / 2));
-              const direction = toThree(at(offset + .1), scene, anchor.y);
+              const direction = toThree(at(offset + (hinge === 'side' ? 0 : span / 2) + .1), scene, anchor.y);
               pivot.position.set(anchor.x, anchor.y, anchor.z);
               pivot.rotation.y = -Math.atan2(direction.z - anchor.z, direction.x - anchor.x);
               pivot.position.add(new THREE.Vector3(Math.sin(pivot.rotation.y), 0, Math.cos(pivot.rotation.y)).multiplyScalar(track));

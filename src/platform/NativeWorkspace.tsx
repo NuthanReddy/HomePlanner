@@ -250,10 +250,13 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
       <WorkspaceAction action="reload" label="Reload server; keep drafts" disabled={busy} onClick={reload}/>
       {hasDraft&&<button disabled={busy} onClick={()=>{if(record){setSite(siteDraft(record.document.site));setCosts(costDraft(record.document.costs));setMaterials(materialsDraft(record.document.materials))}}}>Discard unapplied drafts</button>}
     </div>
-  return <>
+    const siteSections = options?.prohibited_properties_available
+      ? ['Plot', 'Environment', 'Prohibited Properties', 'Regulatory Sources']
+      : ['Plot', 'Environment', 'Regulatory Sources']
+    return <>
     <div hidden={!visible} className="native-workspace">
     <div className="site-workspace-tools">
-      {workspace==='Site'&&<nav className="local-tabs" aria-label="Site sections">{['Plot','Environment','Prohibited Properties','Regulatory Sources'].map(item=><button key={item} aria-current={item===section?'page':undefined} onClick={()=>setSection(item)}>{item}</button>)}</nav>}
+      {workspace==='Site'&&<nav className="local-tabs" aria-label="Site sections">{siteSections.map(item=><button key={item} aria-current={item===section?'page':undefined} onClick={()=>setSection(item)}>{item}</button>)}</nav>}
       {historyControls}
     </div>
     {error&&<p role="alert" className="error">{error}</p>}
@@ -322,7 +325,7 @@ export function NativeWorkspace({id,csrf,workspace,study,cache,planner,onApplied
         </details>
         </section>
       </section>
-      <ProhibitedProperties active={workspace==='Site'&&section==='Prohibited Properties'}/>
+      {options?.prohibited_properties_available && <ProhibitedProperties active={workspace==='Site'&&section==='Prohibited Properties'} csrf={csrf}/>}
       <section hidden={workspace!=='Site'||section!=='Regulatory Sources'}><h2>Regulatory Sources</h2>
         <p>The native calculation preserves a bounded subset of the incumbent rules, not a complete current amendment review. Confirm category, land use, access, fire, parking, widening and approval with the competent authority.</p>
         <ul>{options?.sources.map(source=><li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>

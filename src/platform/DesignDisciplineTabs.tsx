@@ -5,9 +5,19 @@ import { loadDisciplineRuntime, type IncumbentController } from './design-discip
 import './design-disciplines.css'
 import { ReviewWorkbench } from './ReviewWorkbench'
 
+export interface PendingDisciplineSelection {
+  tab: string
+  entityId: string
+  authoredCollection?: string | null
+  kind?: string | null
+  token: number
+}
+
 export interface DesignDisciplineTabsProps {
   planner: PlannerApi | null
   activeTab: string
+  pendingSelection?: PendingDisciplineSelection | null
+  onSelectionApplied?(): void
   onNavigate?: (tab: string) => void
 }
 const tabs = ['structure', 'elevations', 'plumbing', 'drainage', 'electrical', 'review']
@@ -16,7 +26,7 @@ const drawings: Record<string, string> = {
 }
 
 // Keep mounted across routes: incumbent forms own draft parking and shared Undo.
-export function DesignDisciplineTabs({ planner, activeTab, onNavigate }: DesignDisciplineTabsProps) {
+export function DesignDisciplineTabs({ planner, activeTab, pendingSelection, onSelectionApplied, onNavigate }: DesignDisciplineTabsProps) {
   const host = useRef<HTMLDivElement>(null)
   const drawingHost = useRef<HTMLDivElement>(null)
   const mounted = useRef<Record<string, IncumbentController[]>>({})
@@ -109,6 +119,23 @@ export function DesignDisciplineTabs({ planner, activeTab, onNavigate }: DesignD
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }, [planner, runtime, activeTab, attempt])
+
+  useEffect(() => {
+    if (!pendingSelection || pendingSelection.tab !== activeTab) return
+    const controllers = mounted.current[activeTab]
+    if (!controllers?.length) return
+    const { entityId, authoredCollection, kind } = pendingSelection
+    type Selectable = IncumbentController & { select?(...args: unknown[]): void }
+    if (activeTab === 'structure') {
+      ;(controllers[0] as Selectable).select?.(entityId)
+    } else if ((activeTab === 'plumbing' || activeTab === 'drainage') && authoredCollection) {
+      ;(controllers[0] as Selectable).select?.(authoredCollection, entityId)
+    } else if (activeTab === 'elevations') {
+      if (kind === 'obstacle') (controllers[1] as Selectable)?.select?.(entityId)
+      else (controllers[0] as Selectable)?.select?.(entityId)
+    }
+    onSelectionApplied?.()
+  }, [pendingSelection, activeTab, runtime, onSelectionApplied])
 
   const project = planner?.getProject()
   const floor = project?.floors.find(item => item.id === project.activeFloorId)

@@ -30,6 +30,8 @@ export function scopedDocument(host: HTMLElement, planner: PlannerApi, runtime: 
 }
 
 export const scripts = [
+  'vendor/suncalc-2.0.1', 'sun-model', 'sun-exposure', 'building-physics',
+  'planner-airflow-field', 'planner-airflow', 'planner-light',
   'planner-structure', 'planner-services', 'planner-drainage', 'planner-drawing',
   'planner-structure-drawing', 'planner-services-drawing', 'planner-drainage-drawing',
   'planner-elevation', 'planner-drawing-export', 'planner-package', 'planner-structure-ui',

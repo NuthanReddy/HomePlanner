@@ -1,17 +1,23 @@
 """FastAPI router for local Telangana Prohibited Properties lookup and cached report downloads."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
 logger = logging.getLogger("homeplanner.prohibited")
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class ProhibitedDependencyError(Exception):
+    """Raised when optional prohibited-properties Python packages are not installed."""
 
 
 def _load_prohibited_modules():
@@ -41,14 +47,24 @@ def create_prohibited_router(
     metadata_file: Path | None = None,
     report_cache: Path | None = None,
     service: Any = None,
-) -> APIRouter:
-    router = APIRouter(prefix="/api/prohibited", tags=["prohibited-properties"])
+    auth_dep: Callable | None = None,
+) -> tuple[APIRouter, Callable[[], None]]:
+    router_deps = [Depends(auth_dep)] if auth_dep is not None else []
+    router = APIRouter(prefix="/api/prohibited", tags=["prohibited-properties"], dependencies=router_deps)
     ocr_languages = os.environ.get("TESSERACT_LANGUAGES", "eng+tel")
     ocr_command = os.environ.get("TESSERACT_CMD")
     meta_path = metadata_file or ROOT.joinpath("prohibited-properties", "metadata", "all-values.json")
     cache_path = report_cache or ROOT.joinpath("prohibited-properties", "parsed")
     lock = Lock()
-    state: dict[str, Any] = {"mods": None, "service": service, "error": None}
+    state: dict[str, Any] = {"mods": None, "service": service, "owned": service is None, "error": None}
+
+    def shutdown_service() -> None:
+        with lock:
+            svc = state["service"] if state["owned"] else None
+            if state["owned"]:
+                state["service"] = None
+        if svc is not None and hasattr(svc, "shutdown"):
+            svc.shutdown()
 
     def get_mods() -> dict[str, Any]:
         with lock:
@@ -57,7 +73,7 @@ def create_prohibited_router(
             try:
                 mods = _load_prohibited_modules()
             except ImportError as exc:
-                raise RuntimeError(
+                raise ProhibitedDependencyError(
                     f"Prohibited Properties requires optional packages from requirements.txt ({exc.name} is missing)."
                 ) from None
             state["mods"] = mods
@@ -85,6 +101,7 @@ def create_prohibited_router(
                     make_ocr,
                 )
                 state["service"] = svc
+                state["owned"] = True
                 return svc, mods
             except mods["CatalogError"] as exc:
                 state["error"] = str(exc)
@@ -92,8 +109,6 @@ def create_prohibited_router(
                 raise
 
     def handle_error(exc: Exception, mods: dict[str, Any] | None = None) -> JSONResponse:
-        if isinstance(exc, RuntimeError):
-            return JSONResponse({"error": {"code": "dependencies_unavailable", "message": str(exc)}}, status_code=503)
         if mods:
             if isinstance(exc, mods["InputError"]):
                 return JSONResponse({"error": {"code": "invalid_selection", "message": str(exc)}}, status_code=400)
@@ -103,22 +118,24 @@ def create_prohibited_router(
                 return JSONResponse({"error": {"code": "metadata_unavailable", "message": str(exc)}}, status_code=503)
             if isinstance(exc, mods["QueueFullError"]):
                 return JSONResponse({"error": {"code": "queue_full", "message": str(exc)}}, status_code=429)
+        if isinstance(exc, ProhibitedDependencyError):
+            return JSONResponse({"error": {"code": "dependencies_unavailable", "message": str(exc)}}, status_code=503)
         raise exc
 
-    def read_saved(params: dict[str, str]):
-        svc, mods = get_service()
+    def read_saved(svc: Any, mods: dict[str, Any], params: dict[str, str]):
         selected = svc.catalog.select(params)
         if selected.category == "all":
             raise mods["InputError"]("Choose one report category for this operation.")
         saved = svc.store.read(selected, selected.category)
         if saved is None:
             raise HTTPException(404, "This report has not been saved yet. Fetch the selection first.")
-        return svc, mods, saved
+        return saved
 
     @router.get("/options")
     def options():
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             return {
                 **svc.catalog.public(),
@@ -134,6 +151,7 @@ def create_prohibited_router(
     def mandals(request: Request):
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             catalog = svc.catalog
             dist = catalog.district(dict(request.query_params))
@@ -147,6 +165,7 @@ def create_prohibited_router(
     def villages(request: Request):
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             catalog = svc.catalog
             pair = catalog.mandal(dict(request.query_params))
@@ -160,6 +179,7 @@ def create_prohibited_router(
     def sros(request: Request):
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             catalog = svc.catalog
             triple = catalog.village(dict(request.query_params))
@@ -174,6 +194,7 @@ def create_prohibited_router(
     def ocr_status():
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             ocr = svc.ocr_factory()
             try:
@@ -200,24 +221,37 @@ def create_prohibited_router(
     async def search(request: Request):
         if request.headers.get("sec-fetch-site") == "cross-site":
             raise HTTPException(403, "Only same-origin API requests are accepted.")
-        mods = None
+        raw = await request.body()
         try:
-            svc, mods = get_service()
-            data = await request.json()
-            if not isinstance(data, dict):
-                raise mods["InputError"]("Supply a JSON object containing the selected location.")
-            selected = svc.catalog.select(data)
-            result, status = svc.search(selected)
-            return JSONResponse(result, status_code=status)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            return handle_error(exc, mods)
+            data = json.loads(raw) if raw else None
+        except (ValueError, json.JSONDecodeError):
+            return JSONResponse(
+                {"error": {"code": "invalid_selection", "message": "Supply a valid JSON object containing the selected location."}},
+                status_code=400,
+            )
+
+        def _execute():
+            mods = None
+            try:
+                mods = get_mods()
+                svc, mods = get_service()
+                if not isinstance(data, dict):
+                    raise mods["InputError"]("Supply a JSON object containing the selected location.")
+                selected = svc.catalog.select(data)
+                result, status = svc.search(selected)
+                return JSONResponse(result, status_code=status)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                return handle_error(exc, mods)
+
+        return await run_in_threadpool(_execute)
 
     @router.get("/jobs/{job_id}")
     def job(job_id: str):
         mods = None
         try:
+            mods = get_mods()
             svc, mods = get_service()
             result = svc.get_job(job_id)
             if result is None:
@@ -232,7 +266,9 @@ def create_prohibited_router(
     def report(request: Request):
         mods = None
         try:
-            svc, mods, saved = read_saved(dict(request.query_params))
+            mods = get_mods()
+            svc, mods = get_service()
+            saved = read_saved(svc, mods, dict(request.query_params))
             return saved.public(svc.store.root, cached=True)
         except HTTPException:
             raise
@@ -243,8 +279,10 @@ def create_prohibited_router(
     def download(request: Request):
         mods = None
         try:
+            mods = get_mods()
+            svc, mods = get_service()
             params = dict(request.query_params)
-            svc, mods, saved = read_saved(params)
+            saved = read_saved(svc, mods, params)
             file_format = params.get("format", "markdown")
             location = saved.metadata["location"]
             filename = f"{location['village_code']}-{saved.metadata['prohib_type']}-{saved.metadata['category']}"
@@ -274,4 +312,4 @@ def create_prohibited_router(
         except Exception as exc:
             return handle_error(exc, mods)
 
-    return router
+    return router, shutdown_service

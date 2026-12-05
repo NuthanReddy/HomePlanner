@@ -332,16 +332,21 @@
           if (authoredCollection) {
             ref = { kind: authoredKinds[authoredCollection], id: finding.entityId };
             if (authoredCollection === 'structural') {
-              const editor = document?.getElementById('workspaceStructure')?.homePlannerStructure;
-              if (!editor?.select) throw new Error('Structural workbench unavailable. Reload before opening this source.');
-              editor.select(finding.entityId); route = 'design/structure';
+              route = 'design/structure';
+              if (typeof runtime?.HomePlannerWorkspace?.openSource !== 'function') {
+                const editor = document?.getElementById('workspaceStructure')?.homePlannerStructure;
+                if (!editor?.select) throw new Error('Structural workbench unavailable. Reload before opening this source.');
+                editor.select(finding.entityId);
+              }
             } else if (['fixtures', 'serviceNodes', 'serviceRoutes'].includes(authoredCollection)) {
               const drainage = finding.discipline === 'drainage';
-              const editor = document?.getElementById(drainage ? 'workspaceDrainage' : 'workspacePlumbing')
-                ?.[drainage ? 'homePlannerDrainage' : 'homePlannerServices'];
-              if (!editor?.select) throw new Error('Service workbench unavailable. Reload before opening this source.');
-              editor.select(authoredCollection, finding.entityId);
               route = drainage ? 'design/drainage' : 'design/plumbing';
+              if (typeof runtime?.HomePlannerWorkspace?.openSource !== 'function') {
+                const editor = document?.getElementById(drainage ? 'workspaceDrainage' : 'workspacePlumbing')
+                  ?.[drainage ? 'homePlannerDrainage' : 'homePlannerServices'];
+                if (!editor?.select) throw new Error('Service workbench unavailable. Reload before opening this source.');
+                editor.select(authoredCollection, finding.entityId);
+              }
             } else throw new Error(`The ${authoredCollection} source has no routed editor. Its qualified reference is retained; inspect the project JSON rather than selecting a substitute.`);
           }
           const current = bridge.getProject();
@@ -350,9 +355,13 @@
           }
           const savedView = current.documentation?.views?.find(view => view.id === finding.entityId);
           if (!ref && savedView && ['elevation', 'section'].includes(savedView.kind)) {
-            const editor = document?.getElementById('workspaceViews')?.homePlannerViews;
-            if (!editor?.select) throw new Error('Saved-view workbench unavailable. Reload before opening this source.');
-            editor.select(savedView.id); ref = { kind: 'view', id: savedView.id }; route = 'design/elevations';
+            route = 'design/elevations';
+            ref = { kind: 'view', id: savedView.id };
+            if (typeof runtime?.HomePlannerWorkspace?.openSource !== 'function') {
+              const editor = document?.getElementById('workspaceViews')?.homePlannerViews;
+              if (!editor?.select) throw new Error('Saved-view workbench unavailable. Reload before opening this source.');
+              editor.select(savedView.id);
+            }
           }
           const scene = bridge.getScene?.();
           const collections = [['rooms', 'room'], ['walls', 'wall'], ['furniture', 'furniture'], ['openings', 'opening'], ['obstacles', 'obstacle']];
@@ -364,15 +373,21 @@
               if (collection === 'obstacles') {
                 const source = current.obstacles?.find(record => record.id === (entity.sourceId || entity.id));
                 if (source?.facade) {
-                  const editor = document?.getElementById('workspaceFacades')?.homePlannerFacades;
-                  if (!editor?.select) throw new Error('Physical facade workbench unavailable. Reload before opening this source.');
-                  editor.select(source.id); route = 'design/elevations';
+                  route = 'design/elevations';
+                  if (typeof runtime?.HomePlannerWorkspace?.openSource !== 'function') {
+                    const editor = document?.getElementById('workspaceFacades')?.homePlannerFacades;
+                    if (!editor?.select) throw new Error('Physical facade workbench unavailable. Reload before opening this source.');
+                    editor.select(source.id);
+                  }
                 } else {
-                  const edit = [...(document?.querySelectorAll?.('[data-env-obstacle-edit]') || [])]
-                    .find(button => button.dataset.envObstacleEdit === source?.id);
-                  if (!edit) throw new Error('Nearby-obstacle editor unavailable for this exact source. Review Site → Context; no substitute was selected.');
-                  edit.click(); route = 'site/context';
-                  if (document.getElementById('env-obstacle-id')?.value !== source.id) return false;
+                  route = 'site/context';
+                  if (typeof runtime?.HomePlannerWorkspace?.openSource !== 'function') {
+                    const edit = [...(document?.querySelectorAll?.('[data-env-obstacle-edit]') || [])]
+                      .find(button => button.dataset.envObstacleEdit === source?.id);
+                    if (!edit) throw new Error('Nearby-obstacle editor unavailable for this exact source. Review Site → Context; no substitute was selected.');
+                    edit.click();
+                    if (document.getElementById('env-obstacle-id')?.value !== source.id) return false;
+                  }
                 }
               }
               break;
@@ -380,6 +395,20 @@
           }
           if (!ref) throw new Error('Finding object unavailable in the selectable scene. No substitute object was selected.');
           bridge.select(ref);
+          if (typeof runtime?.HomePlannerWorkspace?.openSource === 'function') {
+            const ok = runtime.HomePlannerWorkspace.openSource({
+              route, floorId, entityId: finding.entityId, discipline: finding.discipline,
+              authoredCollection: authoredCollection || null, kind: ref.kind,
+            });
+            if (ok === false) throw new Error('Target workspace could not open this exact source.');
+            state = { ...state, error: '', message: 'Finding object selected on its exact floor.' }; notify(); return true;
+          }
+        } else if (typeof runtime?.HomePlannerWorkspace?.openSource === 'function') {
+          const ok = runtime.HomePlannerWorkspace.openSource({
+            route, floorId, entityId: null, discipline: finding.discipline, authoredCollection: null, kind: null,
+          });
+          if (ok === false) throw new Error('Related workspace could not be opened.');
+          state = { ...state, error: '', message: 'Related workspace opened. This finding has no linked object.' }; notify(); return true;
         }
         runtime?.HomePlannerWorkspace?.navigate?.(route);
         state = { ...state, error: '', message: finding.entityId ? 'Finding object selected on its exact floor.'

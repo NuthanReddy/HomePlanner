@@ -420,6 +420,139 @@
       mesh.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x);
       return mesh;
     };
+    const renderFurnitureItem = (owner, scene, base, item, detail) => {
+      if (!validRect(item.rect)) return;
+      const ref = { kind: 'furniture', id: item.id }, type = String(item.type || '').toLowerCase();
+      const info = detail(item.label || item.type || 'Furniture', 'Furniture height and detailing are assumed preview dimensions.');
+      const r = item.rect;
+      if (type === 'bed') {
+        localBox(owner, scene, r, base + 0.04, 0.22, material(0x837465), ref, info);
+        const inset = { x: r.x + r.w * 0.03, y: r.y + r.h * 0.03, w: r.w * 0.94, h: r.h * 0.94 };
+        localBox(owner, scene, inset, base + 0.26, 0.2, material(0xc0c8d2), ref, info);
+        const pillows = bedPillows(r, item.headLocal), pillowMaterial = material(0xf3eee1);
+        if (!pillows.length) warnings.push(`${item.label || 'Bed'} has no known head direction; no pillows were inferred.`);
+        pillows.forEach(rect => localBox(owner, scene, rect, base + 0.46, 0.09, pillowMaterial, ref, info));
+        if (!pillows.length) pillowMaterial.dispose();
+        return;
+      }
+      if (type === 'sofa') {
+        const seatMat = material(0x637a8c), frameMat = material(0x4b5c6b);
+        localBox(owner, scene, r, base + PREVIEW.finishM, 0.22, frameMat, ref, info);
+        const horiz = r.w >= r.h;
+        const backT = Math.min(0.22, (horiz ? r.h : r.w) * 0.28);
+        const armT = Math.min(0.18, (horiz ? r.w : r.h) * 0.12);
+        if (horiz) {
+          localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: backT }, base + 0.22, 0.56, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x + r.w - armT, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x + armT, y: r.y + backT, w: Math.max(EPS, r.w - 2 * armT), h: Math.max(EPS, r.h - backT) },
+            base + 0.22, 0.22, seatMat, ref, info);
+        } else {
+          localBox(owner, scene, { x: r.x, y: r.y, w: backT, h: r.h }, base + 0.22, 0.56, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x, y: r.y + r.h - armT, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+          localBox(owner, scene, { x: r.x + backT, y: r.y + armT, w: Math.max(EPS, r.w - backT), h: Math.max(EPS, r.h - 2 * armT) },
+            base + 0.22, 0.22, seatMat, ref, info);
+        }
+        return;
+      }
+      if (type === 'tv') {
+        const consoleMat = material(0x6b5644), screenMat = material(0x1b222c, { roughness: 0.25, metalness: 0.2 });
+        localBox(owner, scene, r, base + PREVIEW.finishM, 0.42, consoleMat, ref, info);
+        const horiz = r.w >= r.h;
+        const scr = horiz
+          ? { x: r.x + r.w * 0.08, y: r.y + r.h * 0.38, w: r.w * 0.84, h: Math.max(0.06, r.h * 0.24) }
+          : { x: r.x + r.w * 0.38, y: r.y + r.h * 0.08, w: Math.max(0.06, r.w * 0.24), h: r.h * 0.84 };
+        localBox(owner, scene, scr, base + 0.48, 0.62, screenMat, ref, info);
+        return;
+      }
+      if (/cupboard|wardrobe/.test(type)) {
+        localBox(owner, scene, r, base + PREVIEW.finishM, 0.08, material(0x6d5a46), ref, info);
+        localBox(owner, scene, r, base + PREVIEW.finishM + 0.08, 1.88, material(0xa88f71), ref, info);
+        return;
+      }
+      if (/counter|kitchen|slab/.test(type)) {
+        localBox(owner, scene, r, base + PREVIEW.finishM, 0.82, material(0xc7c2b6), ref, info);
+        localBox(owner, scene, r, base + PREVIEW.finishM + 0.82, 0.06, material(0x3b4147, { roughness: 0.35 }), ref, info);
+        const topY = base + PREVIEW.finishM + 0.88;
+        const horiz = r.w >= r.h;
+        const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
+        const subRect = (t0, t1, d0, d1) => horiz
+          ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
+          : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
+        const darkMetal = material(0x1f252c, { roughness: 0.35, metalness: 0.45 });
+        const steel = material(0xb9c2c9, { roughness: 0.3, metalness: 0.55 });
+        const otgGlass = material(0x27313d, { roughness: 0.2, metalness: 0.3 });
+        localBox(owner, scene, subRect(0.32, 0.64, 0.14, 0.86), topY, 0.045, darkMetal, ref, info);
+        for (const [bt, bd] of [[0.38, 0.28], [0.54, 0.28], [0.38, 0.62], [0.54, 0.62]]) {
+          localBox(owner, scene, subRect(bt, bt + 0.08, bd, bd + 0.16), topY + 0.045, 0.02, steel, ref, info);
+        }
+        localBox(owner, scene, subRect(0.30, 0.66, 0.08, 0.84), base + 1.58, 0.14, steel, ref, info);
+        localBox(owner, scene, subRect(0.41, 0.55, 0.10, 0.50), base + 1.72, Math.max(0.35, scene.wallHeightM - 1.74), steel, ref, info);
+        if (longLen >= 1.1) {
+          localBox(owner, scene, subRect(0.03, 0.17, 0.16, 0.80), topY, 0.30, steel, ref, info);
+          localBox(owner, scene, subRect(0.05, 0.15, 0.78, 0.83), topY + 0.06, 0.18, otgGlass, ref, info);
+          localBox(owner, scene, subRect(0.19, 0.28, 0.20, 0.76), topY, 0.31, darkMetal, ref, info);
+          localBox(owner, scene, subRect(0.21, 0.26, 0.74, 0.82), topY + 0.08, 0.14, steel, ref, info);
+          localBox(owner, scene, subRect(0.67, 0.77, 0.22, 0.76), topY, 0.22, material(0xeef2f6), ref, info);
+          localBox(owner, scene, subRect(0.69, 0.75, 0.28, 0.70), topY + 0.22, 0.05, steel, ref, info);
+          localBox(owner, scene, subRect(0.81, 0.93, 0.28, 0.72), topY, 0.16, material(0xeef2f6), ref, info);
+          localBox(owner, scene, subRect(0.84, 0.90, 0.34, 0.66), topY + 0.16, 0.20, steel, ref, info);
+          localBox(owner, scene, subRect(0.83, 0.91, 0.33, 0.67), topY + 0.36, 0.03, darkMetal, ref, info);
+        }
+        return;
+      }
+      if (/refrigerator|fridge/.test(type)) {
+        const bodyMat = material(0xbcc4cc, { roughness: 0.28, metalness: 0.45 });
+        const seamMat = material(0x47525e, { roughness: 0.4, metalness: 0.4 });
+        localBox(owner, scene, r, base + PREVIEW.finishM, 1.80, bodyMat, ref, info);
+        localBox(owner, scene, { x: r.x - 0.005, y: r.y - 0.005, w: r.w + 0.01, h: r.h + 0.01 }, base + 1.24, 0.02, seamMat, ref, info);
+        return;
+      }
+      if (type === 'workstation') {
+        const topMat = material(0x9a7b5c), legMat = material(0x2f3742, { roughness: 0.4, metalness: 0.45 });
+        const screenMat = material(0x161c24, { roughness: 0.2, metalness: 0.25 });
+        localBox(owner, scene, r, base + 0.72, 0.05, topMat, ref, info);
+        const leg = Math.min(0.06, r.w * 0.08, r.h * 0.08);
+        for (const [lx, ly] of [[r.x + 0.03, r.y + 0.03], [r.x + r.w - leg - 0.03, r.y + 0.03],
+          [r.x + 0.03, r.y + r.h - leg - 0.03], [r.x + r.w - leg - 0.03, r.y + r.h - leg - 0.03]]) {
+          localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
+        }
+        const horiz = r.w >= r.h;
+        const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
+        const subRect = (t0, t1, d0, d1) => horiz
+          ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
+          : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
+        localBox(owner, scene, subRect(0.47, 0.53, 0.08, 0.16), base + 0.77, 0.42, legMat, ref, info);
+        localBox(owner, scene, subRect(0.22, 0.78, 0.12, 0.22), base + 1.04, 0.04, legMat, ref, info);
+        localBox(owner, scene, subRect(0.08, 0.47, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
+        localBox(owner, scene, subRect(0.53, 0.92, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
+        return;
+      }
+      if (type === 'office-chair') {
+        const metalMat = material(0x2f3742, { roughness: 0.4, metalness: 0.5 });
+        const cushionMat = material(0x3a4856);
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const stem = Math.min(0.08, r.w * 0.2, r.h * 0.2);
+        localBox(owner, scene, { x: r.x + r.w * 0.1, y: cy - stem / 2, w: r.w * 0.8, h: stem }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
+        localBox(owner, scene, { x: cx - stem / 2, y: r.y + r.h * 0.1, w: stem, h: r.h * 0.8 }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
+        localBox(owner, scene, { x: cx - stem / 2, y: cy - stem / 2, w: stem, h: stem }, base + 0.06, 0.38, metalMat, ref, info);
+        localBox(owner, scene, { x: r.x + r.w * 0.12, y: r.y + r.h * 0.12, w: r.w * 0.76, h: r.h * 0.76 }, base + 0.44, 0.07, cushionMat, ref, info);
+        localBox(owner, scene, { x: r.x + r.w * 0.14, y: r.y + r.h * 0.76, w: r.w * 0.72, h: Math.max(0.07, r.h * 0.14) }, base + 0.51, 0.48, cushionMat, ref, info);
+        return;
+      }
+      if (/dining|table/.test(type)) {
+        const topMat = material(0x8c6d51), legMat = material(0x654c38);
+        localBox(owner, scene, r, base + 0.72, 0.06, topMat, ref, info);
+        const leg = Math.min(0.08, r.w * 0.12, r.h * 0.12);
+        for (const [lx, ly] of [[r.x, r.y], [r.x + r.w - leg, r.y], [r.x, r.y + r.h - leg], [r.x + r.w - leg, r.y + r.h - leg]]) {
+          localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
+        }
+        return;
+      }
+      const height = /sink|basin/.test(type) ? 0.88 : /desk/.test(type) ? 0.75 : /chair|toilet|wc/.test(type) ? 0.48 : 0.6;
+      localBox(owner, scene, r, base + PREVIEW.finishM, height, material(0x9aa6a4), ref, info);
+    };
     try {
       const groundScene = validScenes.reduce((a, b) => a.floorElevationM < b.floorElevationM ? a : b);
       const plot = groundScene.coordinateSpace === 'site-local' ? groundScene.plot : groundScene.floor;
@@ -601,132 +734,7 @@
           }
         }
         for (const item of scene.furniture || []) {
-          if (!validRect(item.rect)) continue;
-          const ref = { kind: 'furniture', id: item.id }, type = String(item.type || '').toLowerCase();
-          const info = detail(item.label || item.type || 'Furniture', 'Furniture height and detailing are assumed preview dimensions.');
-          const r = item.rect;
-          if (type === 'bed') {
-            localBox(owner, scene, r, base + 0.04, 0.22, material(0x837465), ref, info);
-            const inset = { x: r.x + r.w * 0.03, y: r.y + r.h * 0.03, w: r.w * 0.94, h: r.h * 0.94 };
-            localBox(owner, scene, inset, base + 0.26, 0.2, material(0xc0c8d2), ref, info);
-            const pillows = bedPillows(r, item.headLocal), pillowMaterial = material(0xf3eee1);
-            if (!pillows.length) warnings.push(`${item.label || 'Bed'} has no known head direction; no pillows were inferred.`);
-            pillows.forEach(rect => localBox(owner, scene, rect, base + 0.46, 0.09, pillowMaterial, ref, info));
-            if (!pillows.length) pillowMaterial.dispose();
-          } else if (type === 'sofa') {
-            const seatMat = material(0x637a8c), frameMat = material(0x4b5c6b);
-            localBox(owner, scene, r, base + PREVIEW.finishM, 0.22, frameMat, ref, info);
-            const horiz = r.w >= r.h;
-            const backT = Math.min(0.22, (horiz ? r.h : r.w) * 0.28);
-            const armT = Math.min(0.18, (horiz ? r.w : r.h) * 0.12);
-            if (horiz) {
-              localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: backT }, base + 0.22, 0.56, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x + r.w - armT, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x + armT, y: r.y + backT, w: Math.max(EPS, r.w - 2 * armT), h: Math.max(EPS, r.h - backT) },
-                base + 0.22, 0.22, seatMat, ref, info);
-            } else {
-              localBox(owner, scene, { x: r.x, y: r.y, w: backT, h: r.h }, base + 0.22, 0.56, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x, y: r.y + r.h - armT, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
-              localBox(owner, scene, { x: r.x + backT, y: r.y + armT, w: Math.max(EPS, r.w - backT), h: Math.max(EPS, r.h - 2 * armT) },
-                base + 0.22, 0.22, seatMat, ref, info);
-            }
-          } else if (type === 'tv') {
-            const consoleMat = material(0x6b5644), screenMat = material(0x1b222c, { roughness: 0.25, metalness: 0.2 });
-            localBox(owner, scene, r, base + PREVIEW.finishM, 0.42, consoleMat, ref, info);
-            const horiz = r.w >= r.h;
-            const scr = horiz
-              ? { x: r.x + r.w * 0.08, y: r.y + r.h * 0.38, w: r.w * 0.84, h: Math.max(0.06, r.h * 0.24) }
-              : { x: r.x + r.w * 0.38, y: r.y + r.h * 0.08, w: Math.max(0.06, r.w * 0.24), h: r.h * 0.84 };
-            localBox(owner, scene, scr, base + 0.48, 0.62, screenMat, ref, info);
-          } else if (/cupboard|wardrobe/.test(type)) {
-            localBox(owner, scene, r, base + PREVIEW.finishM, 0.08, material(0x6d5a46), ref, info);
-            localBox(owner, scene, r, base + PREVIEW.finishM + 0.08, 1.88, material(0xa88f71), ref, info);
-          } else if (/counter|kitchen|slab/.test(type)) {
-            localBox(owner, scene, r, base + PREVIEW.finishM, 0.82, material(0xc7c2b6), ref, info);
-            localBox(owner, scene, r, base + PREVIEW.finishM + 0.82, 0.06, material(0x3b4147, { roughness: 0.35 }), ref, info);
-            // Countertop kitchen appliances: 4-burner stove + overhead chimney + OTG oven + mixer grinder.
-            const topY = base + PREVIEW.finishM + 0.88;
-            const horiz = r.w >= r.h;
-            const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
-            const subRect = (t0, t1, d0, d1) => horiz
-              ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
-              : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
-            const darkMetal = material(0x1f252c, { roughness: 0.35, metalness: 0.45 });
-            const steel = material(0xb9c2c9, { roughness: 0.3, metalness: 0.55 });
-            const otgGlass = material(0x27313d, { roughness: 0.2, metalness: 0.3 });
-            // Stove hob + 4 burner grates
-            localBox(owner, scene, subRect(0.32, 0.64, 0.14, 0.86), topY, 0.045, darkMetal, ref, info);
-            for (const [bt, bd] of [[0.38, 0.28], [0.54, 0.28], [0.38, 0.62], [0.54, 0.62]]) {
-              localBox(owner, scene, subRect(bt, bt + 0.08, bd, bd + 0.16), topY + 0.045, 0.02, steel, ref, info);
-            }
-            // Overhead chimney hood + stainless vertical duct
-            localBox(owner, scene, subRect(0.30, 0.66, 0.08, 0.84), base + 1.58, 0.14, steel, ref, info);
-            localBox(owner, scene, subRect(0.41, 0.55, 0.10, 0.50), base + 1.72, Math.max(0.35, scene.wallHeightM - 1.74), steel, ref, info);
-            // OTG oven on one side of the slab
-            if (longLen >= 1.1) {
-              localBox(owner, scene, subRect(0.03, 0.17, 0.16, 0.80), topY, 0.30, steel, ref, info);
-              localBox(owner, scene, subRect(0.05, 0.15, 0.78, 0.83), topY + 0.06, 0.18, otgGlass, ref, info);
-              // Air fryer beside OTG
-              localBox(owner, scene, subRect(0.19, 0.28, 0.20, 0.76), topY, 0.31, darkMetal, ref, info);
-              localBox(owner, scene, subRect(0.21, 0.26, 0.74, 0.82), topY + 0.08, 0.14, steel, ref, info);
-            }
-            // Rice cooker + Mixer grinder on the opposite side of the slab
-            if (longLen >= 1.1) {
-              localBox(owner, scene, subRect(0.67, 0.77, 0.22, 0.76), topY, 0.22, material(0xeef2f6), ref, info);
-              localBox(owner, scene, subRect(0.69, 0.75, 0.28, 0.70), topY + 0.22, 0.05, steel, ref, info);
-              localBox(owner, scene, subRect(0.81, 0.93, 0.28, 0.72), topY, 0.16, material(0xeef2f6), ref, info);
-              localBox(owner, scene, subRect(0.84, 0.90, 0.34, 0.66), topY + 0.16, 0.20, steel, ref, info);
-              localBox(owner, scene, subRect(0.83, 0.91, 0.33, 0.67), topY + 0.36, 0.03, darkMetal, ref, info);
-            }
-          } else if (/refrigerator|fridge/.test(type)) {
-            const bodyMat = material(0xbcc4cc, { roughness: 0.28, metalness: 0.45 });
-            const seamMat = material(0x47525e, { roughness: 0.4, metalness: 0.4 });
-            localBox(owner, scene, r, base + PREVIEW.finishM, 1.80, bodyMat, ref, info);
-            localBox(owner, scene, { x: r.x - 0.005, y: r.y - 0.005, w: r.w + 0.01, h: r.h + 0.01 }, base + 1.24, 0.02, seamMat, ref, info);
-          } else if (type === 'workstation') {
-            // 3x5 ft desk + dual arm-mounted monitors
-            const topMat = material(0x9a7b5c), legMat = material(0x2f3742, { roughness: 0.4, metalness: 0.45 });
-            const screenMat = material(0x161c24, { roughness: 0.2, metalness: 0.25 });
-            localBox(owner, scene, r, base + 0.72, 0.05, topMat, ref, info);
-            const leg = Math.min(0.06, r.w * 0.08, r.h * 0.08);
-            for (const [lx, ly] of [[r.x + 0.03, r.y + 0.03], [r.x + r.w - leg - 0.03, r.y + 0.03],
-              [r.x + 0.03, r.y + r.h - leg - 0.03], [r.x + r.w - leg - 0.03, r.y + r.h - leg - 0.03]]) {
-              localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
-            }
-            const horiz = r.w >= r.h;
-            const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
-            const subRect = (t0, t1, d0, d1) => horiz
-              ? { x: r.x + longLen * t0, y: r.y + depth * d0, w: Math.max(EPS, longLen * (t1 - t0)), h: Math.max(EPS, depth * (d1 - d0)) }
-              : { x: r.x + depth * d0, y: r.y + longLen * t0, w: Math.max(EPS, depth * (d1 - d0)), h: Math.max(EPS, longLen * (t1 - t0)) };
-            // Monitor clamp pole + dual articulated arms + two side-by-side widescreen displays
-            localBox(owner, scene, subRect(0.47, 0.53, 0.08, 0.16), base + 0.77, 0.42, legMat, ref, info);
-            localBox(owner, scene, subRect(0.22, 0.78, 0.12, 0.22), base + 1.04, 0.04, legMat, ref, info);
-            localBox(owner, scene, subRect(0.08, 0.47, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
-            localBox(owner, scene, subRect(0.53, 0.92, 0.16, 0.23), base + 0.92, 0.34, screenMat, ref, info);
-          } else if (type === 'office-chair') {
-            const metalMat = material(0x2f3742, { roughness: 0.4, metalness: 0.5 });
-            const cushionMat = material(0x3a4856);
-            const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-            const stem = Math.min(0.08, r.w * 0.2, r.h * 0.2);
-            localBox(owner, scene, { x: r.x + r.w * 0.1, y: cy - stem / 2, w: r.w * 0.8, h: stem }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
-            localBox(owner, scene, { x: cx - stem / 2, y: r.y + r.h * 0.1, w: stem, h: r.h * 0.8 }, base + PREVIEW.finishM, 0.06, metalMat, ref, info);
-            localBox(owner, scene, { x: cx - stem / 2, y: cy - stem / 2, w: stem, h: stem }, base + 0.06, 0.38, metalMat, ref, info);
-            localBox(owner, scene, { x: r.x + r.w * 0.12, y: r.y + r.h * 0.12, w: r.w * 0.76, h: r.h * 0.76 }, base + 0.44, 0.07, cushionMat, ref, info);
-            localBox(owner, scene, { x: r.x + r.w * 0.14, y: r.y + r.h * 0.76, w: r.w * 0.72, h: Math.max(0.07, r.h * 0.14) }, base + 0.51, 0.48, cushionMat, ref, info);
-          } else if (/dining|table/.test(type)) {
-            const topMat = material(0x8c6d51), legMat = material(0x654c38);
-            localBox(owner, scene, r, base + 0.72, 0.06, topMat, ref, info);
-            const leg = Math.min(0.08, r.w * 0.12, r.h * 0.12);
-            for (const [lx, ly] of [[r.x, r.y], [r.x + r.w - leg, r.y], [r.x, r.y + r.h - leg], [r.x + r.w - leg, r.y + r.h - leg]]) {
-              localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
-            }
-          } else {
-            const height = /fridge/.test(type) ? 1.9 : /sink|basin/.test(type) ? 0.88 :
-              /desk/.test(type) ? 0.75 : /chair|toilet|wc/.test(type) ? 0.48 : 0.6;
-            localBox(owner, scene, r, base + PREVIEW.finishM, height, material(0x9aa6a4), ref, info);
-          }
+          renderFurnitureItem(owner, scene, base, item, detail);
         }
         for (const obstacle of scene.obstacles || []) {
           if (!validRect(obstacle) || !Number.isFinite(obstacle.heightM) || obstacle.heightM <= 0 ||
@@ -1516,7 +1524,9 @@
       }
     }
     const WALK_REF_FOV = 48;
-    const WALK_DEFAULT_FOV = 96; // 0.5x wide-angle architectural interior view by default
+    const walkZoomOf = fov => Math.tan(WALK_REF_FOV * Math.PI / 360) / Math.tan(clamp(fov, 10, 140) * Math.PI / 360);
+    // Exact pinhole 0.5x magnification (~83.37 deg vertical FOV relative to 48 deg reference)
+    const WALK_DEFAULT_FOV = 2 * Math.atan(2 * Math.tan(WALK_REF_FOV * Math.PI / 360)) * 180 / Math.PI;
     const walkState = {
       active: false, playing: false, index: 0, waypoints: [], legend: [],
       yaw: 0, pitch: 0, eyeY: 1.62, fov: WALK_DEFAULT_FOV,
@@ -1536,7 +1546,7 @@
       const label = walkState.currentLabel || stop?.label || 'Free navigate';
       const stepText = walkState.waypoints.length ? ` (${walkState.index + 1}/${walkState.waypoints.length})` : '';
       ui['walk-stop'].textContent = `${label}${walkState.playing ? stepText : ''}`;
-      ui['walk-zoom'].textContent = `Zoom ${(WALK_REF_FOV / Math.max(10, walkState.fov)).toFixed(1)}×`;
+      ui['walk-zoom'].textContent = `Zoom ${walkZoomOf(walkState.fov).toFixed(1)}×`;
       for (const btn of ui['walk-legend'].querySelectorAll('button[data-walk-id]')) {
         const active = btn.dataset.walkId === walkState.currentId;
         btn.setAttribute('aria-current', active ? 'location' : 'false');
@@ -1731,7 +1741,7 @@
       const r = runtime;
       if (!r) return;
       if (walkState.active) {
-        walkState.fov = clamp(walkState.fov * factor, 24, 108);
+        walkState.fov = clamp(walkState.fov * factor, 24, 98);
         applyWalkAngles();
         updateWalkHud();
         return;

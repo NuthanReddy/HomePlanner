@@ -5,14 +5,16 @@
     'Services', 'ServicesDrawing', 'Drainage', 'DrainageDrawing', 'Airflow', 'Light'];
   const files = ['model', 'features', 'drawing', 'elevation', 'structure', 'structure-drawing',
     'services', 'services-drawing', 'drainage', 'drainage-drawing', 'airflow', 'light'];
-  const api = factory(...names.map((name, i) => common ? require('./planner-' + files[i] + '.js') : root['HomePlanner' + name]));
+  const api = factory(root, ...names.map((name, i) => common ? require('./planner-' + files[i] + '.js') : root['HomePlanner' + name]));
   if (common) module.exports = api;
   else root.HomePlannerPackage = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (
-  Model, Features, Drawing, Elevation, Structure, StructureDrawing, Services, ServicesDrawing,
+  root, Model, Features, Drawing, Elevation, Structure, StructureDrawing, Services, ServicesDrawing,
   Drainage, DrainageDrawing, Airflow, Light
 ) {
   'use strict';
+  const resolveAirflow = () => Airflow || root?.HomePlannerAirflow;
+  const resolveLight = () => Light || root?.HomePlannerLight;
   const MAX_PAGES = 100, INK = '#263238';
   const copy = value => JSON.parse(JSON.stringify(value));
   const fail = message => { throw new Error('Coordinated package: ' + message); };
@@ -48,8 +50,9 @@
     return result.length ? result : ['(empty)'];
   }
   function build(drawingScene, settings = defaults(), options = {}) {
+    const curAirflow = resolveAirflow(), curLight = resolveLight();
     if (![Model, Features, Drawing, Elevation, Structure, StructureDrawing, Services, ServicesDrawing,
-      Drainage, DrainageDrawing, Airflow, Light].every(Boolean)) fail('Load all shared drawing and analysis modules first.');
+      Drainage, DrainageDrawing, curAirflow, curLight].every(Boolean)) fail('Load all shared drawing and analysis modules first.');
     const config = normalizeSettings(settings);
     Model.assertJSON(drawingScene);
     const scene = copy(drawingScene);
@@ -265,7 +268,7 @@
       ...(electrical.length ? electrical.map(row => JSON.stringify(row)) : ['No electrical connection intent records supplied.'])
     ]));
     function evidence(kind, result) {
-      const engine = kind === 'airflow' ? Airflow : Light;
+      const engine = kind === 'airflow' ? curAirflow : curLight;
       const inventory = engine.discover(scene);
       let reason = null, original = null;
       try {
@@ -294,7 +297,7 @@
               throw new Error('stale or malformed physical inventory: ' + key);
           }
           if (air) {
-            const draft = Airflow.normalizeScenario(original.scenario);
+            const draft = curAirflow.normalizeScenario(original.scenario);
             if (p.scenarioFingerprint !== Model.stableStringify(draft) ||
               p.inputFingerprint !== Model.stableStringify({ version: 1, physicalFingerprint: physical, scenarioFingerprint: p.scenarioFingerprint }))
               throw new Error('malformed airflow configuration fingerprint');
@@ -315,7 +318,7 @@
                 !Number.isFinite(f.m3s) || f.numericalStatus !== 'converged'))
               throw new Error('malformed converged airflow metrics');
           } else {
-            const normalized = Light.normalizeConfig(original.config);
+            const normalized = curLight.normalizeConfig(original.config);
             if (!Array.isArray(original.sensors) || !Array.isArray(original.sky?.sensorResults) ||
               !Array.isArray(original.direct?.sensorResults)) throw new Error('malformed light result arrays');
             if (p.physicalFingerprint !== Model.stableStringify({ scene: physical, neighborBoxes: normalized.neighborBoxes || [] }) ||
@@ -335,7 +338,7 @@
               throw new Error('malformed disabled direct light evidence');
             if (original.complete !== (original.context.status === 'known-supplied-model' && (!directEnabled || original.direct.complete)) ||
               (original.status === 'complete') !== original.complete) throw new Error('malformed light completeness');
-            const prepared = Light.createStudy(scene, normalized).getResult();
+            const prepared = curLight.createStudy(scene, normalized).getResult();
             if (prepared.status === 'blocked') throw new Error('malformed light configuration: current inputs are blocked');
             if (Model.stableStringify(original.sensors) !== Model.stableStringify(prepared.sensors))
               throw new Error('malformed light sensor physical grid');

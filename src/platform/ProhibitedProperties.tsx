@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 declare global {
   interface Window {
-    ProhibitedProperties?: { mount(): void }
+    ProhibitedProperties?: { mount(options?: { host?: HTMLElement; csrf?: string }): (() => void) | void }
   }
 }
 
@@ -24,6 +24,7 @@ function loadProhibitedAssets(): Promise<void> {
         const script = document.createElement('script')
         script.src = new URL('prohibited-properties.js', base).href
         script.dataset.prohibitedAsset = 'js'
+        script.setAttribute('data-homeplanner-manual', '')
         script.onload = () => resolve()
         script.onerror = () => {
           script.remove()
@@ -39,7 +40,7 @@ function loadProhibitedAssets(): Promise<void> {
   return prohibitedAssetPromise
 }
 
-export function ProhibitedProperties({ active }: { active: boolean }) {
+export function ProhibitedProperties({ active, csrf }: { active: boolean; csrf?: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(active)
   const [error, setError] = useState('')
@@ -52,17 +53,23 @@ export function ProhibitedProperties({ active }: { active: boolean }) {
   useEffect(() => {
     if (!opened || !host.current) return
     let cancelled = false
+    let dispose: (() => void) | undefined
+    const target = host.current
     setError('')
     loadProhibitedAssets()
       .then(() => {
         if (cancelled) return
-        window.ProhibitedProperties?.mount()
+        const cleanup = window.ProhibitedProperties?.mount({ host: target, csrf })
+        if (typeof cleanup === 'function') dispose = cleanup
       })
       .catch(cause => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
       })
-    return () => { cancelled = true }
-  }, [opened, attempt])
+    return () => {
+      cancelled = true
+      dispose?.()
+    }
+  }, [opened, attempt, csrf])
 
   return (
     <section hidden={!active} aria-label="Prohibited Properties">

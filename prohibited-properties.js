@@ -4,8 +4,11 @@
   if(typeof module==='object'&&module.exports)module.exports=api;
   else{
     root.ProhibitedProperties=api;
-    if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',api.mount,{once:true});
-    else api.mount();
+    const manual=Boolean(root.document?.currentScript?.hasAttribute?.('data-homeplanner-manual'));
+    if(!manual){
+      if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',()=>api.mount(),{once:true});
+      else api.mount();
+    }
   }
 })(globalThis,function(root){
   'use strict';
@@ -38,10 +41,11 @@
     return `${report.cached?'Saved':'Fetched'} - ${STATUS[report.status]||'Unknown state'}`;
   }
 
-  function mount(){
+  function mount(options = {}){
     const document=root.document;
-    const host=document.getElementById('prohibitedWorkspace');
-    if(!host||host.dataset.mounted)return;
+    const host=options?.host||document.getElementById('prohibitedWorkspace');
+    if(!host||host.dataset.mounted)return ()=>{};
+    const csrfToken=typeof options?.csrf==='string'?options.csrf:'';
     host.dataset.mounted='true';
     host.innerHTML=`
       <!--
@@ -143,9 +147,9 @@
         </div>
       </section>`;
 
-    const $=id=>document.getElementById(id);
+    const $=id=>host.querySelector('#'+id);
     const state={
-      initialized:false,booting:null,locationEpoch:0,searchEpoch:0,pollTimer:null,
+      disposed:false,initialized:false,booting:null,locationEpoch:0,searchEpoch:0,pollTimer:null,
       busy:false,sroRequired:false,locationReady:false,reports:[],result:null,activeCategory:null,
       tableIndex:0,page:0,mode:'table',documentLoaded:false,controllers:new Set()
     };
@@ -185,14 +189,31 @@
       return state.locationEpoch;
     }
     async function request(path,options={}){
-      const response=await root.fetch(`${API}${path}`,options);
-      let body;
-      try{body=await response.json();}
-      catch(error){
-        throw new Error('The Flask API is unavailable. Start HomePlanner with .venv\\\\Scripts\\\\python.exe app.py and open its localhost URL.');
+      const controller=new root.AbortController();
+      state.controllers.add(controller);
+      const signal=options.signal;
+      const forwardAbort=()=>controller.abort();
+      if(signal){
+        if(signal.aborted)controller.abort();
+        else signal.addEventListener('abort',forwardAbort,{once:true});
       }
-      if(!response.ok)throw new Error(body.error?.message||body.message||`Request failed (${response.status}).`);
-      return body;
+      const headers={...(options.headers||{})};
+      if(csrfToken&&options.method&&options.method.toUpperCase()!=='GET'&&options.method.toUpperCase()!=='HEAD'){
+        headers['x-csrf-token']=csrfToken;
+      }
+      try{
+        const response=await root.fetch(`${API}${path}`,{...options,headers,signal:controller.signal});
+        let body;
+        try{body=await response.json();}
+        catch(error){
+          throw new Error('The local lookup API is unavailable. Start HomePlanner and sign in first.');
+        }
+        if(!response.ok)throw new Error(body.error?.message||body.detail||body.message||`Request failed (${response.status}).`);
+        return body;
+      }finally{
+        if(signal)signal.removeEventListener('abort',forwardAbort);
+        state.controllers.delete(controller);
+      }
     }
     async function locationRequest(path,epoch){
       const controller=new root.AbortController();
@@ -208,10 +229,9 @@
       });
     }
     function reportLocationError(error,epoch){
-      if(error.name!=='AbortError'&&epoch===state.locationEpoch){
-        root.console.error('Location lookup failed',error);
-        feedback(error.message);text('propStatus','The location list could not be loaded. Select the parent field again to retry.');
-      }
+      if(state.disposed||error.name==='AbortError'||epoch!==state.locationEpoch)return;
+      root.console.error('Location lookup failed',error);
+      feedback(error.message);text('propStatus','The location list could not be loaded. Select the parent field again to retry.');
       submitState();
     }
     async function boot(){
@@ -221,7 +241,9 @@
         if(root.location.protocol==='file:'){
           throw new Error('This feature requires the local Flask server. Run .venv\\\\Scripts\\\\python.exe app.py in HomePlanner, then open http://127.0.0.1:8000/?workspace=prohibited. Existing planning tools still work offline.');
         }
+        if(state.disposed)return;
         const data=await request('/options');
+        if(state.disposed)return;
         populate(controls.district,data.districts,'Choose a district');
         data.categories.forEach(category=>$('propCategory').add(new root.Option(category.label,category.code)));
         state.initialized=true;
@@ -229,6 +251,7 @@
         text('propStatus','Location lists are local. Nothing is fetched from the portal until you request a report.');
         submitState();
       })().catch(error=>{
+        if(state.disposed||error.name==='AbortError')return;
         root.console.error('Prohibited-property setup failed',error);
         feedback(error.message);text('propStatus','The report API is not connected.');
         $('propRetrySetup').hidden=false;
@@ -280,12 +303,18 @@
     $('propCategory').addEventListener('change',invalidateResults);
     $('propRetrySetup').addEventListener('click',boot);
     $('propCheckEngine').addEventListener('click',async()=>{
+      if(state.disposed)return;
       $('propCheckEngine').disabled=true;text('propEngineStatus','Checking Tesseract and its languages...');
       try{
-        const data=await request('/ocr-status');text('propEngineStatus',data.message);
+        const data=await request('/ocr-status');
+        if(state.disposed)return;
+        text('propEngineStatus',data.message);
       }catch(error){
+        if(state.disposed||error.name==='AbortError')return;
         text('propEngineStatus',`${error.message} Saved Markdown can still be read.`);
-      }finally{$('propCheckEngine').disabled=false;}
+      }finally{
+        if(!state.disposed&&$('propCheckEngine'))$('propCheckEngine').disabled=false;
+      }
     });
 
     function activeReport(){
@@ -389,7 +418,7 @@
       selectReport(active.category);
     }
     function applyJob(result,epoch){
-      if(epoch!==state.searchEpoch)return;
+      if(state.disposed||epoch!==state.searchEpoch)return;
       const running=['queued','running'].includes(result.state);
       state.busy=running;submitState();$('propProgress').hidden=!running;
       text('propStatus',result.message||'');
@@ -429,7 +458,7 @@
         const result=await request('/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         applyJob(result,epoch);
       }catch(error){
-        if(epoch!==state.searchEpoch)return;
+        if(state.disposed||epoch!==state.searchEpoch)return;
         state.busy=false;submitState();feedback(error.message);text('propStatus','The request could not be completed.');
       }
     });
@@ -439,6 +468,17 @@
     $('propNext').addEventListener('click',()=>{state.page++;renderTable();});
     $('propShowTable').addEventListener('click',()=>setMode('table'));
     $('propShowDocument').addEventListener('click',()=>setMode('document'));
+    return function dispose(){
+      if(state.disposed)return;
+      state.disposed=true;
+      state.locationEpoch++;
+      state.searchEpoch++;
+      if(state.pollTimer){root.clearTimeout(state.pollTimer);state.pollTimer=null;}
+      state.controllers.forEach(controller=>controller.abort());
+      state.controllers.clear();
+      delete host.dataset.mounted;
+      host.replaceChildren();
+    };
   }
   return {mount,selectionQuery,filterRows,pageRows,cacheLabel};
 });

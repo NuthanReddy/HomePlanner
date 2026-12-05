@@ -1410,7 +1410,8 @@
     if(residualRooms.length){
       scene.metrics.residualCarpetM2=regions.area(residualRooms.flatMap(room=>room.usableRegions));
       scene.metrics.passageCarpetM2=regions.area(residualRooms.filter(room=>room.type==='passage').flatMap(room=>room.usableRegions));
-      scene.metrics.livingExtensionCarpetM2=scene.metrics.residualCarpetM2-scene.metrics.passageCarpetM2;
+      scene.metrics.storeCarpetM2=regions.area(residualRooms.filter(room=>room.type==='store').flatMap(room=>room.usableRegions));
+      scene.metrics.livingExtensionCarpetM2=regions.area(residualRooms.filter(room=>room.type==='living').flatMap(room=>room.usableRegions));
     }
 
     const furnitureIds = new Set();

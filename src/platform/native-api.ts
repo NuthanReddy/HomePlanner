@@ -110,7 +110,7 @@ export const nativeApi = {
     return { project_id: data.project_id, version: Number(data.version), feasibility: parsePart(data.feasibility),
       costs: parsePart(data.costs), utilization: parsePart(data.utilization) }
   },
-  options: async (): Promise<{time_zones: string[]; time_zone_labels: Record<string,string>; sources: {title: string; url: string}[]}> => {
+  options: async (): Promise<{time_zones: string[]; time_zone_labels: Record<string,string>; sources: {title: string; url: string}[]; prohibited_properties_available?: boolean}> => {
     const data = object(await request('/site/options'))
     if (!Array.isArray(data.time_zones) || !data.time_zones.every(text) || !Array.isArray(data.sources)) throw new Error('Invalid site options.')
     const sources = data.sources.map(value => {
@@ -120,7 +120,12 @@ export const nativeApi = {
     })
     const labels=object(data.time_zone_labels)
     if(!data.time_zones.every(zone=>text(labels[zone])))throw new Error('Invalid time-zone offset labels.')
-    return {time_zones: data.time_zones, time_zone_labels: labels as Record<string,string>, sources}
+    return {
+      time_zones: data.time_zones,
+      time_zone_labels: labels as Record<string,string>,
+      sources,
+      prohibited_properties_available: data.prohibited_properties_available === true,
+    }
   },
   weather: async (record: WorkspaceRecord, csrf: string) => {
     const data = object(await request(path(record.project_id)+'/weather','POST',

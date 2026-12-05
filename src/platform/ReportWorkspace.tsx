@@ -5,12 +5,22 @@ import { loadDisciplineRuntime, type IncumbentController } from './design-discip
 import { DesignAreaSchedule } from './DesignAreaSchedule'
 import { OpenStudioExport } from './OpenStudioExport'
 
+export interface PackageSourceRequest {
+  route: string
+  floorId?: string | null
+  entityId?: string | null
+  discipline?: string | null
+  authoredCollection?: string | null
+  kind?: string | null
+}
+
 export interface ReportWorkspaceProps {
   planner: PlannerApi | null
   projectName: string
   active: boolean
   activeTab: string
   onOpenDesign(): void
+  onOpenSource?(req: PackageSourceRequest): boolean
 }
 
 interface ElectricalRecord {
@@ -26,11 +36,12 @@ interface ElectricalRecord {
   anchor?: { kind?: string; wallId?: string; face?: string; offsetM?: number }
 }
 
-export function ReportWorkspace({ planner, projectName, active, activeTab, onOpenDesign }: ReportWorkspaceProps) {
+export function ReportWorkspace({ planner, projectName, active, activeTab, onOpenDesign, onOpenSource }: ReportWorkspaceProps) {
   const drawingsHost = useRef<HTMLDivElement>(null)
   const packageHost = useRef<HTMLDivElement>(null)
   const drawingsCtrl = useRef<IncumbentController | null>(null)
   const packageCtrl = useRef<IncumbentController | null>(null)
+  const openSourceRef = useRef(onOpenSource); openSourceRef.current = onOpenSource
   const [opened, setOpened] = useState(active)
   const [runtime, setRuntime] = useState<Awaited<ReturnType<typeof loadDisciplineRuntime>> | null>(null)
   const [error, setError] = useState('')
@@ -79,7 +90,41 @@ export function ReportWorkspace({ planner, projectName, active, activeTab, onOpe
       }
       if (activeTab === 'Document Package' && packageHost.current && !packageCtrl.current) {
         packageHost.current.id = 'workspacePackage'
-        const ctrl = runtime.HomePlannerPackageUI.mount(scopedDocument(packageHost.current, planner, runtime))
+        const packageRuntime = new Proxy(runtime, {
+          get(target, key) {
+            if (key === 'HomePlannerWorkspace') {
+              return {
+                openSource: (req: PackageSourceRequest) =>
+                  openSourceRef.current ? openSourceRef.current(req) : false,
+                navigate: (route: string) => {
+                  if (openSourceRef.current) openSourceRef.current({ route })
+                  else onOpenDesign()
+                },
+              }
+            }
+            const value = Reflect.get(target, key, target)
+            return typeof value === 'function' && typeof key === 'string' && /^[a-z]/.test(key)
+              ? value.bind(target) : value
+          },
+        })
+        const baseDoc = scopedDocument(packageHost.current, planner, packageRuntime)
+        const globalHosts = new Set([
+          'workspaceAirflow', 'workspaceLightStudy', 'workspaceStructure',
+          'workspacePlumbing', 'workspaceDrainage', 'workspaceViews', 'workspaceFacades',
+        ])
+        // Allow HomePlannerPackageUI to read live analysis & discipline controllers across mounted React tabs.
+        const packageDoc = new Proxy(baseDoc, {
+          get(target, key) {
+            if (key === 'getElementById') {
+              return (id: string) =>
+                globalHosts.has(id)
+                  ? window.document.getElementById(id)
+                  : target.getElementById(id)
+            }
+            return Reflect.get(target, key, target)
+          },
+        })
+        const ctrl = runtime.HomePlannerPackageUI.mount(packageDoc)
         if (!ctrl) throw new Error('Coordinated document package workbench could not mount.')
         packageCtrl.current = ctrl
       }
@@ -89,24 +134,80 @@ export function ReportWorkspace({ planner, projectName, active, activeTab, onOpe
     }
   }, [opened, planner, runtime, activeTab])
 
+  function downloadBlob(content: string, fileName: string, mime: string, label: string) {
+    const blob = new Blob([content], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setExportStatus(`${label} (${fileName}). Authored project is unchanged.`)
+  }
+
   function downloadProjectJson() {
     if (!planner) return
     try {
       const json = planner.exportProject()
       const project = planner.getProject()
       const safeName = (projectName || project.name || 'homeplanner').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()
-      const fileName = `${safeName}-r${project.revision}.json`
-      const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = fileName
-      a.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setExportStatus(`Exported ${fileName} (revision ${project.revision}). Authored project is unchanged.`)
+      downloadBlob(json, `${safeName}-r${project.revision}.json`, 'application/json;charset=utf-8', `Exported project JSON (revision ${project.revision})`)
     } catch (cause) {
       setExportStatus(`Could not export JSON: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
+  }
+
+  function downloadEnvironmentJson() {
+    if (!planner) return
+    try {
+      const project = planner.getProject() as ReturnType<PlannerApi['getProject']> & {
+        site?: unknown
+        building?: unknown
+        environment?: unknown
+      }
+      const payload = {
+        schema: 'homeplanner.environment-export.v1',
+        projectId: project.id,
+        projectName: projectName || project.name,
+        revision: project.revision,
+        site: project.site ?? null,
+        building: project.building ?? null,
+        environment: project.environment ?? null,
+      }
+      const safeName = (projectName || project.name || 'homeplanner').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()
+      downloadBlob(JSON.stringify(payload, null, 2), `${safeName}-environment-r${project.revision}.json`, 'application/json;charset=utf-8', `Exported environment & materials JSON (revision ${project.revision})`)
+    } catch (cause) {
+      setExportStatus(`Could not export environment JSON: ${cause instanceof Error ? cause.message : String(cause)}`)
+    }
+  }
+
+  function downloadElectricalCsv() {
+    if (!planner) return
+    const csvCell = (v: unknown) => {
+      if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+      const raw = String(v ?? '')
+      const safe = /^[\t\r ]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+      return `"${safe.replace(/"/g, '""')}"`
+    }
+    const rows = [
+      ['ID', 'Label', 'Room', 'Type', 'Purpose', 'Load', 'Anchor', 'Elevation (m)', 'Datum'],
+      ...electricalPoints.map(pt => [
+        pt.id,
+        pt.label || '',
+        (pt.roomId && roomNames.get(pt.roomId)) || pt.roomId || 'Unassigned',
+        pt.type || 'socket',
+        pt.purpose || '',
+        pt.loadCategory || 'unknown',
+        pt.anchor?.kind === 'wall'
+          ? `wall:${pt.anchor.face ?? '?'}@${typeof pt.anchor.offsetM === 'number' ? pt.anchor.offsetM.toFixed(3) : '?'}`
+          : pt.anchor?.kind || 'unknown',
+        typeof pt.elevationM === 'number' ? Number(pt.elevationM.toFixed(3)) : 'unknown',
+        pt.elevationReference || '',
+      ]),
+    ]
+    const csv = rows.map(r => r.map(csvCell).join(',')).join('\r\n')
+    const safeName = (projectName || project?.name || 'homeplanner').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()
+    downloadBlob(csv, `${safeName}-electrical-schedule-r${project?.revision ?? 0}.csv`, 'text/csv;charset=utf-8', `Exported electrical schedule CSV (${electricalPoints.length} points)`)
   }
 
   const project = planner?.getProject() as (ReturnType<PlannerApi['getProject']> & {
@@ -161,6 +262,9 @@ export function ReportWorkspace({ planner, projectName, active, activeTab, onOpe
             <div className="report-schedule-card">
               <h3>Electrical point schedule ({electricalPoints.length} points on {activeFloor?.name ?? 'active floor'})</h3>
               <p className="report-note">Spatial placement intent only. Mounting heights, circuit sizing, earthing, and wet-area protection require qualified electrical review.</p>
+              {electricalPoints.length > 0 && (
+                <p><button type="button" onClick={downloadElectricalCsv}>Download Electrical Schedule CSV</button></p>
+              )}
               {electricalPoints.length === 0 ? (
                 <p role="status">No electrical points recorded on this floor yet. Add points in Design → Electrical or generate an AI plan.</p>
               ) : (
@@ -241,9 +345,12 @@ export function ReportWorkspace({ planner, projectName, active, activeTab, onOpe
 
           <section hidden={activeTab !== 'Exports'} aria-label="Project JSON and analysis exports">
             <div className="report-schedule-card">
-              <h3>Project JSON export</h3>
-              <p className="report-note">Download the full schema-1 HomePlanner project snapshot (all floors, geometry, furniture, openings, electrical intent, and saved metadata) for backup or offline transfer.</p>
-              <button type="button" className="primary" onClick={downloadProjectJson}>Download Project JSON</button>
+              <h3>Project &amp; Environment JSON exports</h3>
+              <p className="report-note">Download the full schema-1 HomePlanner project snapshot (all floors, geometry, furniture, openings, electrical intent, and saved metadata) or the site/building/environment analysis snapshot.</p>
+              <div className="actions">
+                <button type="button" className="primary" onClick={downloadProjectJson}>Download Project JSON</button>
+                <button type="button" onClick={downloadEnvironmentJson}>Download Environment &amp; Materials JSON</button>
+              </div>
               {exportStatus && <p role="status">{exportStatus}</p>}
             </div>
 

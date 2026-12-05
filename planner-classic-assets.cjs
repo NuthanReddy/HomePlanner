@@ -29,7 +29,7 @@ module.exports = function classicPlannerAssets(root) {
     'electrical-planner.js', 'electrical-planner.css',
     'planner-drawing-ui.js', 'planner-drawing-ui.css',
     'planner-package.js', 'planner-package-ui.js', 'planner-package-ui.css',
-    'prohibited-properties.js', 'prohibited-properties.css',
+    'prohibited-properties.js', 'prohibited-properties.css', 'user-guide.html', 'planner-guide.js', 'planner-guide.css',
     'vendor/pdf/pdf-lib-1.17.1.min.js',
   ];
   const allowed = new Set(files);
@@ -49,8 +49,12 @@ module.exports = function classicPlannerAssets(root) {
         if (!relative) return next();
         const file = path.join(root, ...relative.split('/'));
         if (!fs.existsSync(file)) return next();
-        res.setHeader('Content-Type', relative.endsWith('.css') ? 'text/css' : 'text/javascript');
-        res.end(fs.readFileSync(file));
+        const contentType = relative.endsWith('.css') ? 'text/css' : relative.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript';
+        res.setHeader('Content-Type', contentType);
+        const body = relative === 'user-guide.html'
+          ? fs.readFileSync(file, 'utf8').replace('href="index.html"', 'href="../platform.html"')
+          : fs.readFileSync(file);
+        res.end(body);
       });
     },
     closeBundle() {
@@ -59,7 +63,11 @@ module.exports = function classicPlannerAssets(root) {
       for (const file of files) {
         const destination = path.join(target, file);
         fs.mkdirSync(path.dirname(destination), { recursive: true });
-        fs.copyFileSync(path.join(root, file), destination);
+        if (file === 'user-guide.html') {
+          fs.writeFileSync(destination, fs.readFileSync(path.join(root, file), 'utf8').replace('href="index.html"', 'href="../platform.html"'));
+        } else {
+          fs.copyFileSync(path.join(root, file), destination);
+        }
       }
       fs.cpSync(path.join(root, 'vendor', 'three'), path.join(target, 'vendor', 'three'), { recursive: true });
     },

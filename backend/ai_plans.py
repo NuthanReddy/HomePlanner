@@ -2,149 +2,29 @@
 from itertools import combinations
 import math
 from time import monotonic
-from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
-SCALE = 10000  # 0.1 mm public lattice; internal model uses half-ticks (0.05 mm) for exact half-walls.
-HALF = 2
-UNIT = SCALE * HALF
+from .ai_plans_postprocess import close_gaps, serialize_candidate
+from .ai_plans_schema import (
+    Adjacency,
+    Balcony,
+    HALF,
+    Input,
+    Range,
+    Rect,
+    Room,
+    SCALE,
+    SolveInput,
+    UNIT,
+    ceil_tick,
+    exact_tick,
+    floor_tick,
+)
+
 TOTAL_SECONDS = 12
 FIRST_SOLVE_SECONDS = 6.0
 PER_SOLVE_SECONDS = 2.5
-
-
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-
-
-class Rect(Input):
-    x: float = Field(ge=-1000, le=1000)
-    y: float = Field(ge=-1000, le=1000)
-    w: float = Field(gt=0, le=100)
-    h: float = Field(gt=0, le=100)
-
-
-class Range(Input):
-    minW: float = Field(ge=.1, le=100)
-    minD: float = Field(ge=.1, le=100)
-    maxW: float = Field(ge=.1, le=100)
-    maxD: float = Field(ge=.1, le=100)
-
-    @model_validator(mode="after")
-    def ordered(self):
-        if self.minW > self.maxW or self.minD > self.maxD:
-            raise ValueError("Room dimensional ranges must be ordered.")
-        return self
-
-
-class Room(Input):
-    id: str = Field(min_length=1, max_length=100, pattern=r"^[\w:.-]+$")
-    type: Literal["living", "dining", "bedroom", "kitchen", "bathroom", "pooja", "lift", "staircase"]
-    range: Range
-    accessMode: Literal["shared", "ensuite"] | None = None
-    bedroomId: str | None = Field(default=None, max_length=100)
-    preferredEdges: list[list[Literal["N", "S", "E", "W"]]] = Field(default_factory=list, max_length=2)
-    requiredEdges: list[Literal["N", "S", "E", "W"]] = Field(default_factory=list, max_length=2)
-
-
-class Balcony(Input):
-    roomId: str = Field(min_length=1, max_length=100)
-    edge: Literal["N", "E", "S", "W"]
-    coordinate: float = Field(ge=-1000, le=1000)
-    lo: float = Field(ge=-1000, le=1000)
-    hi: float = Field(ge=-1000, le=1000)
-
-
-class Adjacency(Input):
-    fromType: Literal["living", "dining", "bedroom", "kitchen", "bathroom", "pooja", "lift", "staircase"]
-    toType: Literal["living", "dining", "bedroom", "kitchen", "bathroom", "pooja", "lift", "staircase"]
-    relation: Literal["required", "forbidden"]
-
-
-class SolveInput(Input):
-    requestId: str = Field(min_length=1, max_length=100)
-    core: Rect
-    internalWallM: float = Field(ge=.01, le=1)
-    doorWidthM: float = Field(ge=.3, le=2)
-    bathroomDoorWidthM: float = Field(ge=.3, le=2)
-    balconyDoorWidthM: float = Field(ge=.3, le=3)
-    rooms: list[Room] = Field(min_length=1, max_length=20)
-    balconies: list[Balcony] = Field(default_factory=list, max_length=8)
-    allowRotation: StrictBool
-    requireAccess: StrictBool
-    seed: StrictInt = Field(ge=0, le=4294967295)
-    maxCandidates: StrictInt = Field(default=8, ge=1, le=12)
-    adjacency: list[Adjacency] = Field(default_factory=list, max_length=20)
-    passageWidthM: float | None = Field(default=None, ge=.3, le=5)
-    stairPlacement: Literal["external", "internal"] = "external"
-    corridorMode: Literal["auto", "none", "edge", "internal"] = "auto"
-
-    @model_validator(mode="after")
-    def references(self):
-        ids = {room.id for room in self.rooms}
-        if len(ids) != len(self.rooms):
-            raise ValueError("Room IDs must be unique.")
-        by_id = {room.id: room for room in self.rooms}
-        for room in self.rooms:
-            if room.requiredEdges and (room.type != "kitchen" or len(set(room.requiredEdges)) != 2
-                                       or not set(room.requiredEdges).intersection({"N", "S"})
-                                       or not set(room.requiredEdges).intersection({"E", "W"})):
-                raise ValueError("Required corner edges need one horizontal and one vertical edge for a kitchen.")
-            if any(not choice or len(choice) > 2 for choice in room.preferredEdges):
-                raise ValueError("Directional hints require one or two local edges per choice.")
-            if room.accessMode and room.type != "bathroom":
-                raise ValueError("Bathroom access mode is only valid for bathrooms.")
-            if room.accessMode == "ensuite" and (
-                room.bedroomId not in by_id or by_id[room.bedroomId].type != "bedroom"
-            ):
-                raise ValueError("An ensuite requires its requested bedroom.")
-            if room.bedroomId and room.accessMode != "ensuite":
-                raise ValueError("Only an ensuite can reference a bedroom.")
-        parents = [room.bedroomId for room in self.rooms if room.accessMode == "ensuite"]
-        if len(parents) != len(set(parents)):
-            raise ValueError("At most one ensuite per bedroom is supported.")
-        for balcony in self.balconies:
-            if balcony.roomId not in ids or balcony.lo >= balcony.hi:
-                raise ValueError("A fixed balcony must have a requested host and a positive span.")
-        pairs = set()
-        types = {room.type for room in self.rooms}
-        if {"kitchen", "bathroom"}.issubset(types) and not any(
-            {rule.fromType, rule.toType} == {"kitchen", "bathroom"} for rule in self.adjacency
-        ):
-            self.adjacency.append(Adjacency(fromType="kitchen", toType="bathroom", relation="forbidden"))
-        for rule in self.adjacency:
-            pair = tuple(sorted((rule.fromType, rule.toType)))
-            if rule.fromType == rule.toType:
-                raise ValueError("Adjacency must reference two different room types.")
-            if not set(pair).issubset(types):
-                continue
-            if "staircase" in pair:
-                raise ValueError("Open staircases attach to the corridor; room-wall adjacency is not supported for staircases.")
-            if pair in pairs:
-                raise ValueError("Duplicate or conflicting adjacency rules.")
-            pairs.add(pair)
-            if set(pair) == {"pooja", "bathroom"} and rule.relation == "required":
-                raise ValueError("Pooja/bathroom adjacency conflicts with existing separation.")
-            if set(pair) == {"kitchen", "bathroom"} and rule.relation == "required":
-                raise ValueError("Required kitchen/bathroom adjacency conflicts with mandatory kitchen/bathroom separation.")
-        return self
-
-
-def ceil_tick(value):
-    return math.ceil(value * SCALE - 1e-7)
-
-
-def floor_tick(value):
-    return math.floor(value * SCALE + 1e-7)
-
-
-def exact_tick(value, label):
-    rounded = round(value * SCALE)
-    if abs(rounded / SCALE - value) > 1e-8:
-        raise HTTPException(422, f"{label} cannot be represented on the approximately 0.000328084 ft solver lattice. It was not rounded.")
-    return rounded
 
 
 def solve_plans(value: SolveInput):
@@ -801,164 +681,6 @@ def solve_plans(value: SolveInput):
             forbidden_type_pairs.add(frozenset((rule.fromType, rule.toType)))
     balcony_pinned = {(next(idx for idx, r in enumerate(rooms) if r["request"].id == b.roomId), b.edge) for b in value.balconies}
 
-    def close_gaps(boxes, corr_state):
-        """Deterministically expand flexible rooms and open edge corridor flush into adjacent empty voids."""
-        def conflicts_forbidden(idx, nx, ny, nxe, nye):
-            t_i = rooms[idx]["request"].type
-            for j, bj in enumerate(boxes):
-                if j == idx:
-                    continue
-                t_j = rooms[j]["request"].type
-                pair = frozenset((t_i, t_j))
-                if pair not in forbidden_type_pairs:
-                    continue
-                off = hw if boxes[j][7] else 0
-                wall_clear = wall if not boxes[j][7] else 0
-                ox = min(nxe, bj[2] + off) - max(nx, bj[0] - off)
-                oy = min(nye, bj[3] + off) - max(ny, bj[1] - off)
-                if (ox >= -wall_clear and oy > 0) or (oy >= -wall_clear and ox > 0):
-                    return True
-            return False
-
-        def corr_ord_box():
-            if corr_state is None:
-                return None
-            cx, cw_c, cye = corr_state[0], corr_state[1], corr_state[2]
-            cxe = cx + cw_c
-            if corr_state[3] == "edge":
-                return (max(0, cx - hw), 0, min(width, cxe + hw), min(depth, cye + hw))
-            return (cx - hw, 0, cxe + hw, min(depth, cye + hw))
-
-        # Expand primary rooms first (bedrooms/living/dining/kitchen/pooja), then master bathroom, then other bathrooms, then open edge corridor.
-        order = (
-            [i for i in range(len(boxes)) if not boxes[i][7] and rooms[i]["request"].type != "bathroom"]
-            + ([master_bath_idx] if master_bath_idx is not None and not boxes[master_bath_idx][7] else [])
-            + [i for i in range(len(boxes)) if not boxes[i][7] and rooms[i]["request"].type == "bathroom" and i != master_bath_idx]
-        )
-        for _ in range(6):
-            moved = False
-            cbox = corr_ord_box()
-            for i in order:
-                b = boxes[i]
-                lw_i, ld_i, hw_i, hd_i = domains[i]
-                rot = b[6]
-                max_w = hd_i if rot else hw_i
-                max_d = hw_i if rot else hd_i
-                is_secondary_bath = (
-                    master_bath_idx is not None
-                    and i != master_bath_idx
-                    and rooms[i]["request"].type == "bathroom"
-                )
-                mb_area_cap = boxes[master_bath_idx][4] * boxes[master_bath_idx][5] if is_secondary_bath else None
-                for side in ("E", "W", "S", "N"):
-                    if (i, side) in balcony_pinned:
-                        continue
-                    x, y, xe, ye, w, d = b[0], b[1], b[2], b[3], b[4], b[5]
-                    if side in ("E", "W"):
-                        budget = max_w - w
-                        if budget <= 0:
-                            continue
-                        limit = (width - xe) if side == "E" else x
-                        limit = min(limit, budget)
-                        for j, bj in enumerate(boxes):
-                            if j == i:
-                                continue
-                            off = hw if bj[7] else 0
-                            oy0, oy1 = bj[1] - off, bj[3] + off
-                            if y < oy1 and ye > oy0:
-                                ox0, ox1 = bj[0] - off, bj[2] + off
-                                if side == "E" and ox0 >= xe:
-                                    limit = min(limit, ox0 - xe)
-                                elif side == "W" and ox1 <= x:
-                                    limit = min(limit, x - ox1)
-                        if cbox is not None:
-                            cx0, cy0, cx1, cy1 = cbox
-                            if y < cy1 and ye > cy0:
-                                if side == "E" and cx0 >= xe:
-                                    limit = min(limit, cx0 - xe)
-                                elif side == "W" and cx1 <= x:
-                                    limit = min(limit, x - cx1)
-                        if limit <= 0:
-                            continue
-                        if mb_area_cap is not None and (w + limit) * d > mb_area_cap:
-                            limit = max(0, (mb_area_cap // max(1, d)) - w)
-                        if limit <= 0:
-                            continue
-                        nx = x - limit if side == "W" else x
-                        nxe = xe + limit if side == "E" else xe
-                        if conflicts_forbidden(i, nx, y, nxe, ye):
-                            continue
-                        b[0], b[2], b[4] = nx, nxe, w + limit
-                        moved = True
-                    else:
-                        budget = max_d - d
-                        if budget <= 0:
-                            continue
-                        limit = (depth - ye) if side == "S" else y
-                        limit = min(limit, budget)
-                        for j, bj in enumerate(boxes):
-                            if j == i:
-                                continue
-                            off = hw if bj[7] else 0
-                            ox0, ox1 = bj[0] - off, bj[2] + off
-                            if x < ox1 and xe > ox0:
-                                oy0, oy1 = bj[1] - off, bj[3] + off
-                                if side == "S" and oy0 >= ye:
-                                    limit = min(limit, oy0 - ye)
-                                elif side == "N" and oy1 <= y:
-                                    limit = min(limit, y - oy1)
-                        if cbox is not None:
-                            cx0, cy0, cx1, cy1 = cbox
-                            if x < cx1 and xe > cx0:
-                                if side == "S" and cy0 >= ye:
-                                    limit = min(limit, cy0 - ye)
-                                elif side == "N" and cy1 <= y:
-                                    limit = min(limit, y - cy1)
-                        if limit <= 0:
-                            continue
-                        if mb_area_cap is not None and w * (d + limit) > mb_area_cap:
-                            limit = max(0, (mb_area_cap // max(1, w)) - d)
-                        if limit <= 0:
-                            continue
-                        ny = y - limit if side == "N" else y
-                        nye = ye + limit if side == "S" else ye
-                        if conflicts_forbidden(i, x, ny, xe, nye):
-                            continue
-                        b[1], b[3], b[5] = ny, nye, d + limit
-                        moved = True
-            # In open front-edge corridor mode, extend the front verandah horizontally flush to adjacent rooms/edges so no front strip is left empty.
-            if corr_state is not None and corr_state[3] == "edge":
-                cx, cw_c, cye = corr_state[0], corr_state[1], corr_state[2]
-                cxe = cx + cw_c
-                # Expand East
-                lim_e = width - cxe
-                for bj in boxes:
-                    if bj[7]:
-                        if 0 < bj[3] and cye > bj[1] and bj[0] >= cxe:
-                            lim_e = min(lim_e, bj[0] - cxe)
-                    else:
-                        if 0 < bj[3] and (cye + hw) > bj[1] and (bj[0] - hw) >= cxe:
-                            lim_e = min(lim_e, (bj[0] - hw) - cxe)
-                if lim_e > 0:
-                    corr_state[1] += lim_e
-                    cxe += lim_e
-                    moved = True
-                # Expand West
-                lim_w = cx
-                for bj in boxes:
-                    if bj[7]:
-                        if 0 < bj[3] and cye > bj[1] and bj[2] <= cx:
-                            lim_w = min(lim_w, cx - bj[2])
-                    else:
-                        if 0 < bj[3] and (cye + hw) > bj[1] and (bj[2] + hw) <= cx:
-                            lim_w = min(lim_w, cx - (bj[2] + hw))
-                if lim_w > 0:
-                    corr_state[0] -= lim_w
-                    corr_state[1] += lim_w
-                    moved = True
-            if not moved:
-                break
-
     emitted_signatures = set()
     for attempt in range(max_runs):
         remaining = TOTAL_SECONDS - (monotonic() - start)
@@ -990,39 +712,37 @@ def solve_plans(value: SolveInput):
             [val_of(passage["x"]), val_of(passage["w"]), val_of(passage["ye"]), passage["mode"]]
             if passage else None
         )
-        close_gaps(boxes, corr_state)
+        close_gaps(
+            boxes,
+            corr_state,
+            rooms=rooms,
+            domains=domains,
+            width=width,
+            depth=depth,
+            wall=wall,
+            hw=hw,
+            forbidden_type_pairs=forbidden_type_pairs,
+            balcony_pinned=balcony_pinned,
+            master_bath_idx=master_bath_idx,
+        )
         sig = (
             tuple((b[0], b[1], b[4], b[5]) for b in boxes),
             (corr_state[0], corr_state[1], corr_state[2]) if corr_state else None,
         )
         if sig not in emitted_signatures:
             emitted_signatures.add(sig)
-            placements = []
-            for room, box in zip(rooms, boxes):
-                offset = wall if room["service"] else hw
-                item = {
-                    "id": room["request"].id, "rotated": box[6],
-                    "carpet": {
-                        "x": value.core.x + (box[0] + offset) / UNIT,
-                        "y": value.core.y + (box[1] + offset) / UNIT,
-                        "w": box[4] / UNIT, "h": box[5] / UNIT,
-                    },
-                }
-                if room["stairEntryFlags"]:
-                    for edge_name, flag in room["stairEntryFlags"].items():
-                        if solver.value(flag):
-                            item["stairEntryEdge"] = edge_name
-                            break
-                placements.append(item)
-            candidate = {"placements": placements, "status": name}
-            if corr_state:
-                candidate["passage"] = {
-                    "x": value.core.x + corr_state[0] / UNIT,
-                    "y": value.core.y,
-                    "w": corr_state[1] / UNIT,
-                    "h": corr_state[2] / UNIT,
-                }
-            candidates.append(candidate)
+            candidates.append(
+                serialize_candidate(
+                    rooms,
+                    boxes,
+                    corr_state,
+                    core=value.core,
+                    wall=wall,
+                    hw=hw,
+                    status_name=name,
+                    solver=solver,
+                )
+            )
         if len(candidates) >= value.maxCandidates:
             break
         # Require distinct layouts between subsequent options.

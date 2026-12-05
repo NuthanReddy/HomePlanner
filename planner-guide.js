@@ -401,8 +401,13 @@
   }
 
   const anchorFor = route => `guide-${routeKey(route).replace('/', '-')}`;
-  function plannerURL(route) {
+  function isPlatformGuide(doc) {
+    return Boolean(doc?.documentElement?.dataset?.hpPlatformGuide === 'true' ||
+      root?.location?.pathname?.includes('/classic/'));
+  }
+  function plannerURL(route, doc) {
     if (!getGuide(route)) return null;
+    if (isPlatformGuide(doc)) return '../platform.html';
     const [destination, section] = routeKey(route).split('/');
     return `index.html?workspace=${destination}&section=${section}`;
   }
@@ -527,8 +532,8 @@
       section.id = anchorFor(route);
       section.append(renderGuide(document, guide, 'h2'));
       const footer = element(document, 'p', '', 'hp-guide-footer');
-      const open = element(document, 'a', 'Open this section in the planner');
-      open.href = plannerURL(route);
+      const open = element(document, 'a', isPlatformGuide(document) ? 'Open HomePlanner' : 'Open this section in the planner');
+      open.href = plannerURL(route, document);
       const top = element(document, 'a', 'Back to contents');
       top.href = '#guide-contents';
       footer.append(open, document.createTextNode(' · '), top); section.append(footer); content.append(section);

@@ -194,7 +194,9 @@ async function engineHarness() {
     constructor() { super(); this.target = new THREE.Vector3(); this.mouseButtons = {}; this.touches = {}; }
     listenToKeyEvents() {} update() {} dispose() {}
   }
-  return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer }, OrbitControls: Controls }, renderers };
+  return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer,
+    PMREMGenerator: class { fromScene() { return new THREE.WebGLRenderTarget(1, 1); } dispose() {} }
+  }, OrbitControls: Controls }, renderers };
 }
 function objects(renderer) {
   const result = []; renderer.world.traverse(o => { if (o.userData.drainageId) result.push(o); }); return result;

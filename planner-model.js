@@ -8,6 +8,11 @@
 
   const EPS = 1e-7;
   const DIRECTIONS = { N: 0, E: 90, S: 180, W: 270 };
+  const WINDOW_STYLES = Object.freeze(Object.fromEntries([
+    ['casement', 'Casement', .9], ['sliding2', 'Two-pane sliding', .5], ['sliding3', 'Three-pane sliding', .67],
+    ['sealed', 'Sealed / fixed', 0], ['awning', 'Awning (top hinged)', null],
+    ['hopper', 'Hopper (bottom hinged)', null], ['pivot', 'Pivot', null], ['louvered', 'Louvered', null]
+  ].map(([id, label, operableFraction]) => [id, Object.freeze({ label, operableFraction })])));
   const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_JSON_LENGTH = 32 * 1024 * 1024;
   const Features = typeof module === 'object' && module.exports ? require('./planner-features.js') : root.HomePlannerFeatures;
@@ -1268,8 +1273,19 @@
           if (kind === 'hinged' && opening.nominalLeafWidthM*leafCount > opening.widthM + EPS)
             diagnostic('warning', 'The supplied nominal hinged leaf exceeds the schematic aperture span; frame/leaf fit is unresolved.', [id]);
         }
-        if (kind === 'window' && Number.isFinite(source.operability) && source.operability >= 0 && source.operability <= 1)
-          opening.operableFraction = source.operability;
+        if (kind === 'window') {
+          const windowType = edit.windowType ?? source.windowType;
+          if (typeof windowType === 'string') opening.windowType = windowType;
+          const operability = own(edit, 'operability') ? edit.operability : source.operability;
+          if (operability === null || Number.isFinite(operability) && operability >= 0 && operability <= 1)
+            opening.operableFraction = operability;
+          if (windowType === 'sealed') {
+            opening.operableFraction = 0;
+            if (opening.openFraction > 0)
+              diagnostic('warning', 'A sealed window cannot open. Its inconsistent operating input is retained in the source for review.', [id]);
+            opening.openFraction = 0;
+          }
+        }
         resolved.push(opening);
       }
       if (!resolved.length) {
@@ -1502,7 +1518,7 @@
     return stableStringify({contractVersion: 1, document: doc, inputs});
   }
 
-  return Object.freeze({ createProject, validateProject, parseProject, buildScene, localToWorld, worldVectorToLocal,
+  return Object.freeze({ WINDOW_STYLES, createProject, validateProject, parseProject, buildScene, localToWorld, worldVectorToLocal,
     wallPoint, retainedWallSpan, wallOpeningSpan, doorGeometry, canonicalDocument, stableStringify, inputFingerprint, assertJSON,
     emptyAuthored: Features && Features.emptyAuthored });
 });

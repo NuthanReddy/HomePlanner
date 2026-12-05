@@ -1,7 +1,8 @@
 (function (root, factory) {
   'use strict';
   const editor = factory(typeof module === 'object' && module.exports ? require('./planner-drafts.js') : root?.HomePlannerDrafts,
-    typeof module === 'object' && module.exports ? require('./planner-component-icons.js') : root?.HomePlannerComponentIcons);
+    typeof module === 'object' && module.exports ? require('./planner-component-icons.js') : root?.HomePlannerComponentIcons,
+    typeof module === 'object' && module.exports ? require('./planner-model.js') : root?.HomePlannerModel);
   if (typeof module === 'object' && module.exports) module.exports = editor;
   if (!root || !root.document) return;
   root.HomePlannerEditor = editor;
@@ -14,7 +15,7 @@
   if (root.document.readyState === 'loading' && !root.document.getElementById('plannerInspector')) {
     root.document.addEventListener('DOMContentLoaded', start, { once: true });
   } else start();
-})(typeof window === 'object' ? window : null, function (Drafts, ComponentIcons) {
+})(typeof window === 'object' ? window : null, function (Drafts, ComponentIcons, Model) {
   'use strict';
 
   const DIRECTIONS = { N: 0, E: 90, S: 180, W: 270 };
@@ -158,7 +159,18 @@
       || (kind === 'door' && !['hinged', 'sliding'].includes(entity.kind))
       || !['door', 'window'].includes(kind)) throw new Error('Choose a matching door or window.');
     const command = { type: `update-${kind}`, id: entity.id };
-    if (field === 'hinge' || field === 'swing') {
+    if (field === 'windowType') {
+      if (kind !== 'window' || !Object.hasOwn(Model.WINDOW_STYLES, value)) throw new Error('Choose a supported window style.');
+      command.windowType = value;
+      command.operability = Model.WINDOW_STYLES[value].operableFraction;
+      if (value === 'sealed') command.openFraction = 0;
+    } else if (field === 'operability') {
+      if (kind !== 'window') throw new Error('Potential openable fraction is available only for windows.');
+      command.operability = value === '' || value === null ? null :
+        numberValue(value, { label: 'Potential openable fraction', min: 0, max: 1 });
+      if (entity.windowType === 'sealed' && command.operability !== 0)
+        throw new Error('A sealed window has zero potential openable fraction.');
+    } else if (field === 'hinge' || field === 'swing') {
       const choices = field === 'hinge' ? ['start', 'end'] : ['left', 'right'];
       if (kind !== 'door' || entity.kind !== 'hinged' || !choices.includes(value)) {
         throw new Error('Hinge and swing editing is available only for hinged doors.');
@@ -175,6 +187,8 @@
         max: field === 'openFraction' ? 1 : undefined,
         positive: ['widthM', 'heightM', 'headM'].includes(field)
       });
+      if (kind === 'window' && entity.windowType === 'sealed' && field === 'openFraction' && parsed !== 0)
+        throw new Error('A sealed window cannot open.');
       if (field === 'headM') {
         const sill = numberValue(entity.sillM, { label: 'Current sill height', min: 0 });
         command.heightM = numberValue(parsed - sill, { label: 'Head minus sill height', positive: true });
@@ -975,6 +989,28 @@
       const wallDirection = readout(opening, 'Wall start → end');
       const inputs = [];
       const grid = element('div', 'hp-editor-grid', undefined, opening);
+      if (kind === 'window') {
+        const style = field(inspector, opening, {
+          id: 'hp-editor-window-windowType', key: 'windowType', label: 'Window style',
+          options: [{ value: '', label: 'Not recorded' }, ...Object.entries(Model.WINDOW_STYLES)
+            .map(([value, item]) => ({ value, label: item.label }))],
+          help: 'Changing style applies its schematic potential fraction. Awning, hopper, pivot and louvered capacity stays unknown until supplied.',
+          commit: value => {
+            const ctx = selectedContext(key);
+            executeChanged(openingCommand(kind, ctx.entity, 'windowType', value, ctx.wall), ctx.entity);
+          }
+        });
+        const capacity = field(inspector, opening, {
+          id: 'hp-editor-window-operability', key: 'operableFraction', label: 'Potential openable fraction · 0–1',
+          min: 0, max: 1, help: 'Blank = unknown. Separate from the current operating input; not measured free aperture.',
+          commit: value => {
+            const ctx = selectedContext(key);
+            executeChanged(openingCommand(kind, ctx.entity, 'operability', value, ctx.wall), ctx.entity);
+          }
+        });
+        fields.push(ctx => style.update(ctx.entity.windowType, ctx),
+          ctx => capacity.update(ctx.entity.operableFraction, ctx));
+      }
       const specs = [['offsetM', 'Offset from original wall start (m)', 0], ['widthM', 'Opening width (m)', 0]];
       if (kind === 'window') specs.push(['sillM', 'Sill above floor (m)', 0], ['headM', 'Head above floor (m)', 0],
         ['heightM', 'Window height (m)', 0]);
@@ -2054,7 +2090,7 @@
       if(kind==='furniture'){
         if(!['bed','cupboard','sofa','dining-table','study-table','chair','kitchen-counter',
           'fan','refrigerator','washing-machine','dishwasher','cooker','microwave','tv','ac',
-          'workstation','office-chair','projector','table-rack','stool','sink','wash-basin','commode','shower'].includes(entity.type))
+          'workstation','office-chair','projector','table-rack','stool','sink','wash-basin','commode','shower','shower-head','tap'].includes(entity.type))
           throw new Error('This furniture type has no duplication contract. Use its library tile to add a new item.');
         const source=plan?.furniture?.find(item=>item.id===entity.sourceId);
         const properties={type:entity.type,label:entity.label,w:entity.rect.w,h:entity.rect.h};
@@ -2070,6 +2106,10 @@
         for(const key of ['label','metadata','optics','operability','windowType','visibleTransmittance',
           'requestedClearWidthM','nominalLeafWidthM','dimensionConvention','clearWidthVerified','leafWidthAssumed','handingAssumed'])
           if(source&&Object.prototype.hasOwnProperty.call(source,key))metadata[key]=source[key];
+        if(kind==='window'){
+          if(entity.windowType!==undefined)metadata.windowType=entity.windowType;
+          if(Object.prototype.hasOwnProperty.call(entity,'operableFraction'))metadata.operability=entity.operableFraction;
+        }
         properties.copiedProperties=metadata;
         copied=JSON.parse(JSON.stringify({projectId:state.project.id,kind,properties}));
       }else throw new Error('Copy supports furniture, hinged doors and windows. Room, balcony, wall, passage and sliding-door clones are not supported; use the library or independent floor duplication instead.');

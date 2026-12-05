@@ -10,7 +10,7 @@
     {label:'Dining',types:['dining-table','chair']},
     {label:'Study & office',types:['study-table','workstation','office-chair','projector','table-rack','stool']},
     {label:'Kitchen & utility',types:['kitchen-counter','sink','refrigerator','washing-machine','dishwasher','cooker','microwave']},
-    {label:'Bathroom',types:['wash-basin','commode','shower']},
+    {label:'Bathroom',types:['wash-basin','commode','shower','shower-head','tap']},
     {label:'Openings & comfort',types:['door','window','wall-opening','fan','ac']},
   ];
   const paths={
@@ -29,6 +29,8 @@
     'wash-basin':'M3 8h18l-3 8H6Zm9 8v5M12 8V3h4v4',
     commode:'M7 3h10v8H7Zm-2 8h14v4a7 7 0 0 1-14 0Zm4 10h6M10 7h4',
     shower:'M5 21V3h8v3m-3 0h6l2 4H8Zm0 8v3m4-3v3m4-3v3',
+    'shower-head':'M3 3h9v4m-4 0h8l3 5H5Zm0 9v3m7-3v3m7-3v3M8 16v3m8-3v3',
+    tap:'M4 20V10h7V5h6v3h-3v2h6v4h-6v6M7 5h7m-3-3v6',
     'kitchen-counter':'M3 4h18v17H3ZM3 11h18M11 11v10M6 7h3m6 0h3',
     fan:'M12 10c-5-7-9-4-6 1l4 2m4-1c8-1 8-6 2-6l-4 4m0 4c-3 8 2 10 5 5l-3-5M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
     refrigerator:'M5 2h14v20H5ZM5 10h14M8 5v3m0 5v4',

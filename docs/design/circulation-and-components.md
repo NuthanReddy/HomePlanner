@@ -51,6 +51,33 @@ Shared-wall openings use the actual overlap segment. Small gaps up to one
 internal-wall thickness may be bridged when packing has left a wall module
 between otherwise adjacent spaces.
 
+## 3D walkthrough and presentation
+
+The optional 3D view uses the current compiled active-floor geometry. Guided
+travel, room-legend selection and previous/next stops follow collision-checked
+routes through floor-level door/passage apertures, including intermediate
+rooms. Windows, unresolved openings, raised/low apertures, furniture and full
+lift/stair footprints block camera travel. No available route pauses the tour
+with an explicit message rather than crossing a wall or teleporting. WASD
+movement uses the same segment checks. Empty usable regions are not room stops.
+
+Travel eases in/out with a maximum 0.8 m/s camera speed, stationary eased turns
+and 2.4-second room pauses. Pausing mid-route retains the destination; resuming
+replans from the current camera position. A project refresh cancels the old
+animation and rebuilds routes; a camera position invalidated by an edit exits
+walkthrough. Camera padding and 1.8 m passage height are visual-navigation
+defaults, not human-clearance standards. Door apertures are assumed open for
+navigation; saved door operation remains unchanged.
+
+Wood, stone, plaster and upholstery are deterministic local presentation
+textures, not saved material specifications. Rounded furniture, door panels,
+handles and window mullions are illustrative details tied to existing object
+IDs, not new authored objects. Studio reflections, neutral fill and softened
+shadows improve inspection; they do not calculate indoor illumination.
+The current plan, exact usable-floor fragments, opening hosts, operating
+fractions, storey elevations, selection and shared editing commands remain
+authoritative. Closing 3D releases textures and studio render targets.
+
 ## Furniture components
 
 | Component | Allowed rooms | Editing |

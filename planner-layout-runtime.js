@@ -588,6 +588,16 @@ function roomSvgPlan(plate,g,plan){
         : {x:head==='W'?f.x+f.w*.06:f.x+f.w*.94-depth,y:f.y+f.h*.16,w:depth,h:f.h*.68};
       out+=rect(pillow,'rgba(255,255,255,.28)',color,'pointer-events="none"');
     }
+    const bathroomGlyph={
+      commode:'M7 3h10v7H7ZM5 10h14v5a7 7 0 0 1-14 0ZM8 13h8v2a4 4 0 0 1-8 0Z',
+      shower:'M3 3h18v18H3ZM4 4l16 16M20 4 4 20M10 12h4',
+      'shower-head':'M3 3h9v4m-4 0h8l3 5H5Zm0 9v3m7-3v3m7-3v3',
+      tap:'M4 20V10h7V5h6v3h-3v2h6v4h-6v6M7 5h7m-3-3v6'
+    }[f.type];
+    if(bathroomGlyph){
+      const p=point(f.x,f.y),angle={N:0,E:90,S:180,W:270}[f.headLocal]||0;
+      out+=`<svg x="${p.x}" y="${p.y}" width="${f.w*scale}" height="${f.h*scale}" viewBox="0 0 24 24" pointer-events="none" aria-hidden="true"><path d="${bathroomGlyph}" transform="rotate(${angle} 12 12)" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    }
     out+=label(f,f.label,showDims?`${f1(f.w/FT)} × ${f1(f.h/FT)} ft`:'',color);
     if(resizable)out+=resizeHandles(f,f.id,f.label);
     out+=`<title>${roomEscapeMarkup(f.label)}: ${f1(f.w/FT)} by ${f1(f.h/FT)} ft. Drag within ${parent?parent.req.label:'the room'}${resizable?'; drag any edge to resize':''}; use the top Edit and Delete actions for properties and removal.</title></g>`;
@@ -606,7 +616,7 @@ function roomSvgPlan(plate,g,plan){
   };
   (!effective&&plan.openings&&plan.openings.windows||[]).forEach(w=>{
     if(w.custom)out+=`<g data-room-id="${w.id}" tabindex="0" role="group" aria-label="${w.label}, deletable">`;
-    out+=segmentLine(w.segment,ROOM_COLORS.window,5,`${w.label}: ${f1(w.width/FT)} ft wide, ${w.area.toFixed(2)} m² gross, ${(w.operability*100).toFixed(0)}% openable = ${w.openableArea.toFixed(2)} m² effective`);
+    out+=segmentLine(w.segment,ROOM_COLORS.window,5,`${w.label}: ${f1(w.width/FT)} ft wide, ${w.area.toFixed(2)} m² gross, ${Number.isFinite(w.openableArea)?`${(w.operability*100).toFixed(0)}% openable = ${w.openableArea.toFixed(2)} m² effective`:'openable capacity unknown'}`);
     out+=segmentLine(w.segment,'var(--svg-on-color)',1.2,w.label);
     if(w.custom)out+='</g>';
   });

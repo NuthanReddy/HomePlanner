@@ -189,6 +189,89 @@
     };
   }
 
+  function finishTexture(THREE, kind) {
+    const size = 256, data = new Uint8Array(size * size * 4);
+    const noise = (x, y) => {
+      const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+      return value - Math.floor(value);
+    };
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const u = x / size, v = y / size, grain = noise(x, y);
+      let color;
+      if (kind === 'oak') {
+        const row = Math.floor(v * 7), across = (v * 7) % 1;
+        const along = (u * 2 + (row % 2) * .5) % 1;
+        const seam = across < .015 || along < .008;
+        const variation = Math.sin(u * 110 + Math.sin(v * 36) * 2 + row) * 3 +
+          Math.sin(u * 290 + row * 7) * 1.5 + grain * 4 + noise(row, 3) * 12;
+        color = seam ? [151, 127, 94] : [191 + variation, 161 + variation, 119 + variation];
+      } else if (kind === 'stone') {
+        const vein = Math.abs(Math.sin(u * 15 + v * 24 + Math.sin(u * 18 - v * 9) * 1.4));
+        const line = vein < .035 ? 28 : vein < .08 ? 9 : 0;
+        const joint = x % 128 < 2 || y % 128 < 2;
+        const shade = joint ? 20 : line + grain * 3;
+        color = [237 - shade, 233 - shade, 224 - shade];
+      } else if (kind === 'linen') {
+        const weave = (x % 4 === 0 ? 9 : 0) + (y % 4 === 0 ? 7 : 0);
+        color = [244 - weave - grain * 5, 240 - weave - grain * 5, 231 - weave - grain * 5];
+      } else if (kind === 'plaster') {
+        const shade = grain * 5;
+        color = [242 - shade, 239 - shade, 231 - shade];
+      } else throw new Error(`Unknown 3D presentation finish: ${kind}.`);
+      const i = (y * size + x) * 4;
+      color.forEach((value, channel) => { data[i + channel] = clamp(Math.round(value), 0, 255); });
+      data[i + 3] = 255;
+    }
+    const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    texture.name = `Illustrative ${kind}`;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.userData.repeatM = kind === 'oak' ? [2.4, 1.2] :
+      kind === 'stone' ? [1.2, 1.2] : kind === 'linen' ? [.22, .22] : [1, 1];
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  function roundedBoxGeometry(THREE, w, h, d, radius = .06) {
+    const geometry = new THREE.BoxGeometry(w, h, d, 6, 4, 6);
+    const r = Math.min(radius, w * .45, h * .45, d * .45);
+    const position = geometry.attributes.position, normal = geometry.attributes.normal;
+    const inner = [w / 2 - r, h / 2 - r, d / 2 - r];
+    for (let i = 0; i < position.count; i++) {
+      const p = [position.getX(i), position.getY(i), position.getZ(i)];
+      const center = p.map((v, axis) => clamp(v, -inner[axis], inner[axis]));
+      const delta = p.map((v, axis) => v - center[axis]);
+      const length = Math.hypot(...delta);
+      const n = delta.map(v => v / Math.max(EPS, length));
+      position.setXYZ(i, ...center.map((v, axis) => v + n[axis] * r));
+      normal.setXYZ(i, ...n);
+    }
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  function studioEnvironment(THREE, renderer) {
+    const studio = new THREE.Scene(), lights = [];
+    studio.background = new THREE.Color(0xdcd8ce);
+    const panel = (w, h, x, y, z, color, intensity) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      mesh.material.color.multiplyScalar(intensity);
+      mesh.position.set(x, y, z); mesh.lookAt(0, 0, 0);
+      studio.add(mesh); lights.push(mesh);
+    };
+    panel(8, 5, -5, 4, 3, 0xfff1d8, 3);
+    panel(5, 6, 5, 2, -4, 0xe4edff, 2);
+    panel(7, 7, 0, 6, 0, 0xffffff, 2);
+    const generator = new THREE.PMREMGenerator(renderer);
+    try { return generator.fromScene(studio, .02); }
+    finally { generator.dispose(); lights.forEach(disposeObject); }
+  }
+
   function disposeObject(object) {
     if (!object) return;
     const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -387,6 +470,24 @@
     const material = (color, more) => new THREE.MeshStandardMaterial({
       color, roughness: 0.82, metalness: 0, ...more
     });
+    const textures = new Map();
+    const finish = (kind, color = 0xffffff, more = {}) => {
+      if (!textures.has(kind)) textures.set(kind, finishTexture(THREE, kind));
+      const map = textures.get(kind);
+      return material(color, { map, bumpMap: map, bumpScale: kind === 'linen' ? .004 : .0015,
+        roughness: kind === 'stone' ? .32 : kind === 'oak' ? .58 : .9, ...more });
+    };
+    const textureUV = (geometry, rect, base, mat) => {
+      if (!mat.map) return;
+      const uv = geometry.attributes.uv, p = geometry.attributes.position, n = geometry.attributes.normal;
+      const [w, h] = mat.map.userData.repeatM;
+      for (let i = 0; i < uv.count; i++) {
+        const x = p.getX(i) + rect.x + rect.w / 2, z = p.getZ(i) + rect.y + rect.h / 2;
+        const vertical = Math.abs(n.getY(i)) < .5;
+        uv.setXY(i, (vertical && Math.abs(n.getX(i)) > .5 ? z : x) / w,
+          (vertical ? p.getY(i) + base : z) / h);
+      }
+    };
     const floors = [];
     const add = (owner, geometry, mat, ref, detail) => {
       const mesh = new THREE.Mesh(geometry, mat);
@@ -402,20 +503,26 @@
       pickables.push(mesh);
       return mesh;
     };
-    const localBox = (owner, scene, rect, base, height, mat, ref, detail, minimumSpan = EPS) => {
+    const localBox = (owner, scene, rect, base, height, mat, ref, detail, minimumSpan = EPS, radius = 0) => {
       if (!rect || !['x', 'y', 'w', 'h'].every(key => Number.isFinite(rect[key])) ||
           rect.w <= minimumSpan || rect.h <= minimumSpan || height <= EPS) return null;
-      const mesh = add(owner, new THREE.BoxGeometry(rect.w, height, rect.h), mat, ref, detail);
+      const geometry = radius ? roundedBoxGeometry(THREE, rect.w, height, rect.h, radius) :
+        new THREE.BoxGeometry(rect.w, height, rect.h);
+      textureUV(geometry, rect, base, mat);
+      const mesh = add(owner, geometry, mat, ref, detail);
       const p = toThree({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }, scene, base + height / 2);
       mesh.position.set(p.x, p.y, p.z);
       mesh.rotation.y = -finite(scene.headingDeg) * Math.PI / 180;
       return mesh;
     };
+    const softBox = (owner, scene, rect, base, height, mat, ref, detail) =>
+      localBox(owner, scene, rect, base, height, mat, ref, detail, EPS, .065);
     const bar = (owner, scene, a, b, thickness, base, height, mat, ref, detail) => {
       const p = toThree(a, scene, base + height / 2), q = toThree(b, scene, base + height / 2);
       const length = Math.hypot(q.x - p.x, q.z - p.z);
       if (length <= EPS || height <= EPS) return null;
       const mesh = add(owner, new THREE.BoxGeometry(length, height, thickness), mat, ref, detail);
+      textureUV(mesh.geometry, { x: 0, y: 0, w: length, h: thickness }, base, mat);
       mesh.position.set((p.x + q.x) / 2, p.y, (p.z + q.z) / 2);
       mesh.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x);
       return mesh;
@@ -423,41 +530,64 @@
     const renderFurnitureItem = (owner, scene, base, item, detail) => {
       if (!validRect(item.rect)) return;
       const ref = { kind: 'furniture', id: item.id }, type = String(item.type || '').toLowerCase();
-      const info = detail(item.label || item.type || 'Furniture', 'Furniture height and detailing are assumed preview dimensions.');
+      const info = detail(item.label || item.type || 'Furniture',
+        'Furniture heights, finishes and detailing are illustrative presentation defaults, not authored product or material specifications.');
       const r = item.rect;
       if (type === 'bed') {
-        localBox(owner, scene, r, base + 0.04, 0.22, material(0x837465), ref, info);
+        softBox(owner, scene, r, base + 0.04, 0.22, finish('oak', 0x8d7965), ref, info);
         const inset = { x: r.x + r.w * 0.03, y: r.y + r.h * 0.03, w: r.w * 0.94, h: r.h * 0.94 };
-        localBox(owner, scene, inset, base + 0.26, 0.2, material(0xc0c8d2), ref, info);
-        const pillows = bedPillows(r, item.headLocal), pillowMaterial = material(0xf3eee1);
+        softBox(owner, scene, inset, base + 0.26, 0.2, finish('linen'), ref, info);
+        const pillows = bedPillows(r, item.headLocal), pillowMaterial = finish('linen');
         if (!pillows.length) warnings.push(`${item.label || 'Bed'} has no known head direction; no pillows were inferred.`);
-        pillows.forEach(rect => localBox(owner, scene, rect, base + 0.46, 0.09, pillowMaterial, ref, info));
+        pillows.forEach(rect => softBox(owner, scene, rect, base + 0.46, 0.12, pillowMaterial, ref, info));
         if (!pillows.length) pillowMaterial.dispose();
+        if (pillows.length) {
+          const alongY = ['N', 'S'].includes(item.headLocal);
+          const atStart = ['N', 'W'].includes(item.headLocal);
+          const thickness = Math.min(.09, alongY ? r.h * .08 : r.w * .08);
+          const headboard = alongY ? { x: r.x, y: atStart ? r.y : r.y + r.h - thickness, w: r.w, h: thickness } :
+            { x: atStart ? r.x : r.x + r.w - thickness, y: r.y, w: thickness, h: r.h };
+          softBox(owner, scene, headboard, base + .2, .85, finish('linen', 0xb5a48f), ref, info);
+          const throwRect = alongY ? { x: inset.x, y: inset.y + inset.h * (atStart ? .65 : .12),
+            w: inset.w, h: inset.h * .22 } :
+            { x: inset.x + inset.w * (atStart ? .65 : .12), y: inset.y, w: inset.w * .22, h: inset.h };
+          softBox(owner, scene, throwRect, base + .46, .025, finish('linen', 0x929c99), ref, info);
+        }
         return;
       }
       if (type === 'sofa') {
-        const seatMat = material(0x637a8c), frameMat = material(0x4b5c6b);
-        localBox(owner, scene, r, base + PREVIEW.finishM, 0.22, frameMat, ref, info);
+        const seatMat = finish('linen', 0xd1cbc0), frameMat = finish('linen', 0xafa79a);
+        softBox(owner, scene, r, base + PREVIEW.finishM, 0.22, frameMat, ref, info);
         const horiz = r.w >= r.h;
         const backT = Math.min(0.22, (horiz ? r.h : r.w) * 0.28);
         const armT = Math.min(0.18, (horiz ? r.w : r.h) * 0.12);
         if (horiz) {
-          localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: backT }, base + 0.22, 0.56, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x + r.w - armT, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x + armT, y: r.y + backT, w: Math.max(EPS, r.w - 2 * armT), h: Math.max(EPS, r.h - backT) },
-            base + 0.22, 0.22, seatMat, ref, info);
+          softBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: backT }, base + 0.22, 0.56, frameMat, ref, info);
+          softBox(owner, scene, { x: r.x, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
+          softBox(owner, scene, { x: r.x + r.w - armT, y: r.y, w: armT, h: r.h }, base + 0.22, 0.36, frameMat, ref, info);
         } else {
-          localBox(owner, scene, { x: r.x, y: r.y, w: backT, h: r.h }, base + 0.22, 0.56, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x, y: r.y + r.h - armT, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
-          localBox(owner, scene, { x: r.x + backT, y: r.y + armT, w: Math.max(EPS, r.w - backT), h: Math.max(EPS, r.h - 2 * armT) },
-            base + 0.22, 0.22, seatMat, ref, info);
+          softBox(owner, scene, { x: r.x, y: r.y, w: backT, h: r.h }, base + 0.22, 0.56, frameMat, ref, info);
+          softBox(owner, scene, { x: r.x, y: r.y, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+          softBox(owner, scene, { x: r.x, y: r.y + r.h - armT, w: r.w, h: armT }, base + 0.22, 0.36, frameMat, ref, info);
+        }
+        const seats = Math.max(1, Math.min(4, Math.round((horiz ? r.w : r.h) / .7)));
+        for (let i = 0; i < seats; i++) {
+          const span = ((horiz ? r.w : r.h) - 2 * armT) / seats;
+          const seat = horiz ? { x: r.x + armT + i * span + .008, y: r.y + backT,
+            w: span - .016, h: r.h - backT - .015 } :
+            { x: r.x + backT, y: r.y + armT + i * span + .008,
+              w: r.w - backT - .015, h: span - .016 };
+          softBox(owner, scene, seat, base + .22, .22, seatMat, ref, info);
+          const cushion = horiz ? { x: seat.x + seat.w * .1, y: r.y + backT,
+            w: seat.w * .8, h: Math.min(.18, seat.h * .35) } :
+            { x: r.x + backT, y: seat.y + seat.h * .1,
+              w: Math.min(.18, seat.w * .35), h: seat.h * .8 };
+          softBox(owner, scene, cushion, base + .45, .32, seatMat, ref, info);
         }
         return;
       }
       if (type === 'tv') {
-        const consoleMat = material(0x6b5644), screenMat = material(0x1b222c, { roughness: 0.25, metalness: 0.2 });
+        const consoleMat = finish('oak', 0x99816a), screenMat = material(0x151a1d, { roughness: 0.12, metalness: 0.3 });
         localBox(owner, scene, r, base + PREVIEW.finishM, 0.42, consoleMat, ref, info);
         const horiz = r.w >= r.h;
         const scr = horiz
@@ -468,12 +598,70 @@
       }
       if (/cupboard|wardrobe/.test(type)) {
         localBox(owner, scene, r, base + PREVIEW.finishM, 0.08, material(0x6d5a46), ref, info);
-        localBox(owner, scene, r, base + PREVIEW.finishM + 0.08, 1.88, material(0xa88f71), ref, info);
+        const cabinet = finish('oak', 0xc7b5a0), handle = material(0x7e6c52, { roughness: .3, metalness: .65 });
+        localBox(owner, scene, r, base + PREVIEW.finishM + 0.08, 1.88, cabinet, ref, info);
+        const horiz = r.w >= r.h, count = Math.max(2, Math.min(6, Math.ceil((horiz ? r.w : r.h) / .6)));
+        const span = (horiz ? r.w : r.h) / count;
+        for (let i = 0; i < count; i++) {
+          const door = horiz ? { x: r.x + i * span + .008, y: r.y + r.h - .015, w: span - .016, h: .012 } :
+            { x: r.x + r.w - .015, y: r.y + i * span + .008, w: .012, h: span - .016 };
+          localBox(owner, scene, door, base + .12, 1.82, finish('oak', i % 2 ? 0xc5b29a : 0xd4c2aa), ref, info);
+          const grip = horiz ? { x: door.x + door.w * .8, y: door.y + .004, w: .012, h: .01 } :
+            { x: door.x + .004, y: door.y + door.h * .8, w: .01, h: .012 };
+          localBox(owner, scene, grip, base + .88, .23, handle, ref, info);
+        }
+        return;
+      }
+      if (/commode|toilet|^wc$/.test(type)) {
+        const ceramic = material(0xf3f0e8, { roughness: .18 });
+        softBox(owner, scene, { x: r.x + r.w * .2, y: r.y + r.h * .22, w: r.w * .6, h: r.h * .7 },
+          base + PREVIEW.finishM, .34, ceramic, ref, info);
+        softBox(owner, scene, { x: r.x + r.w * .08, y: r.y + r.h * .2, w: r.w * .84, h: r.h * .73 },
+          base + .34, .10, ceramic, ref, info);
+        softBox(owner, scene, { x: r.x + r.w * .15, y: r.y, w: r.w * .7, h: r.h * .22 },
+          base + .1, .65, ceramic, ref, info);
+        softBox(owner, scene, { x: r.x + r.w * .25, y: r.y + r.h * .32, w: r.w * .5, h: r.h * .43 },
+          base + .44, .005, material(0x6c7677, { roughness: .15 }), ref, info);
+        localBox(owner, scene, { x: r.x + r.w * .43, y: r.y + r.h * .07, w: r.w * .14, h: r.h * .06 },
+          base + .75, .01, material(0xa4abaa, { roughness: .2, metalness: .8 }), ref, info);
+        return;
+      }
+      if (type === 'shower' || type === 'shower-head' || type === 'tap') {
+        const chrome = material(0xb4babc, { roughness: .2, metalness: .85 });
+        const tap = type === 'tap', height = tap ? .88 : 2.05;
+        const stem = { x: r.x + r.w * .45, y: r.y + r.h * .06, w: r.w * .1, h: r.h * .1 };
+        localBox(owner, scene, stem, base + (tap ? .73 : .95), tap ? .18 : 1.12, chrome, ref, info);
+        localBox(owner, scene, { x: stem.x, y: stem.y, w: stem.w, h: r.h * .55 },
+          base + height, .025, chrome, ref, info);
+        softBox(owner, scene, { x: r.x + r.w * .2, y: r.y + r.h * .48, w: r.w * .6, h: r.h * .35 },
+          base + height - .025, .025, chrome, ref, info);
+        if (tap) {
+          localBox(owner, scene, { x: r.x + r.w * .24, y: r.y + r.h * .1, w: r.w * .52, h: r.h * .12 },
+            base + height + .025, .025, chrome, ref, info);
+        } else {
+          for (const t of [.3, .5, .7])
+            localBox(owner, scene, { x: r.x + r.w * t, y: r.y + r.h * .58, w: r.w * .035, h: r.h * .06 },
+              base + height - .03, .005, material(0x30383c), ref, info);
+          if (type === 'shower') {
+            softBox(owner, scene, r, base + PREVIEW.finishM, .05, material(0xebe8e0, { roughness: .3 }), ref, info);
+            localBox(owner, scene, { x: r.x + r.w * .45, y: r.y + r.h * .45, w: r.w * .1, h: r.h * .1 },
+              base + PREVIEW.finishM + .05, .006, chrome, ref, info);
+          }
+        }
+        return;
+      }
+      if (/sink|basin/.test(type)) {
+        const ceramic = material(0xeeeae1, { roughness: .2 });
+        softBox(owner, scene, r, base + .73, .15, ceramic, ref, info);
+        softBox(owner, scene, { x: r.x + r.w * .14, y: r.y + r.h * .12, w: r.w * .72, h: r.h * .7 },
+          base + .88, .008, material(0x8d9b9d, { roughness: .26, metalness: .4 }), ref, info);
+        localBox(owner, scene, { x: r.x + r.w * .47, y: r.y + r.h * .04, w: r.w * .06, h: r.h * .05 },
+          base + .88, .18, material(0x9b9fa0, { roughness: .2, metalness: .85 }), ref, info);
         return;
       }
       if (/counter|kitchen|slab/.test(type)) {
-        localBox(owner, scene, r, base + PREVIEW.finishM, 0.82, material(0xc7c2b6), ref, info);
-        localBox(owner, scene, r, base + PREVIEW.finishM + 0.82, 0.06, material(0x3b4147, { roughness: 0.35 }), ref, info);
+        localBox(owner, scene, r, base + PREVIEW.finishM, 0.82, finish('oak', 0xd8cbbb), ref, info);
+        softBox(owner, scene, r, base + PREVIEW.finishM + 0.82, 0.06, finish('stone', 0x5a5b57), ref, info);
         const topY = base + PREVIEW.finishM + 0.88;
         const horiz = r.w >= r.h;
         const longLen = horiz ? r.w : r.h, depth = horiz ? r.h : r.w;
@@ -542,12 +730,25 @@
         return;
       }
       if (/dining|table/.test(type)) {
-        const topMat = material(0x8c6d51), legMat = material(0x654c38);
-        localBox(owner, scene, r, base + 0.72, 0.06, topMat, ref, info);
+        const topMat = /dining/.test(type) ? finish('stone', 0xbeb3a1) : finish('oak');
+        const legMat = material(0x4b443b, { roughness: .4, metalness: .35 });
+        softBox(owner, scene, r, base + 0.72, 0.06, topMat, ref, info);
         const leg = Math.min(0.08, r.w * 0.12, r.h * 0.12);
         for (const [lx, ly] of [[r.x, r.y], [r.x + r.w - leg, r.y], [r.x, r.y + r.h - leg], [r.x + r.w - leg, r.y + r.h - leg]]) {
           localBox(owner, scene, { x: lx, y: ly, w: leg, h: leg }, base + PREVIEW.finishM, 0.72 - PREVIEW.finishM, legMat, ref, info);
         }
+        return;
+      }
+      if (/chair|stool/.test(type)) {
+        const upholstery = finish('linen', 0xb9ab97), legs = material(0x554d42, { metalness: .25 });
+        const leg = Math.min(.04, r.w * .08, r.h * .08);
+        for (const x of [r.x + leg, r.x + r.w - leg * 2])
+          for (const y of [r.y + leg, r.y + r.h - leg * 2])
+            localBox(owner, scene, { x, y, w: leg, h: leg }, base + PREVIEW.finishM, .4, legs, ref, info);
+        softBox(owner, scene, r, base + .42, .08, upholstery, ref, info);
+        if (!/stool/.test(type)) softBox(owner, scene,
+          { x: r.x, y: r.y + r.h * .82, w: r.w, h: r.h * .18 },
+          base + .48, .36, upholstery, ref, info);
         return;
       }
       const height = /sink|basin/.test(type) ? 0.88 : /desk/.test(type) ? 0.75 : /chair|toilet|wc/.test(type) ? 0.48 : 0.6;
@@ -557,7 +758,7 @@
       const groundScene = validScenes.reduce((a, b) => a.floorElevationM < b.floorElevationM ? a : b);
       const plot = groundScene.coordinateSpace === 'site-local' ? groundScene.plot : groundScene.floor;
       localBox(group, groundScene, { x: plot.x - 0.5, y: plot.y - 0.5, w: plot.w + 1, h: plot.h + 1 },
-        groundScene.floorElevationM - PREVIEW.slabM - 0.06, 0.04, material(0xb1b5a1));
+        groundScene.floorElevationM - PREVIEW.slabM - 0.06, 0.04, material(0xe6e1d7));
       const seenWalls = new Set(), seenObstacles = new Set();
       for (const scene of shown) {
         const owner = new THREE.Group();
@@ -568,7 +769,7 @@
         const detail = (label, note = '') => ({ label, note, floorId: scene.floorId, floorName });
         const base = scene.floorElevationM;
         const footprint = validRect(scene.building) ? scene.building : scene.floor;
-        localBox(owner, scene, footprint, base - PREVIEW.slabM, PREVIEW.slabM, material(0x929ca5));
+        localBox(owner, scene, footprint, base - PREVIEW.slabM, PREVIEW.slabM, material(0xd1cbc0));
         const roofThickness = finite(project.building?.roofThicknessM, 0.15);
         if (roofThickness > EPS) {
           const roof = localBox(owner, scene, footprint, base + scene.wallHeightM, roofThickness, material(0xadb6be));
@@ -583,17 +784,16 @@
           const regions = roomFloorRegions(room);
           if (!regions.length) continue;
           const type = String(room.type || '').toLowerCase();
-          const color = /bath|toilet|utility/.test(type) ? 0xb4c7cc : /kitchen/.test(type) ? 0xcac6ad :
-            /bed/.test(type) ? 0xc4c5d6 : type === 'corridor' ? 0xe7dfd0 : type === 'staircase' ? 0xd2c4b0 :
-            type === 'lift' ? 0xc9d0d6 : 0xd4c6b2;
-          const mat = material(color), ref = { kind: 'room', id: room.id };
+          const mat = /bath|toilet|utility|kitchen|lift/.test(type) ? finish('stone') : finish('oak');
+          const ref = { kind: 'room', id: room.id };
           const info = detail(room.label || 'Room',
             type === 'staircase'
               ? (nextAbove
                   ? 'Schematic two-flight staircase rising to the next floor elevation; tread/riser geometry and slab openings are not engineered.'
                   : 'Schematic two-flight staircase (illustrative ceiling-height rise; no upper floor elevation linked).')
               : type === 'lift' && room.liftEnclosure === 'open'
-                ? 'Schematic open lift frame; shaft structure and clearances are not engineered.' : '');
+                ? 'Schematic open lift frame; shaft structure and clearances are not engineered.' :
+                  'Wood/stone finishes are illustrative styling, not saved material specifications.');
           // Valid clipping fragments can be thinner than the legacy full-box cutoff.
           for (const region of regions)
             localBox(owner, scene, region, base, PREVIEW.finishM, mat, ref, info, 0);
@@ -688,9 +888,38 @@
           const geometry = new THREE.BufferGeometry();
           geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
           geometry.computeVertexNormals();
-          add(owner, geometry, material(wall.exterior ? 0xddd6c6 : 0xe9e4d9),
+          const uv = [];
+          const alongX = Math.abs(wall.end.x - wall.start.x) > EPS;
+          const a = finite(scene.headingDeg) * Math.PI / 180;
+          for (let i = 0; i < positions.length; i += 3) {
+            const x = positions[i] * Math.cos(a) + positions[i + 2] * Math.sin(a);
+            const y = -positions[i] * Math.sin(a) + positions[i + 2] * Math.cos(a);
+            uv.push(alongX ? x : y, positions[i + 1]);
+          }
+          geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          const colors = [];
+          for (let i = 1; i < positions.length; i += 3) {
+            const height = Math.max(0, positions[i] - finite(wall.baseM, base));
+            const shade = .86 + .14 * (1 - Math.exp(-height * 4));
+            colors.push(shade, shade, shade);
+          }
+          geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+          const wallMesh = add(owner, geometry, finish('plaster', wall.exterior ? 0xf3eee5 : 0xffffff, { vertexColors: true }),
             { kind: 'wall', id: wall.id }, detail(wall.exterior ? 'Exterior wall' : 'Shared partition',
               'Structural role is not verified.'));
+          const length = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+          const ux = (wall.end.x - wall.start.x) / length, uy = (wall.end.y - wall.start.y) / length;
+          const skirting = material(0xe6dfd1, { roughness: .55 });
+          const strips = wallGrid(wall, hosted.get(wall.id)).cells.filter(cell => cell.bottomM <= EPS);
+          for (const cell of strips) for (const sign of [-1, 1]) {
+            const depth = wall.thicknessM / 2 + .006;
+            const at = offset => ({ x: wall.start.x + ux * offset - uy * depth * sign,
+              y: wall.start.y + uy * offset + ux * depth * sign });
+            const trim = bar(wallMesh, scene, at(cell.startM), at(cell.endM), .014,
+              finite(wall.baseM, base), Math.min(.095, cell.topM), skirting);
+            if (trim) trim.userData.entityRef = wallMesh.userData.entityRef;
+          }
+          if (!strips.length) skirting.dispose();
         }
         for (const opening of scene.openings || []) {
           const wall = walls.get(opening.wallId);
@@ -710,7 +939,7 @@
           const info = detail(opening.kind === 'window' ? 'Window' : `${opening.kind === 'hinged' ? 'Hinged' : 'Sliding'} door`,
             opening.kind === 'hinged' ? `${operation} Leaf and frame dimensions are schematic.` :
               `${operation} Pane/track motion is unspecified; the glazing shown is not a measured free opening.`);
-          const frame = material(0x6b7e83);
+          const frame = material(opening.kind === 'window' ? 0x353b3b : 0x6b6254, { roughness: .36, metalness: .45 });
           const frameWidth = Math.min(PREVIEW.frameM, opening.widthM / 6, opening.heightM / 6);
           bar(owner, scene, left, right, frameWidth, low + opening.heightM - frameWidth, frameWidth, frame, ref, info);
           if (opening.kind !== 'hinged') {
@@ -725,12 +954,79 @@
             for(let index=0;index<(opening.leafCount||1);index++){
             const leaf = doorLeaf(opening, wall, model,index);
             bar(owner, scene, leaf.hinge, leaf.end, PREVIEW.doorLeafM, low + 0.015,
-              Math.max(EPS, opening.heightM - 0.03), material(0xb39770), ref, info);
+              Math.max(EPS, opening.heightM - 0.03), finish('oak', 0xc8b599), ref, info);
+            const dx = leaf.end.x - leaf.hinge.x, dy = leaf.end.y - leaf.hinge.y;
+            const span = Math.hypot(dx, dy), nx = -dy / span, ny = dx / span;
+            const panelAt = t => ({ x: leaf.hinge.x + dx * t + nx * .022,
+              y: leaf.hinge.y + dy * t + ny * .022 });
+            bar(owner, scene, panelAt(.12), panelAt(.88), .012, low + .18,
+              Math.max(EPS, opening.heightM - .36), finish('oak', 0xd4c1a5), ref, info);
+            bar(owner, scene, panelAt(.76), panelAt(.9), .028, low + 1.02,
+              .025, material(0x8c7960, { roughness: .24, metalness: .85 }), ref, info);
             }
           } else {
-            const glass = material(0x73bed2, { transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
-            bar(owner, scene, at(opening.offsetM + frameWidth), at(opening.offsetM + opening.widthM - frameWidth),
-              PREVIEW.glassM, low + frameWidth, opening.heightM - 2 * frameWidth, glass, ref, info);
+            const glass = new THREE.MeshPhysicalMaterial({ color: 0xdce5e2, roughness: .08, metalness: 0,
+              clearcoat: 1, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide });
+            const style = opening.kind === 'window' ? opening.windowType : undefined;
+            const operation = style === 'sealed' ? 0 : clamp(finite(opening.openFraction), 0, 1);
+            const width = opening.widthM - 2 * frameWidth, height = opening.heightM - 2 * frameWidth;
+            const pane = (offset, span, bottom, tall, hinge, rotation) => {
+              const pivot = new THREE.Group();
+              owner.add(pivot);
+              const anchor = toThree(at(offset + (hinge === 'side' ? 0 : span / 2)), scene, bottom +
+                (hinge === 'top' ? tall : hinge === 'bottom' ? 0 : tall / 2));
+              const direction = toThree(at(offset + .1), scene, anchor.y);
+              pivot.position.set(anchor.x, anchor.y, anchor.z);
+              pivot.rotation.y = -Math.atan2(direction.z - anchor.z, direction.x - anchor.x);
+              if (hinge === 'side' || hinge === 'centre') pivot.rotation.y += rotation;
+              else pivot.rotation.x = rotation;
+              const mesh = add(pivot, new THREE.BoxGeometry(span, tall, PREVIEW.glassM), glass, ref, info);
+              mesh.position.set(hinge === 'side' ? span / 2 : 0,
+                hinge === 'top' ? -tall / 2 : hinge === 'bottom' ? tall / 2 : 0, 0);
+              mesh.userData.windowStyle = style;
+            };
+            const start = opening.offsetM + frameWidth, bottom = low + frameWidth;
+            if (style === 'louvered') {
+              const count = Math.max(2, Math.ceil(height / .18));
+              for (let i = 0; i < count; i++)
+                pane(start, width, bottom + i * height / count, height / count * .92, 'blade', operation * Math.PI / 3);
+            } else if (style === 'sliding2' || style === 'sliding3') {
+              const count = style === 'sliding3' ? 3 : 2, span = width / count;
+              for (let i = 0; i < count; i++) {
+                pane(start + i * span + (i === 0 ? operation * span * .85 : 0), span, bottom, height, 'fixed', 0);
+                if (i > 0) bar(owner, scene, at(start + i * span), at(start + i * span + frameWidth / 2),
+                  PREVIEW.frameM, bottom, height, frame, ref, info);
+              }
+            } else if (['awning', 'hopper', 'pivot', 'casement', 'sealed'].includes(style)) {
+              const hinge = { awning: 'top', hopper: 'bottom', pivot: 'centre', casement: 'side', sealed: 'fixed' }[style];
+              pane(start, width, bottom, height, hinge, operation * (hinge === 'top' ? -1 : 1) *
+                (hinge === 'side' || hinge === 'centre' ? Math.PI / 2 : Math.PI / 4));
+            } else bar(owner, scene, at(start), at(start + width), PREVIEW.glassM, bottom, height, glass, ref, info);
+            if (!style && opening.widthM > 1.3) {
+              const middle = at(opening.offsetM + opening.widthM / 2);
+              localBox(owner, scene, { x: middle.x - frameWidth / 3, y: middle.y - frameWidth / 3,
+                w: frameWidth * 2 / 3, h: frameWidth * 2 / 3 },
+                low, opening.heightM, frame, ref, info);
+            }
+            if (opening.kind === 'window' && wall.exterior && opening.widthM > .8) {
+              const cloth = finish('linen', 0xf2eee5);
+              const width = Math.min(.24, opening.widthM * .12), depth = Math.max(.015, wall.thicknessM / 2);
+              for (const start of [opening.offsetM + frameWidth, opening.offsetM + opening.widthM - frameWidth - width]) {
+                const clothGeometry = new THREE.PlaneGeometry(width, opening.heightM - 2 * frameWidth, 18, 1);
+                const vertices = clothGeometry.attributes.position;
+                for (let i = 0; i < vertices.count; i++)
+                  vertices.setZ(i, Math.sin((vertices.getX(i) / width + .5) * Math.PI * 8) * .014);
+                clothGeometry.computeVertexNormals();
+                const curtain = add(owner, clothGeometry, cloth, ref, info);
+                const p = toThree(at(start + width / 2), scene, low + opening.heightM / 2);
+                const q = toThree(at(start + width / 2 + .1), scene, low + opening.heightM / 2);
+                curtain.position.set(p.x, p.y, p.z);
+                curtain.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x);
+                const normal = new THREE.Vector3(-(q.z - p.z), 0, q.x - p.x).normalize();
+                curtain.position.addScaledVector(normal, depth);
+                cloth.side = THREE.DoubleSide;
+              }
+            }
           }
         }
         for (const item of scene.furniture || []) {
@@ -920,6 +1216,7 @@
     const floor = validRect(scene.building) ? scene.building : scene.floor;
     const domain = { x: floor.x + clearance, y: floor.y + clearance,
       w: floor.w - clearance * 2, h: floor.h - clearance * 2 };
+    const areas = [domain, ...(scene.rooms || []).filter(room => room.type === 'corridor').flatMap(roomFloorRegions)];
     for (const wall of scene.walls || []) {
       if (![wall.heightM, wall.thicknessM].every(Number.isFinite))
         throw new Error('Walkthrough needs supplied wall heights and thicknesses.');
@@ -972,9 +1269,10 @@
       else if (['lift', 'staircase'].includes(room.type) && validRect(room.rect)) obstacles.push(inflate(room.rect));
     }
     for (const item of [...(scene.furniture || []), ...(scene.obstacles || [])]) {
-      if (validRect(item.rect)) obstacles.push(inflate(item.rect));
+      const rect = item.rect || item;
+      if (validRect(rect)) obstacles.push(inflate(rect));
     }
-    const free = p => (contains(domain, p) || approaches.some(r => contains(r, p))) &&
+    const free = p => [...areas, ...approaches].some(r => contains(r, p)) &&
       !obstacles.some(r => contains(r, p));
     const intersects = (a, b, r) => {
       let lo = 0, hi = 1;
@@ -992,7 +1290,7 @@
     };
     const clear = (a, b) => {
       if (!free(a) || !free(b) || obstacles.some(r => intersects(a, b, r))) return false;
-      const coverage = [domain, ...approaches].map(r => intersects(a, b, r)).filter(Boolean)
+      const coverage = [...areas, ...approaches].map(r => intersects(a, b, r)).filter(Boolean)
         .sort((x, y) => x[0] - y[0]);
       let end = 0;
       for (const [lo, hi] of coverage) {
@@ -1003,6 +1301,8 @@
     };
     for (const r of obstacles) for (const x of [r.x - margin, r.x + r.w + margin])
       for (const y of [r.y - margin, r.y + r.h + margin]) nodes.push({ x, y });
+    for (const r of areas) for (const x of [r.x + clearance, r.x + r.w - clearance])
+      for (const y of [r.y + clearance, r.y + r.h - clearance]) nodes.push({ x, y });
     const vertices = [...new Map(nodes.filter(free).map(p => [`${p.x},${p.y}`, p])).values()];
     const links = vertices.map(() => []);
     for (let i = 0; i < vertices.length; i++) for (let j = i + 1; j < vertices.length; j++) {
@@ -1615,6 +1915,8 @@
       const direction = new r.THREE.Vector3(sun.vector.east, sun.vector.up, -sun.vector.north).normalize();
       r.sun.position.copy(center).addScaledVector(direction, radius * 3);
       r.sun.target.position.copy(center);
+      r.fill.position.copy(center).add(new r.THREE.Vector3(-radius, radius * 2, -radius));
+      r.fill.target.position.copy(center);
       r.sun.intensity = sun.vector.up > 0 ? 2.4 : 0;
       r.sun.castShadow = sun.vector.up > 0;
       const camera = r.sun.shadow.camera;
@@ -1623,7 +1925,7 @@
       camera.near = 0.1; camera.far = radius * 7;
       camera.updateProjectionMatrix();
       r.sun.shadow.bias = -0.00015;
-      r.sun.shadow.normalBias = 0.015;
+      r.sun.shadow.normalBias = 0.008;
     }
     function rebuild() {
       const r = runtime;
@@ -1700,7 +2002,7 @@
       const aspect = Math.max(0.2, ui.viewport.clientWidth / Math.max(1, ui.viewport.clientHeight));
       const vertical = r.camera.fov * Math.PI / 180, horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
       const distance = Math.max(2, sphere.radius / Math.sin(Math.min(vertical, horizontal) / 2) * 1.12);
-      const direction = new r.THREE.Vector3(1, 0.85, 1).normalize();
+      const direction = new r.THREE.Vector3(1, 1.8, 1).normalize();
       r.controls.target.copy(sphere.center);
       r.camera.position.copy(sphere.center).addScaledVector(direction, distance);
       r.camera.far = Math.max(100, distance * 6);
@@ -1891,7 +2193,8 @@
     function enterWalkthrough({ autoPlay = false } = {}) {
       const r = runtime;
       if (!r?.camera) return;
-      refreshWalkthroughData();
+      try { refreshWalkthroughData(); }
+      catch (error) { message(`Walkthrough unavailable: ${error.message}`, true); return; }
       if (!walkState.waypoints.length) {
         message('No rooms available for 3D walkthrough on the active floor.', true);
         return;
@@ -1998,6 +2301,7 @@
         r.cleanup.forEach(fn => fn());
         r.controls?.dispose();
         if (r.world) disposeObject(r.world);
+        r.environment?.dispose();
         r.renderer?.dispose();
         if (r.renderer) r.renderer.forceContextLoss();
         else r.context?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -2083,13 +2387,17 @@
         r.renderer = new THREE.WebGLRenderer({ canvas, context: r.context, antialias: true });
         r.renderer.outputColorSpace = THREE.SRGBColorSpace;
         r.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        r.renderer.toneMappingExposure = 1;
+        r.renderer.toneMappingExposure = .95;
         r.renderer.shadowMap.enabled = true;
         r.renderer.shadowMap.type = THREE.PCFShadowMap;
         r.world = new THREE.Scene();
+        r.environment = studioEnvironment(THREE, r.renderer);
+        r.world.environment = r.environment.texture;
+        r.world.environmentIntensity = .35;
         const theme = () => {
           const bg = window.getComputedStyle(host).getPropertyValue('--panel2').trim();
-          r.world.background = new THREE.Color(bg || 0x1c2430);
+          const panel = new THREE.Color(bg || 0x1c2430);
+          r.world.background = new THREE.Color(panel.r + panel.g + panel.b < .6 ? 0x252927 : 0xf0ede7);
           if (r.outline) {
             const accent = window.getComputedStyle(host).getPropertyValue('--acc').trim();
             r.outline.material.color.set(accent || 0x2f81f7);
@@ -2108,10 +2416,13 @@
         r.controls.listenToKeyEvents(canvas);
         r.controls.addEventListener('change', requestRender);
         r.cleanup.push(() => r.controls.removeEventListener('change', requestRender));
-        r.world.add(new THREE.HemisphereLight(0xe7efff, 0x77705c, 1.65));
+        r.world.add(new THREE.HemisphereLight(0xfff6e9, 0x9b9180, 1.5));
         r.sun = new THREE.DirectionalLight(0xfff2da, 2.4);
-        r.sun.shadow.mapSize.set(1024, 1024);
+        r.sun.shadow.mapSize.set(2048, 2048);
+        r.sun.shadow.radius = 3;
         r.world.add(r.sun, r.sun.target);
+        r.fill = new THREE.DirectionalLight(0xe7efff, .65);
+        r.world.add(r.fill, r.fill.target);
         r.outline = new THREE.Box3Helper(new THREE.Box3(), 0x2f81f7);
         r.outline.material.depthTest = false;
         r.outline.material.toneMapped = false;
@@ -2367,5 +2678,6 @@
   }
 
   return { THREE_VERSION, PREVIEW, toThree, wallGrid, wallSurfaceData, bedPillows, doorLeaf, layerCounts,
-    buildContent, buildLight, buildWalkNavigation, walkMotion, buildWalkthroughWaypoints, currentLight, disposeObject, resolveSun, mount };
+    buildContent, buildLight, finishTexture, roundedBoxGeometry, studioEnvironment,
+    buildWalkNavigation, walkMotion, buildWalkthroughWaypoints, currentLight, disposeObject, resolveSun, mount };
 });

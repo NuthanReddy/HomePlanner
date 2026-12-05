@@ -1012,8 +1012,10 @@ body.room-plan-lock{overflow:hidden}
                 <option value="stool">Stool</option>
                 <option value="sink">Kitchen sink</option>
                 <option value="wash-basin">Wash basin</option>
-                <option value="commode">Commode / WC</option>
+                <option value="commode">Western toilet / WC</option>
                 <option value="shower">Shower</option>
+                <option value="shower-head">Shower head</option>
+                <option value="tap">Tap / faucet</option>
                 <option value="kitchen-counter">Kitchen counter</option>
                 <option value="fan">Fan</option>
                 <option value="refrigerator">Refrigerator</option>
@@ -1123,12 +1125,20 @@ body.room-plan-lock{overflow:hidden}
                   <p>Bathroom / kitchen. Water and waste connections, mounting height and access clearances require separate review.</p>
                 </div>
                 <div class="component-entry" data-component-panel="commode" hidden>
-                  <button type="button" class="component-item" draggable="true" data-component="commode"><span class="component-shape">WC</span><span><b>Commode / WC</b><small>1.5 × 2.5 ft suggested footprint</small></span></button>
+                  <button type="button" class="component-item" draggable="true" data-component="commode"><span class="component-shape">WC</span><span><b>Western toilet / WC</b><small>1.5 × 2.5 ft suggested footprint</small></span></button>
                   <p>Bathroom. Placement does not create soil or water connections or establish accessible clearance.</p>
                 </div>
                 <div class="component-entry" data-component-panel="shower" hidden>
                   <button type="button" class="component-item" draggable="true" data-component="shower"><span class="component-shape">SHWR</span><span><b>Shower</b><small>3 × 3 ft suggested plan envelope</small></span></button>
                   <p>Bathroom. No drain, water connection, floor fall, waterproofing or enclosure-door clearance is inferred.</p>
+                </div>
+                <div class="component-entry" data-component-panel="shower-head" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="shower-head"><span class="component-shape">HEAD</span><span><b>Shower head</b><small>1 × 1 ft editable symbol envelope</small></span></button>
+                  <p>Bathroom. Standalone placement symbol, not a wall host or supplied mounting height. Does not create water connections.</p>
+                </div>
+                <div class="component-entry" data-component-panel="tap" hidden>
+                  <button type="button" class="component-item" draggable="true" data-component="tap"><span class="component-shape">TAP</span><span><b>Tap / faucet</b><small>0.5 × 0.5 ft editable symbol envelope</small></span></button>
+                  <p>Bathroom / kitchen. Standalone symbol; basin/countertop overlap, mounting and water connections are not inferred.</p>
                 </div>
               <div class="component-entry" data-component-panel="fan" hidden>
                 <button type="button" class="component-item" draggable="true" data-component="fan"><span class="component-shape">FAN</span><span><b>Fan</b><small>4 × 4 ft suggested plan envelope</small></span></button>
@@ -1178,8 +1188,20 @@ body.room-plan-lock{overflow:hidden}
                 <button type="button" class="component-item" draggable="true" data-component="window">
                   <span class="component-shape">WIN</span><span><b>Window</b><small id="componentWindowSize">4 × 4 ft · snap to exterior wall</small></span>
                 </button>
+                <label>Window style (new placements)<select id="manualWindowType">
+                  <option value="" selected>Follow generated window default</option>
+                  <option value="casement">Casement</option>
+                  <option value="sealed">Sealed / fixed</option>
+                  <option value="awning">Awning · top hinged</option>
+                  <option value="hopper">Hopper · bottom hinged</option>
+                  <option value="pivot">Pivot</option>
+                  <option value="louvered">Louvered</option>
+                  <option value="sliding2">Two-pane sliding</option>
+                  <option value="sliding3">Three-pane sliding</option>
+                </select></label>
+                <div class="library-note">Sealed windows cannot open. Awning, hopper, pivot and louvered openable capacity stays unknown until supplied in Properties. Styles do not resize existing windows.</div>
                 <details><summary>Override window size and type (optional)</summary>
-                <label>Window type / operability<select id="windowType">
+                <label>Generated-window sizing default<select id="windowType">
                   <option value="casement" selected>Casement — 90% openable</option>
                   <option value="sliding2">2-pane sliding — 50% openable</option>
                   <option value="sliding3">3-pane sliding — 67% openable</option>
@@ -2215,8 +2237,10 @@ const ROOM_COMPONENTS = {
   stool:{label:'Stool',rooms:['living','bedroom','kitchen','bathroom'],w:1.5*FT,h:1.5*FT},
   sink:{label:'Kitchen sink',rooms:['kitchen'],w:2*FT,h:2*FT},
   'wash-basin':{label:'Wash basin',rooms:['bathroom','kitchen'],w:2*FT,h:1.5*FT},
-  commode:{label:'Commode / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
+  commode:{label:'Western toilet / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
   shower:{label:'Shower',rooms:['bathroom'],w:3*FT,h:3*FT},
+  'shower-head':{label:'Shower head',rooms:['bathroom'],w:FT,h:FT},
+  tap:{label:'Tap / faucet',rooms:['bathroom','kitchen'],w:.5*FT,h:.5*FT},
   'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT},
   fan:{label:'Fan',rooms:['dining','living','bedroom','kitchen'],w:4*FT,h:4*FT},
   refrigerator:{label:'Refrigerator',rooms:['kitchen','dining','living'],w:2.5*FT,h:2.5*FT},
@@ -2229,7 +2253,7 @@ const ROOM_COMPONENTS = {
 };
 const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter','fan','refrigerator',
   'washing-machine','dishwasher','cooker','microwave','tv','ac','workstation','office-chair',
-  'projector','table-rack','stool','sink','wash-basin','commode','shower']);
+  'projector','table-rack','stool','sink','wash-basin','commode','shower','shower-head','tap']);
 
 const roomClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const roomFt = id => HomePlannerRoomInputs.readNumber(id) * FT;
@@ -2302,6 +2326,7 @@ function roomPlannerConfig(){
       doorLeafCount:Number($('manualDoorLeaves').value),
       windowWidth:roomFt('manualWindowW'),
       windowHeight:roomFt('manualWindowH'),
+      windowType:$('manualWindowType')?.value||$('windowType').value,
       wallWidth:roomFt('manualWallOpeningW'),
       fullWall:$('fullWallOpening').checked
     }
@@ -3853,10 +3878,10 @@ function roomApplySavedOpenings(g,plan,cfg,signature){
     const built=roomOpeningSegmentFromRecord(record,p);
     const common={...record,...built,global:roomLocalEdgeGlobal(record.edge,g.frontEdge),custom:true};
     if(record.type==='window'){
-      const operability=Number.isFinite(record.operability)?record.operability:cfg.window.operability;
+      const operability=record.operability===null?null:Number.isFinite(record.operability)?record.operability:cfg.window.operability;
       const height=record.height||cfg.openingComponents.windowHeight;
       const window={...common,label:record.label||`${p.req.label} custom window`,height,
-        area:built.width*height,openableArea:built.width*height*operability,
+        area:built.width*height,openableArea:operability===null?null:built.width*height*operability,
         operability,windowType:record.windowType||cfg.window.type,role:'manual'};
       plan.openings.windows.push(window);customOpenings.push(window);
     }else{
@@ -4001,8 +4026,11 @@ function roomDropOpeningComponent(ctx,type,point){
       const offsetM=roomClamp(along-widthM/2,0,Math.max(0,length-widthM));
       if(offsetM+widthM>length+1e-7)throw new Error('The opening must fit within the selected wall span. Choose a longer wall or override its width.');
       const heightM=type==='window'?cfg.openingComponents.windowHeight:cfg.openingComponents.doorHeight;
+      const windowType=cfg.openingComponents.windowType||cfg.window.type;
+      const style=window.HomePlannerModel.WINDOW_STYLES[windowType];
       window.HomePlanner.execute({type:type==='window'?'add-window':'add-door',wallId:host.id,offsetM,widthM,heightM,
-        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM}:{hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
+        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM,windowType,operability:style.operableFraction}:
+          {hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
       status.innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to the wall.</b> Offset ${f1(offsetM/FT)} ft from wall start. Drag the opening on the plan to move it.`;
       return true;
     }catch(error){
@@ -4211,7 +4239,7 @@ function roomScienceItems(g,plan,cfg){
   const byRoom=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const doorFor=id=>plan.openings.doors.find(d=>d.roomId===id);
   const exterior=eligible.filter(p=>byRoom(p.req.id).length);
-  const openableFor=id=>byRoom(id).reduce((s,w)=>s+w.openableArea,0);
+  const openableFor=id=>byRoom(id).reduce((s,w)=>Number.isFinite(w.openableArea)?s+w.openableArea:NaN,0);
   const openingPass=eligible.filter(p=>roomUsableArea(p)>ROOM_EPS&&openableFor(p.req.id)>=roomUsableArea(p)*.10-ROOM_EPS);
   const bathrooms=eligible.filter(p=>p.req.type==='bathroom');
   const bathOpenable=bathrooms.filter(p=>byRoom(p.req.id).length&&openableFor(p.req.id)>=.37-ROOM_EPS);
@@ -4284,7 +4312,7 @@ function roomScienceItems(g,plan,cfg){
 function roomGreenItems(g,plan,cfg){
   if(!cfg.green)return [];
   const windowsFor=id=>plan.openings.windows.filter(w=>w.roomId===id);
-  const openableFor=id=>windowsFor(id).reduce((s,w)=>s+w.openableArea,0);
+  const openableFor=id=>windowsFor(id).reduce((s,w)=>Number.isFinite(w.openableArea)?s+w.openableArea:NaN,0);
   const regular=plan.placed.filter(p=>['living','dining','bedroom','kitchen'].includes(p.req.type));
   const ventilated=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const regularArea=regular.reduce((s,p)=>s+roomUsableArea(p),0);
@@ -5816,7 +5844,7 @@ function renderRoomPlanner(r){
     const wins=plan.openings.windows.filter(w=>w.roomId===p.req.id);
     const doors=plan.openings.doors.filter(d=>d.roomId===p.req.id);
     const passages=(plan.wallOpenings||[]).filter(o=>o.roomId===p.req.id&&o.width>=ROOM_DOOR_MIN);
-    const openings=(wins.length?wins.map(w=>`${w.global} window ${w.area.toFixed(2)} m² gross · ${(w.operability*100).toFixed(0)}% = ${w.openableArea.toFixed(2)} m² openable`).join(' + '):'no exterior window')+
+    const openings=(wins.length?wins.map(w=>`${w.global} window ${w.area.toFixed(2)} m² gross · ${Number.isFinite(w.openableArea)?`${(w.operability*100).toFixed(0)}% = ${w.openableArea.toFixed(2)} m² openable`:'openable capacity unknown'}`).join(' + '):'no exterior window')+
       (doors.length?` · ${doors.map(d=>d.kind==='balcony-slider'?`${d.global} ${f1(d.width/FT)} ft sliding balcony door`:
         `${d.global} ${f1(d.width/FT)} ft door → ${roomEscapeMarkup(d.targetLabel)}`).join(' + ')}`:passages.length?'':' · no access opening')+
       (passages.length?` · ${passages.map(o=>`${f1(o.width/FT)} ft open connection to ${roomEscapeMarkup(o.targetLabel||'passage')}`).join(' + ')}`:'');

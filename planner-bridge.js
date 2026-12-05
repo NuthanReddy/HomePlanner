@@ -365,6 +365,15 @@
         :'The schematic circulation model requires a door span of at least 0.68 m.');
       if(!Number.isFinite(values.openFraction)||values.openFraction<0||values.openFraction>1)
         throw new Error('Opening fraction must be between zero and one.');
+      if(kind==='window'){
+        if(id===null&&values.windowType!==undefined&&!Object.hasOwn(Model.WINDOW_STYLES,values.windowType))
+          throw new Error('Choose a supported window style.');
+        if(values.operability!==undefined&&values.operability!==null&&
+          (!Number.isFinite(values.operability)||values.operability<0||values.operability>1))
+          throw new Error('Potential openable fraction must be between zero and one, or unknown.');
+        if(values.windowType==='sealed'&&(values.openFraction!==0||values.operability!=null&&values.operability!==0))
+          throw new Error('A sealed window has zero operating and potential openable fractions.');
+      }
       if(kind==='hinged'){
         if(!['start','end'].includes(values.hinge))throw new Error('Choose a valid hinge end.');
         if(!['left','right'].includes(values.swing))throw new Error('Choose a valid swing side.');
@@ -518,6 +527,7 @@
           if(!opening||!['window','hinged','sliding'].includes(opening.kind)||
             !scene.walls.some(wall=>wall.id===opening.wallId&&!wall.removed&&wall.openings.some(item=>item.id===opening.id)))
             throw new Error('An opening host is missing or its operation is unsupported. Repair it in Design.');
+          if(opening.windowType==='sealed'&&fraction!==0)throw new Error('A sealed window cannot open.');
           return {...ref,field:opening.kind==='window'?'windowEdits':'doorEdits'};
         });
         return commit(type,doc=>{
@@ -668,8 +678,11 @@
           loadFloor(doc,doc.floors[Math.min(index,doc.floors.length-1)]);selection=null;
         }else if(type==='update-door'||type==='update-window'){
           const record={...(doc[type==='update-door'?'doorEdits':'windowEdits'][entity.id]||{})};
-          const keys=type==='update-door'?['hinge','swing','leafCount','offsetM','widthM','heightM','openFraction']:['offsetM','widthM','sillM','heightM','openFraction'];
+          const keys=type==='update-door'?['hinge','swing','leafCount','offsetM','widthM','heightM','openFraction']:['offsetM','widthM','sillM','heightM','openFraction','windowType','operability'];
           keys.forEach(key=>{if(command[key]!==undefined)record[key]=command[key];});
+          if(type==='update-window'&&command.windowType!==undefined&&!Object.hasOwn(Model.WINDOW_STYLES,command.windowType))
+            throw new Error('Choose a supported window style.');
+          if(type==='update-window'&&command.windowType==='sealed'){record.openFraction=0;record.operability=0;}
           if(record.widthM!==undefined)finite(record.widthM,'Opening width',true);
           if(record.widthM!==undefined&&record.widthM<(type==='update-door'?.68:.3))
             throw new Error(type==='update-door'?'The schematic circulation model requires a door span of at least 0.68 m.':'The legacy window editor supports spans of at least 0.30 m.');
@@ -1240,8 +1253,17 @@
           if(![1,2].includes(command.leafCount))throw new Error('Choose one or two door leaves.');
           record.leafCount=command.leafCount;
         }}
-      else if(!Object.prototype.hasOwnProperty.call(record,'operability')&&Number.isFinite(ctx.cfg.window?.operability))
-        record.operability=ctx.cfg.window.operability;
+      if(type==='window'){
+        const defaultType=ctx.cfg.openingComponents?.windowType||ctx.cfg.window?.type;
+        if(record.windowType===undefined&&typeof defaultType==='string')record.windowType=defaultType;
+        if(!Object.prototype.hasOwnProperty.call(record,'operability')){
+          const style=Model.WINDOW_STYLES[record.windowType];
+          if(style)record.operability=style.operableFraction;
+          else if(Number.isFinite(ctx.cfg.window?.operability))record.operability=ctx.cfg.window.operability;
+        }
+        if(command.windowType!==undefined)record.windowType=command.windowType;
+        if(command.operability!==undefined)record.operability=command.operability;
+      }
       ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),record];
       roomSaveManualLayout(ctx);
       return record.id;

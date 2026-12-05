@@ -212,7 +212,9 @@ async function engineHarness() {
     constructor(camera) { super(); this.target = new THREE.Vector3(); this.camera = camera; this.mouseButtons = {}; this.touches = {}; controls.push(this); }
     listenToKeyEvents() {} update() {} dispose() { this.disposed = true; }
   }
-  return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer }, OrbitControls: Controls }, renderers, controls };
+  return { engine: { THREE: { ...THREE, WebGLRenderer: Renderer,
+    PMREMGenerator: class { fromScene() { return new THREE.WebGLRenderTarget(1, 1); } dispose() {} }
+  }, OrbitControls: Controls }, renderers, controls };
 }
 test('mounted default OFF never requests projection; toggles rebuild and dispose without moving camera or changing selection', async () => {
   const f = fixture(), dom = domHarness(), engine = await engineHarness();

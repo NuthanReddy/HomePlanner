@@ -1,0 +1,566 @@
+- generic [active] [ref=e1]:
+  - heading "Directory listing for /tests/" [level=1] [ref=e2]
+  - separator [ref=e3]
+  - list [ref=e4]:
+    - listitem [ref=e5]:
+      - link "__pycache__/" [ref=e6] [cursor=pointer]:
+        - /url: __pycache__/
+    - listitem [ref=e7]:
+      - link "ai-plans.test.ts" [ref=e8] [cursor=pointer]:
+        - /url: ai-plans.test.ts
+    - listitem [ref=e9]:
+      - link "building-physics.test.cjs" [ref=e10] [cursor=pointer]:
+        - /url: building-physics.test.cjs
+    - listitem [ref=e11]:
+      - link "context-help.test.ts" [ref=e12] [cursor=pointer]:
+        - /url: context-help.test.ts
+    - listitem [ref=e13]:
+      - link "coordinates.test.ts" [ref=e14] [cursor=pointer]:
+        - /url: coordinates.test.ts
+    - listitem [ref=e15]:
+      - link "cross-page-consistency-browser.cjs" [ref=e16] [cursor=pointer]:
+        - /url: cross-page-consistency-browser.cjs
+    - listitem [ref=e17]:
+      - link "design-viewport.test.ts" [ref=e18] [cursor=pointer]:
+        - /url: design-viewport.test.ts
+    - listitem [ref=e19]:
+      - link "drawing-fixtures.test.cjs" [ref=e20] [cursor=pointer]:
+        - /url: drawing-fixtures.test.cjs
+    - listitem [ref=e21]:
+      - link "electrical-planner.test.cjs" [ref=e22] [cursor=pointer]:
+        - /url: electrical-planner.test.cjs
+    - listitem [ref=e23]:
+      - link "environment-data.test.cjs" [ref=e24] [cursor=pointer]:
+        - /url: environment-data.test.cjs
+    - listitem [ref=e25]:
+      - link "environment-history-browser.cjs" [ref=e26] [cursor=pointer]:
+        - /url: environment-history-browser.cjs
+    - listitem [ref=e27]:
+      - link "environment-readable-evidence.test.cjs" [ref=e28] [cursor=pointer]:
+        - /url: environment-readable-evidence.test.cjs
+    - listitem [ref=e29]:
+      - link "environment-runtime-weather.test.cjs" [ref=e30] [cursor=pointer]:
+        - /url: environment-runtime-weather.test.cjs
+    - listitem [ref=e31]:
+      - link "environment-ui-state.test.cjs" [ref=e32] [cursor=pointer]:
+        - /url: environment-ui-state.test.cjs
+    - listitem [ref=e33]:
+      - link "fixtures/" [ref=e34] [cursor=pointer]:
+        - /url: fixtures/
+    - listitem [ref=e35]:
+      - link "legacy-planner-api.test.cjs" [ref=e36] [cursor=pointer]:
+        - /url: legacy-planner-api.test.cjs
+    - listitem [ref=e37]:
+      - link "materials-reference.cjs" [ref=e38] [cursor=pointer]:
+        - /url: materials-reference.cjs
+    - listitem [ref=e39]:
+      - link "native-ai-plans-browser.cjs" [ref=e40] [cursor=pointer]:
+        - /url: native-ai-plans-browser.cjs
+    - listitem [ref=e41]:
+      - link "native-component-icons-browser.cjs" [ref=e42] [cursor=pointer]:
+        - /url: native-component-icons-browser.cjs
+    - listitem [ref=e43]:
+      - link "native-component-operations-browser.cjs" [ref=e44] [cursor=pointer]:
+        - /url: native-component-operations-browser.cjs
+    - listitem [ref=e45]:
+      - link "native-corridors-browser.cjs" [ref=e46] [cursor=pointer]:
+        - /url: native-corridors-browser.cjs
+    - listitem [ref=e47]:
+      - link "native-design-browser.js" [ref=e48] [cursor=pointer]:
+        - /url: native-design-browser.js
+    - listitem [ref=e49]:
+      - link "native-design-disciplines-browser.js" [ref=e50] [cursor=pointer]:
+        - /url: native-design-disciplines-browser.js
+    - listitem [ref=e51]:
+      - link "native-design-site-browser.js" [ref=e52] [cursor=pointer]:
+        - /url: native-design-site-browser.js
+    - listitem [ref=e53]:
+      - link "native-design-split-browser.js" [ref=e54] [cursor=pointer]:
+        - /url: native-design-split-browser.js
+    - listitem [ref=e55]:
+      - link "native-editor-lifecycle-browser.cjs" [ref=e56] [cursor=pointer]:
+        - /url: native-editor-lifecycle-browser.cjs
+    - listitem [ref=e57]:
+      - link "native-editor-workbench-browser.cjs" [ref=e58] [cursor=pointer]:
+        - /url: native-editor-workbench-browser.cjs
+    - listitem [ref=e59]:
+      - link "native-electrical-planning-browser.cjs" [ref=e60] [cursor=pointer]:
+        - /url: native-electrical-planning-browser.cjs
+    - listitem [ref=e61]:
+      - link "native-empty-ground-browser.cjs" [ref=e62] [cursor=pointer]:
+        - /url: native-empty-ground-browser.cjs
+    - listitem [ref=e63]:
+      - link "native-house-monthly-browser.cjs" [ref=e64] [cursor=pointer]:
+        - /url: native-house-monthly-browser.cjs
+    - listitem [ref=e65]:
+      - link "native-house-sun-browser.js" [ref=e66] [cursor=pointer]:
+        - /url: native-house-sun-browser.js
+    - listitem [ref=e67]:
+      - link "native-light-and-3d-browser.cjs" [ref=e68] [cursor=pointer]:
+        - /url: native-light-and-3d-browser.cjs
+    - listitem [ref=e69]:
+      - link "native-light-saved-browser.cjs" [ref=e70] [cursor=pointer]:
+        - /url: native-light-saved-browser.cjs
+    - listitem [ref=e71]:
+      - link "native-openstudio-export-browser.cjs" [ref=e72] [cursor=pointer]:
+        - /url: native-openstudio-export-browser.cjs
+    - listitem [ref=e73]:
+      - link "native-perimeter-corridors-browser.cjs" [ref=e74] [cursor=pointer]:
+        - /url: native-perimeter-corridors-browser.cjs
+    - listitem [ref=e75]:
+      - link "native-resize-targets-browser.cjs" [ref=e76] [cursor=pointer]:
+        - /url: native-resize-targets-browser.cjs
+    - listitem [ref=e77]:
+      - link "native-review-browser.js" [ref=e78] [cursor=pointer]:
+        - /url: native-review-browser.js
+    - listitem [ref=e79]:
+      - link "native-review.test.cjs" [ref=e80] [cursor=pointer]:
+        - /url: native-review.test.cjs
+    - listitem [ref=e81]:
+      - link "native-room-wall-snap-browser.cjs" [ref=e82] [cursor=pointer]:
+        - /url: native-room-wall-snap-browser.cjs
+    - listitem [ref=e83]:
+      - link "native-shapes-spaces-doors-browser.cjs" [ref=e84] [cursor=pointer]:
+        - /url: native-shapes-spaces-doors-browser.cjs
+    - listitem [ref=e85]:
+      - link "native-site-reference.cjs" [ref=e86] [cursor=pointer]:
+        - /url: native-site-reference.cjs
+    - listitem [ref=e87]:
+      - link "native-whole-house-airflow-browser.cjs" [ref=e88] [cursor=pointer]:
+        - /url: native-whole-house-airflow-browser.cjs
+    - listitem [ref=e89]:
+      - link "openstudio-handoff.test.ts" [ref=e90] [cursor=pointer]:
+        - /url: openstudio-handoff.test.ts
+    - listitem [ref=e91]:
+      - link "planner-3d.test.cjs" [ref=e92] [cursor=pointer]:
+        - /url: planner-3d.test.cjs
+    - listitem [ref=e93]:
+      - link "planner-ai-adoption.test.cjs" [ref=e94] [cursor=pointer]:
+        - /url: planner-ai-adoption.test.cjs
+    - listitem [ref=e95]:
+      - link "planner-airflow-display.test.cjs" [ref=e96] [cursor=pointer]:
+        - /url: planner-airflow-display.test.cjs
+    - listitem [ref=e97]:
+      - link "planner-airflow-field.test.cjs" [ref=e98] [cursor=pointer]:
+        - /url: planner-airflow-field.test.cjs
+    - listitem [ref=e99]:
+      - link "planner-airflow-inputs.test.cjs" [ref=e100] [cursor=pointer]:
+        - /url: planner-airflow-inputs.test.cjs
+    - listitem [ref=e101]:
+      - link "planner-airflow-metrics.test.cjs" [ref=e102] [cursor=pointer]:
+        - /url: planner-airflow-metrics.test.cjs
+    - listitem [ref=e103]:
+      - link "planner-airflow-runner.test.cjs" [ref=e104] [cursor=pointer]:
+        - /url: planner-airflow-runner.test.cjs
+    - listitem [ref=e105]:
+      - link "planner-airflow-ui.test.cjs" [ref=e106] [cursor=pointer]:
+        - /url: planner-airflow-ui.test.cjs
+    - listitem [ref=e107]:
+      - link "planner-airflow.test.cjs" [ref=e108] [cursor=pointer]:
+        - /url: planner-airflow.test.cjs
+    - listitem [ref=e109]:
+      - link "planner-bridge.test.cjs" [ref=e110] [cursor=pointer]:
+        - /url: planner-bridge.test.cjs
+    - listitem [ref=e111]:
+      - link "planner-cfd-comparison.test.cjs" [ref=e112] [cursor=pointer]:
+        - /url: planner-cfd-comparison.test.cjs
+    - listitem [ref=e113]:
+      - link "planner-cfd-evidence-browser.cjs" [ref=e114] [cursor=pointer]:
+        - /url: planner-cfd-evidence-browser.cjs
+    - listitem [ref=e115]:
+      - link "planner-cfd-production-browser.cjs" [ref=e116] [cursor=pointer]:
+        - /url: planner-cfd-production-browser.cjs
+    - listitem [ref=e117]:
+      - link "planner-cfd-ui.test.cjs" [ref=e118] [cursor=pointer]:
+        - /url: planner-cfd-ui.test.cjs
+    - listitem [ref=e119]:
+      - link "planner-cfd.test.cjs" [ref=e120] [cursor=pointer]:
+        - /url: planner-cfd.test.cjs
+    - listitem [ref=e121]:
+      - link "planner-core-integrity-r0.test.cjs" [ref=e122] [cursor=pointer]:
+        - /url: planner-core-integrity-r0.test.cjs
+    - listitem [ref=e123]:
+      - link "planner-corridors.test.cjs" [ref=e124] [cursor=pointer]:
+        - /url: planner-corridors.test.cjs
+    - listitem [ref=e125]:
+      - link "planner-design-runtime.test.cjs" [ref=e126] [cursor=pointer]:
+        - /url: planner-design-runtime.test.cjs
+    - listitem [ref=e127]:
+      - link "planner-direct-actions-browser.cjs" [ref=e128] [cursor=pointer]:
+        - /url: planner-direct-actions-browser.cjs
+    - listitem [ref=e129]:
+      - link "planner-direct-actions.test.cjs" [ref=e130] [cursor=pointer]:
+        - /url: planner-direct-actions.test.cjs
+    - listitem [ref=e131]:
+      - link "planner-drafts.test.cjs" [ref=e132] [cursor=pointer]:
+        - /url: planner-drafts.test.cjs
+    - listitem [ref=e133]:
+      - link "planner-drainage-3d.test.cjs" [ref=e134] [cursor=pointer]:
+        - /url: planner-drainage-3d.test.cjs
+    - listitem [ref=e135]:
+      - link "planner-drainage-drawing.test.cjs" [ref=e136] [cursor=pointer]:
+        - /url: planner-drainage-drawing.test.cjs
+    - listitem [ref=e137]:
+      - link "planner-drainage-ui.test.cjs" [ref=e138] [cursor=pointer]:
+        - /url: planner-drainage-ui.test.cjs
+    - listitem [ref=e139]:
+      - link "planner-drainage.test.cjs" [ref=e140] [cursor=pointer]:
+        - /url: planner-drainage.test.cjs
+    - listitem [ref=e141]:
+      - link "planner-drawing-export.test.cjs" [ref=e142] [cursor=pointer]:
+        - /url: planner-drawing-export.test.cjs
+    - listitem [ref=e143]:
+      - link "planner-drawing-pagination.test.cjs" [ref=e144] [cursor=pointer]:
+        - /url: planner-drawing-pagination.test.cjs
+    - listitem [ref=e145]:
+      - link "planner-drawing-ui.test.cjs" [ref=e146] [cursor=pointer]:
+        - /url: planner-drawing-ui.test.cjs
+    - listitem [ref=e147]:
+      - link "planner-drawing.test.cjs" [ref=e148] [cursor=pointer]:
+        - /url: planner-drawing.test.cjs
+    - listitem [ref=e149]:
+      - link "planner-editor-interaction-browser.cjs" [ref=e150] [cursor=pointer]:
+        - /url: planner-editor-interaction-browser.cjs
+    - listitem [ref=e151]:
+      - link "planner-editor-r0.test.cjs" [ref=e152] [cursor=pointer]:
+        - /url: planner-editor-r0.test.cjs
+    - listitem [ref=e153]:
+      - link "planner-editor.test.cjs" [ref=e154] [cursor=pointer]:
+        - /url: planner-editor.test.cjs
+    - listitem [ref=e155]:
+      - link "planner-elevation-ui.test.cjs" [ref=e156] [cursor=pointer]:
+        - /url: planner-elevation-ui.test.cjs
+    - listitem [ref=e157]:
+      - link "planner-elevation.test.cjs" [ref=e158] [cursor=pointer]:
+        - /url: planner-elevation.test.cjs
+    - listitem [ref=e159]:
+      - link "planner-facade.test.cjs" [ref=e160] [cursor=pointer]:
+        - /url: planner-facade.test.cjs
+    - listitem [ref=e161]:
+      - link "planner-foundation.test.cjs" [ref=e162] [cursor=pointer]:
+        - /url: planner-foundation.test.cjs
+    - listitem [ref=e163]:
+      - link "planner-guide.test.cjs" [ref=e164] [cursor=pointer]:
+        - /url: planner-guide.test.cjs
+    - listitem [ref=e165]:
+      - link "planner-input-schema.test.cjs" [ref=e166] [cursor=pointer]:
+        - /url: planner-input-schema.test.cjs
+    - listitem [ref=e167]:
+      - link "planner-layers-browser.cjs" [ref=e168] [cursor=pointer]:
+        - /url: planner-layers-browser.cjs
+    - listitem [ref=e169]:
+      - link "planner-layout-generator.test.cjs" [ref=e170] [cursor=pointer]:
+        - /url: planner-layout-generator.test.cjs
+    - listitem [ref=e171]:
+      - link "planner-layout-runtime.test.cjs" [ref=e172] [cursor=pointer]:
+        - /url: planner-layout-runtime.test.cjs
+    - listitem [ref=e173]:
+      - link "planner-legacy.test.cjs" [ref=e174] [cursor=pointer]:
+        - /url: planner-legacy.test.cjs
+    - listitem [ref=e175]:
+      - link "planner-light-3d.test.cjs" [ref=e176] [cursor=pointer]:
+        - /url: planner-light-3d.test.cjs
+    - listitem [ref=e177]:
+      - link "planner-light-display.test.cjs" [ref=e178] [cursor=pointer]:
+        - /url: planner-light-display.test.cjs
+    - listitem [ref=e179]:
+      - link "planner-light-projection.test.cjs" [ref=e180] [cursor=pointer]:
+        - /url: planner-light-projection.test.cjs
+    - listitem [ref=e181]:
+      - link "planner-light-runner.test.cjs" [ref=e182] [cursor=pointer]:
+        - /url: planner-light-runner.test.cjs
+    - listitem [ref=e183]:
+      - link "planner-light-ui.test.cjs" [ref=e184] [cursor=pointer]:
+        - /url: planner-light-ui.test.cjs
+    - listitem [ref=e185]:
+      - link "planner-light.test.cjs" [ref=e186] [cursor=pointer]:
+        - /url: planner-light.test.cjs
+    - listitem [ref=e187]:
+      - link "planner-location.test.cjs" [ref=e188] [cursor=pointer]:
+        - /url: planner-location.test.cjs
+    - listitem [ref=e189]:
+      - link "planner-model.test.cjs" [ref=e190] [cursor=pointer]:
+        - /url: planner-model.test.cjs
+    - listitem [ref=e191]:
+      - link "planner-new-project-r0.test.cjs" [ref=e192] [cursor=pointer]:
+        - /url: planner-new-project-r0.test.cjs
+    - listitem [ref=e193]:
+      - link "planner-package-settings.test.cjs" [ref=e194] [cursor=pointer]:
+        - /url: planner-package-settings.test.cjs
+    - listitem [ref=e195]:
+      - link "planner-package-ui.test.cjs" [ref=e196] [cursor=pointer]:
+        - /url: planner-package-ui.test.cjs
+    - listitem [ref=e197]:
+      - link "planner-package.test.cjs" [ref=e198] [cursor=pointer]:
+        - /url: planner-package.test.cjs
+    - listitem [ref=e199]:
+      - link "planner-phase1-regressions.test.cjs" [ref=e200] [cursor=pointer]:
+        - /url: planner-phase1-regressions.test.cjs
+    - listitem [ref=e201]:
+      - link "planner-projection-openings.test.cjs" [ref=e202] [cursor=pointer]:
+        - /url: planner-projection-openings.test.cjs
+    - listitem [ref=e203]:
+      - link "planner-python-analysis.test.cjs" [ref=e204] [cursor=pointer]:
+        - /url: planner-python-analysis.test.cjs
+    - listitem [ref=e205]:
+      - link "planner-reduced-ui.test.cjs" [ref=e206] [cursor=pointer]:
+        - /url: planner-reduced-ui.test.cjs
+    - listitem [ref=e207]:
+      - link "planner-regions.test.cjs" [ref=e208] [cursor=pointer]:
+        - /url: planner-regions.test.cjs
+    - listitem [ref=e209]:
+      - link "planner-requirements-ui.test.cjs" [ref=e210] [cursor=pointer]:
+        - /url: planner-requirements-ui.test.cjs
+    - listitem [ref=e211]:
+      - link "planner-reservations.test.cjs" [ref=e212] [cursor=pointer]:
+        - /url: planner-reservations.test.cjs
+    - listitem [ref=e213]:
+      - link "planner-room-inputs.test.cjs" [ref=e214] [cursor=pointer]:
+        - /url: planner-room-inputs.test.cjs
+    - listitem [ref=e215]:
+      - link "planner-room-shapes.test.cjs" [ref=e216] [cursor=pointer]:
+        - /url: planner-room-shapes.test.cjs
+    - listitem [ref=e217]:
+      - link "planner-services-3d.test.cjs" [ref=e218] [cursor=pointer]:
+        - /url: planner-services-3d.test.cjs
+    - listitem [ref=e219]:
+      - link "planner-services-drawing.test.cjs" [ref=e220] [cursor=pointer]:
+        - /url: planner-services-drawing.test.cjs
+    - listitem [ref=e221]:
+      - link "planner-services-ui.test.cjs" [ref=e222] [cursor=pointer]:
+        - /url: planner-services-ui.test.cjs
+    - listitem [ref=e223]:
+      - link "planner-services.test.cjs" [ref=e224] [cursor=pointer]:
+        - /url: planner-services.test.cjs
+    - listitem [ref=e225]:
+      - link "planner-stair-enclosure-bridge.test.cjs" [ref=e226] [cursor=pointer]:
+        - /url: planner-stair-enclosure-bridge.test.cjs
+    - listitem [ref=e227]:
+      - link "planner-storage.test.cjs" [ref=e228] [cursor=pointer]:
+        - /url: planner-storage.test.cjs
+    - listitem [ref=e229]:
+      - link "planner-structure-3d.test.cjs" [ref=e230] [cursor=pointer]:
+        - /url: planner-structure-3d.test.cjs
+    - listitem [ref=e231]:
+      - link "planner-structure-drawing.test.cjs" [ref=e232] [cursor=pointer]:
+        - /url: planner-structure-drawing.test.cjs
+    - listitem [ref=e233]:
+      - link "planner-structure-ui.test.cjs" [ref=e234] [cursor=pointer]:
+        - /url: planner-structure-ui.test.cjs
+    - listitem [ref=e235]:
+      - link "planner-structure.test.cjs" [ref=e236] [cursor=pointer]:
+        - /url: planner-structure.test.cjs
+    - listitem [ref=e237]:
+      - link "planner-studies-browser.cjs" [ref=e238] [cursor=pointer]:
+        - /url: planner-studies-browser.cjs
+    - listitem [ref=e239]:
+      - link "platform-analysis-airflow.test.ts" [ref=e240] [cursor=pointer]:
+        - /url: platform-analysis-airflow.test.ts
+    - listitem [ref=e241]:
+      - link "platform-analysis-browser.cjs" [ref=e242] [cursor=pointer]:
+        - /url: platform-analysis-browser.cjs
+    - listitem [ref=e243]:
+      - link "platform-analysis-layout-browser.cjs" [ref=e244] [cursor=pointer]:
+        - /url: platform-analysis-layout-browser.cjs
+    - listitem [ref=e245]:
+      - link "platform-analysis-solar.test.ts" [ref=e246] [cursor=pointer]:
+        - /url: platform-analysis-solar.test.ts
+    - listitem [ref=e247]:
+      - link "platform-api.test.ts" [ref=e248] [cursor=pointer]:
+        - /url: platform-api.test.ts
+    - listitem [ref=e249]:
+      - link "platform-cfd-browser.cjs" [ref=e250] [cursor=pointer]:
+        - /url: platform-cfd-browser.cjs
+    - listitem [ref=e251]:
+      - link "platform-cfd.test.ts" [ref=e252] [cursor=pointer]:
+        - /url: platform-cfd.test.ts
+    - listitem [ref=e253]:
+      - link "platform-context-help-browser.cjs" [ref=e254] [cursor=pointer]:
+        - /url: platform-context-help-browser.cjs
+    - listitem [ref=e255]:
+      - link "platform-design-area.test.tsx" [ref=e256] [cursor=pointer]:
+        - /url: platform-design-area.test.tsx
+    - listitem [ref=e257]:
+      - link "platform-design-disciplines.test.ts" [ref=e258] [cursor=pointer]:
+        - /url: platform-design-disciplines.test.ts
+    - listitem [ref=e259]:
+      - link "platform-design-document.test.ts" [ref=e260] [cursor=pointer]:
+        - /url: platform-design-document.test.ts
+    - listitem [ref=e261]:
+      - link "platform-design-site.test.ts" [ref=e262] [cursor=pointer]:
+        - /url: platform-design-site.test.ts
+    - listitem [ref=e263]:
+      - link "platform-design-storage-browser.cjs" [ref=e264] [cursor=pointer]:
+        - /url: platform-design-storage-browser.cjs
+    - listitem [ref=e265]:
+      - link "platform-environment-ui-browser.cjs" [ref=e266] [cursor=pointer]:
+        - /url: platform-environment-ui-browser.cjs
+    - listitem [ref=e267]:
+      - link "platform-ergonomics-browser.cjs" [ref=e268] [cursor=pointer]:
+        - /url: platform-ergonomics-browser.cjs
+    - listitem [ref=e269]:
+      - link "platform-ergonomics.test.ts" [ref=e270] [cursor=pointer]:
+        - /url: platform-ergonomics.test.ts
+    - listitem [ref=e271]:
+      - link "platform-house-sun.test.tsx" [ref=e272] [cursor=pointer]:
+        - /url: platform-house-sun.test.tsx
+    - listitem [ref=e273]:
+      - link "platform-materials.test.tsx" [ref=e274] [cursor=pointer]:
+        - /url: platform-materials.test.tsx
+    - listitem [ref=e275]:
+      - link "platform-native-api.test.ts" [ref=e276] [cursor=pointer]:
+        - /url: platform-native-api.test.ts
+    - listitem [ref=e277]:
+      - link "platform-plot-results.test.tsx" [ref=e278] [cursor=pointer]:
+        - /url: platform-plot-results.test.tsx
+    - listitem [ref=e279]:
+      - link "platform-project-list-browser.cjs" [ref=e280] [cursor=pointer]:
+        - /url: platform-project-list-browser.cjs
+    - listitem [ref=e281]:
+      - link "platform-shared-environment.test.ts" [ref=e282] [cursor=pointer]:
+        - /url: platform-shared-environment.test.ts
+    - listitem [ref=e283]:
+      - link "platform-site-layout-browser.cjs" [ref=e284] [cursor=pointer]:
+        - /url: platform-site-layout-browser.cjs
+    - listitem [ref=e285]:
+      - link "platform-solar.test.tsx" [ref=e286] [cursor=pointer]:
+        - /url: platform-solar.test.tsx
+    - listitem [ref=e287]:
+      - link "platform-wind-browser.cjs" [ref=e288] [cursor=pointer]:
+        - /url: platform-wind-browser.cjs
+    - listitem [ref=e289]:
+      - link "platform-wind.test.tsx" [ref=e290] [cursor=pointer]:
+        - /url: platform-wind.test.tsx
+    - listitem [ref=e291]:
+      - link "platform_browser_server.py" [ref=e292] [cursor=pointer]:
+        - /url: platform_browser_server.py
+    - listitem [ref=e293]:
+      - link "plot-planner.test.cjs" [ref=e294] [cursor=pointer]:
+        - /url: plot-planner.test.cjs
+    - listitem [ref=e295]:
+      - link "prohibited-properties.test.cjs" [ref=e296] [cursor=pointer]:
+        - /url: prohibited-properties.test.cjs
+    - listitem [ref=e297]:
+      - link "python-analysis-browser.cjs" [ref=e298] [cursor=pointer]:
+        - /url: python-analysis-browser.cjs
+    - listitem [ref=e299]:
+      - link "python-analysis-production-browser.cjs" [ref=e300] [cursor=pointer]:
+        - /url: python-analysis-production-browser.cjs
+    - listitem [ref=e301]:
+      - link "room-delete.test.cjs" [ref=e302] [cursor=pointer]:
+        - /url: room-delete.test.cjs
+    - listitem [ref=e303]:
+      - link "room-layout-preservation.test.cjs" [ref=e304] [cursor=pointer]:
+        - /url: room-layout-preservation.test.cjs
+    - listitem [ref=e305]:
+      - link "room-lift.test.cjs" [ref=e306] [cursor=pointer]:
+        - /url: room-lift.test.cjs
+    - listitem [ref=e307]:
+      - link "room-movement-browser.cjs" [ref=e308] [cursor=pointer]:
+        - /url: room-movement-browser.cjs
+    - listitem [ref=e309]:
+      - link "room-movement.test.cjs" [ref=e310] [cursor=pointer]:
+        - /url: room-movement.test.cjs
+    - listitem [ref=e311]:
+      - link "room-palette.test.cjs" [ref=e312] [cursor=pointer]:
+        - /url: room-palette.test.cjs
+    - listitem [ref=e313]:
+      - link "room-programme-drafts-browser.cjs" [ref=e314] [cursor=pointer]:
+        - /url: room-programme-drafts-browser.cjs
+    - listitem [ref=e315]:
+      - link "room-rotation.test.cjs" [ref=e316] [cursor=pointer]:
+        - /url: room-rotation.test.cjs
+    - listitem [ref=e317]:
+      - link "room-service-access-browser.cjs" [ref=e318] [cursor=pointer]:
+        - /url: room-service-access-browser.cjs
+    - listitem [ref=e319]:
+      - link "skills.test.cjs" [ref=e320] [cursor=pointer]:
+        - /url: skills.test.cjs
+    - listitem [ref=e321]:
+      - link "staircase-browser.cjs" [ref=e322] [cursor=pointer]:
+        - /url: staircase-browser.cjs
+    - listitem [ref=e323]:
+      - link "starter-layout.test.cjs" [ref=e324] [cursor=pointer]:
+        - /url: starter-layout.test.cjs
+    - listitem [ref=e325]:
+      - link "sun-exposure-ui.test.cjs" [ref=e326] [cursor=pointer]:
+        - /url: sun-exposure-ui.test.cjs
+    - listitem [ref=e327]:
+      - link "sun-exposure.test.cjs" [ref=e328] [cursor=pointer]:
+        - /url: sun-exposure.test.cjs
+    - listitem [ref=e329]:
+      - link "sun-model.test.cjs" [ref=e330] [cursor=pointer]:
+        - /url: sun-model.test.cjs
+    - listitem [ref=e331]:
+      - link "sun-planner.test.cjs" [ref=e332] [cursor=pointer]:
+        - /url: sun-planner.test.cjs
+    - listitem [ref=e333]:
+      - link "test_ai_plans.py" [ref=e334] [cursor=pointer]:
+        - /url: test_ai_plans.py
+    - listitem [ref=e335]:
+      - link "test_cfd_api.py" [ref=e336] [cursor=pointer]:
+        - /url: test_cfd_api.py
+    - listitem [ref=e337]:
+      - link "test_cfd_case.py" [ref=e338] [cursor=pointer]:
+        - /url: test_cfd_case.py
+    - listitem [ref=e339]:
+      - link "test_cfd_conservation.py" [ref=e340] [cursor=pointer]:
+        - /url: test_cfd_conservation.py
+    - listitem [ref=e341]:
+      - link "test_cfd_results.py" [ref=e342] [cursor=pointer]:
+        - /url: test_cfd_results.py
+    - listitem [ref=e343]:
+      - link "test_cfd_runtime.py" [ref=e344] [cursor=pointer]:
+        - /url: test_cfd_runtime.py
+    - listitem [ref=e345]:
+      - link "test_platform_airflow_weather.py" [ref=e346] [cursor=pointer]:
+        - /url: test_platform_airflow_weather.py
+    - listitem [ref=e347]:
+      - link "test_platform_api.py" [ref=e348] [cursor=pointer]:
+        - /url: test_platform_api.py
+    - listitem [ref=e349]:
+      - link "test_platform_cfd.py" [ref=e350] [cursor=pointer]:
+        - /url: test_platform_cfd.py
+    - listitem [ref=e351]:
+      - link "test_platform_design.py" [ref=e352] [cursor=pointer]:
+        - /url: test_platform_design.py
+    - listitem [ref=e353]:
+      - link "test_platform_local.py" [ref=e354] [cursor=pointer]:
+        - /url: test_platform_local.py
+    - listitem [ref=e355]:
+      - link "test_platform_materials.py" [ref=e356] [cursor=pointer]:
+        - /url: test_platform_materials.py
+    - listitem [ref=e357]:
+      - link "test_platform_site_parity.py" [ref=e358] [cursor=pointer]:
+        - /url: test_platform_site_parity.py
+    - listitem [ref=e359]:
+      - link "test_platform_solar.py" [ref=e360] [cursor=pointer]:
+        - /url: test_platform_solar.py
+    - listitem [ref=e361]:
+      - link "test_platform_wind.py" [ref=e362] [cursor=pointer]:
+        - /url: test_platform_wind.py
+    - listitem [ref=e363]:
+      - link "test_platform_workspace.py" [ref=e364] [cursor=pointer]:
+        - /url: test_platform_workspace.py
+    - listitem [ref=e365]:
+      - link "test_property_api.py" [ref=e366] [cursor=pointer]:
+        - /url: test_property_api.py
+    - listitem [ref=e367]:
+      - link "test_property_headers.py" [ref=e368] [cursor=pointer]:
+        - /url: test_property_headers.py
+    - listitem [ref=e369]:
+      - link "test_property_ocr.py" [ref=e370] [cursor=pointer]:
+        - /url: test_property_ocr.py
+    - listitem [ref=e371]:
+      - link "test_python_analysis.py" [ref=e372] [cursor=pointer]:
+        - /url: test_python_analysis.py
+    - listitem [ref=e373]:
+      - link "validate_skill_examples.py" [ref=e374] [cursor=pointer]:
+        - /url: validate_skill_examples.py
+    - listitem [ref=e375]:
+      - link "workspace-browser-smoke.js" [ref=e376] [cursor=pointer]:
+        - /url: workspace-browser-smoke.js
+    - listitem [ref=e377]:
+      - link "workspace-navigation.test.cjs" [ref=e378] [cursor=pointer]:
+        - /url: workspace-navigation.test.cjs
+  - separator [ref=e379]

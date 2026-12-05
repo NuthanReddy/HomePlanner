@@ -55,7 +55,8 @@ function fixture(options = {}) {
         wallId: options.loseHost ? 'missing-wall' : wall.id,
         offsetM: command.offsetM, widthM: command.widthM, sillM: command.sillM,
         heightM: command.heightM, openFraction: command.openFraction,
-        ...(command.kind === 'hinged' ? { hinge: command.hinge, swing: command.swing } : {})
+        ...(command.kind === 'hinged' ? { hinge: command.hinge, swing: command.swing } :
+          command.windowType === undefined ? {} : { windowType: command.windowType, operability: command.operability })
       });
       return id;
     },
@@ -91,6 +92,47 @@ const doorCommand = wallId => ({ type: 'add-door', wallId, offsetM: 1, widthM: .
   heightM: 2.1, openFraction: 0, hinge: 'start', swing: 'left' });
 const windowCommand = wallId => ({ type: 'add-window', wallId, offsetM: 2, widthM: .6,
   heightM: 1, sillM: .9, openFraction: .25 });
+
+test('window styles retain nullable capacity, sealed operation guards and shared Undo/JSON history', () => {
+  const { controller } = fixture();
+  const before = controller.getScene(), wall = partition(before);
+  controller.execute({ ...windowCommand(wall.id), windowType: 'awning' });
+  let opening = controller.getScene().openings.find(item => item.kind === 'window');
+  assert.equal(opening.windowType, 'awning');
+  assert.equal(opening.operableFraction, null);
+  const id = opening.id;
+  controller.execute({ type: 'update-window', id, windowType: 'casement' });
+  assert.equal(controller.getScene().openings.find(item => item.id === id).operableFraction, .9);
+  controller.execute(Editor.openingCommand('window', opening, 'windowType', 'sealed', wall));
+  opening = controller.getScene().openings.find(item => item.id === id);
+  assert.equal(opening.openFraction, 0);
+  assert.equal(opening.operableFraction, 0);
+  const sealed = controller.exportProject();
+  assert.throws(() => controller.execute({ type: 'update-window', id, openFraction: .5 }), /sealed/);
+  assert.throws(() => controller.execute({ type: 'set-opening-operations',
+    openings: [{ floorId: controller.getProject().activeFloorId, entityId: id }], openFraction: .5 }), /sealed/);
+  assert.equal(controller.exportProject(), sealed);
+  assert.ok(controller.undo());
+  assert.equal(controller.getScene().openings.find(item => item.id === id).windowType, 'casement');
+  assert.ok(controller.redo());
+  assert.equal(controller.getScene().openings.find(item => item.id === id).windowType, 'sealed');
+  const parsed = Model.parseProject(controller.exportProject());
+  assert.equal(parsed.windowEdits[id].windowType, 'sealed');
+  assert.deepEqual(controller.getScene().furniture, before.furniture);
+  assert.deepEqual(controller.getScene().rooms, before.rooms);
+});
+
+test('unknown potential capacity survives explicit edits without opening a fixed window or accepting invalid styles', () => {
+  const { controller } = fixture(), wall = partition(controller.getScene());
+  controller.execute({ ...windowCommand(wall.id), windowType: 'casement' });
+  const opening = controller.getScene().openings.find(item => item.kind === 'window');
+  controller.execute(Editor.openingCommand('window', opening, 'operability', '', wall));
+  assert.equal(controller.getScene().openings.find(item => item.id === opening.id).operableFraction, null);
+  const saved = controller.exportProject();
+  assert.throws(() => controller.execute({ type: 'update-window', id: opening.id, windowType: 'invented' }), /supported/);
+  assert.throws(() => controller.execute({ ...windowCommand(wall.id), windowType: 'sealed' }), /sealed/);
+  assert.equal(controller.exportProject(), saved);
+});
 
 test('a direct staircase move preserves every other room and creates one shared Undo entry despite render notifications', () => {
   const { controller, adapter } = fixture({ stair: true });

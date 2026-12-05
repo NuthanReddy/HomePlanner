@@ -153,8 +153,10 @@ const ROOM_COMPONENTS = {
   stool:{label:'Stool',rooms:['living','bedroom','kitchen','bathroom'],w:1.5*FT,h:1.5*FT},
   sink:{label:'Kitchen sink',rooms:['kitchen'],w:2*FT,h:2*FT},
   'wash-basin':{label:'Wash basin',rooms:['bathroom','kitchen'],w:2*FT,h:1.5*FT},
-  commode:{label:'Commode / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
+  commode:{label:'Western toilet / WC',rooms:['bathroom'],w:1.5*FT,h:2.5*FT},
   shower:{label:'Shower',rooms:['bathroom'],w:3*FT,h:3*FT},
+  'shower-head':{label:'Shower head',rooms:['bathroom'],w:FT,h:FT},
+  tap:{label:'Tap / faucet',rooms:['bathroom','kitchen'],w:.5*FT,h:.5*FT},
   'kitchen-counter':{label:'Kitchen counter',rooms:['kitchen'],w:8*FT,h:2*FT},
   fan:{label:'Fan',rooms:['dining','living','bedroom','kitchen'],w:4*FT,h:4*FT},
   refrigerator:{label:'Refrigerator',rooms:['kitchen','dining','living'],w:2.5*FT,h:2.5*FT},
@@ -168,7 +170,7 @@ const ROOM_COMPONENTS = {
 
 const ROOM_RESIZABLE_FURNITURE = new Set(['cupboard','kitchen-counter','fan','refrigerator',
   'washing-machine','dishwasher','cooker','microwave','tv','ac','workstation','office-chair',
-  'projector','table-rack','stool','sink','wash-basin','commode','shower']);
+  'projector','table-rack','stool','sink','wash-basin','commode','shower','shower-head','tap']);
 
 const roomClamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
@@ -244,6 +246,7 @@ function roomPlannerConfig(){
       doorLeafCount:Number($('manualDoorLeaves').value),
       windowWidth:roomFt('manualWindowW'),
       windowHeight:roomFt('manualWindowH'),
+      windowType:$('manualWindowType')?.value||$('windowType').value,
       wallWidth:roomFt('manualWallOpeningW'),
       fullWall:$('fullWallOpening').checked
     }
@@ -1740,10 +1743,10 @@ function roomApplySavedOpenings(g,plan,cfg,signature){
     const built=roomOpeningSegmentFromRecord(record,p);
     const common={...record,...built,global:roomLocalEdgeGlobal(record.edge,g.frontEdge),custom:true};
     if(record.type==='window'){
-      const operability=Number.isFinite(record.operability)?record.operability:cfg.window.operability;
+      const operability=record.operability===null?null:Number.isFinite(record.operability)?record.operability:cfg.window.operability;
       const height=record.height||cfg.openingComponents.windowHeight;
       const window={...common,label:record.label||`${p.req.label} custom window`,height,
-        area:built.width*height,openableArea:built.width*height*operability,
+        area:built.width*height,openableArea:operability===null?null:built.width*height*operability,
         operability,windowType:record.windowType||cfg.window.type,role:'manual'};
       plan.openings.windows.push(window);customOpenings.push(window);
     }else{
@@ -1888,8 +1891,11 @@ function roomDropOpeningComponent(ctx,type,point){
       const offsetM=roomClamp(along-widthM/2,0,Math.max(0,length-widthM));
       if(offsetM+widthM>length+1e-7)throw new Error('The opening must fit within the selected wall span. Choose a longer wall or override its width.');
       const heightM=type==='window'?cfg.openingComponents.windowHeight:cfg.openingComponents.doorHeight;
+      const windowType=cfg.openingComponents.windowType||cfg.window.type;
+      const style=window.HomePlannerModel.WINDOW_STYLES[windowType];
       window.HomePlanner.execute({type:type==='window'?'add-window':'add-door',wallId:host.id,offsetM,widthM,heightM,
-        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM}:{hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
+        ...(type==='window'?{sillM:cfg.windowHeadHeight-heightM,windowType,operability:style.operableFraction}:
+          {hinge:'start',swing:'left',leafCount:cfg.openingComponents.doorLeafCount}),openFraction:0});
       status.innerHTML=`<b style="color:var(--ok)">${type==='window'?'Window':'Door'} added to the wall.</b> Offset ${f1(offsetM/FT)} ft from wall start. Drag the opening on the plan to move it.`;
       return true;
     }catch(error){
@@ -2085,7 +2091,7 @@ function roomScienceItems(g,plan,cfg){
   const byRoom=id=>plan.openings.windows.filter(w=>w.roomId===id);
   const doorFor=id=>plan.openings.doors.find(d=>d.roomId===id);
   const exterior=eligible.filter(p=>byRoom(p.req.id).length);
-  const openableFor=id=>byRoom(id).reduce((s,w)=>s+w.openableArea,0);
+  const openableFor=id=>byRoom(id).reduce((s,w)=>Number.isFinite(w.openableArea)?s+w.openableArea:NaN,0);
   const openingPass=eligible.filter(p=>roomUsableArea(p)>ROOM_EPS&&openableFor(p.req.id)>=roomUsableArea(p)*.10-ROOM_EPS);
   const bathrooms=eligible.filter(p=>p.req.type==='bathroom');
   const bathOpenable=bathrooms.filter(p=>byRoom(p.req.id).length&&openableFor(p.req.id)>=.37-ROOM_EPS);
@@ -2158,7 +2164,7 @@ function roomScienceItems(g,plan,cfg){
 function roomGreenItems(g,plan,cfg){
   if(!cfg.green)return [];
   const windowsFor=id=>plan.openings.windows.filter(w=>w.roomId===id);
-  const openableFor=id=>windowsFor(id).reduce((s,w)=>s+w.openableArea,0);
+  const openableFor=id=>windowsFor(id).reduce((s,w)=>Number.isFinite(w.openableArea)?s+w.openableArea:NaN,0);
   const regular=plan.placed.filter(p=>['living','dining','bedroom','kitchen'].includes(p.req.type));
   const ventilated=plan.placed.filter(p=>['living','dining','bedroom','kitchen','bathroom'].includes(p.req.type));
   const regularArea=regular.reduce((s,p)=>s+roomUsableArea(p),0);
@@ -3516,8 +3522,17 @@ addOpening(command,wall){
           if(![1,2].includes(command.leafCount))throw new Error('Choose one or two door leaves.');
           record.leafCount=command.leafCount;
         }}
-      else if(!Object.prototype.hasOwnProperty.call(record,'operability')&&Number.isFinite(ctx.cfg.window?.operability))
-        record.operability=ctx.cfg.window.operability;
+      if(type==='window'){
+        const defaultType=ctx.cfg.openingComponents?.windowType||ctx.cfg.window?.type;
+        if(record.windowType===undefined&&typeof defaultType==='string')record.windowType=defaultType;
+        if(!Object.prototype.hasOwnProperty.call(record,'operability')){
+          const style=Model.WINDOW_STYLES[record.windowType];
+          if(style)record.operability=style.operableFraction;
+          else if(Number.isFinite(ctx.cfg.window?.operability))record.operability=ctx.cfg.window.operability;
+        }
+        if(command.windowType!==undefined)record.windowType=command.windowType;
+        if(command.operability!==undefined)record.operability=command.operability;
+      }
       ctx.plan.customOpenings=[...(ctx.plan.customOpenings||[]),record];
       roomSaveManualLayout(ctx);
       return record.id;

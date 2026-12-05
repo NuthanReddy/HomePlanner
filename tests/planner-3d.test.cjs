@@ -177,6 +177,81 @@ function fixture() {
       id: 'ground:window', wallId: 'ground:wall', kind: 'window',
       offsetM: 2, widthM: 2, sillM: 1, heightM: 1, openFraction: 0
     }
+
+    test('window styles use their saved operating input for distinct sashes without mutating apertures', async () => {
+      const THREE = await import('../vendor/three/three.module.min.js');
+      const { scene, wall, opening } = fixture();
+      const project = { activeFloorId: 'ground', floors: [{ id: 'ground' }], building: {} };
+      for (const windowType of ['casement', 'sealed', 'awning', 'hopper', 'pivot', 'sliding2', 'sliding3', 'louvered']) {
+        const supplied = freeze({ ...scene, walls: [wall], openings: [{ ...opening, windowType, openFraction: .5 }] });
+        const before = JSON.stringify(supplied);
+        const content = View.buildContent(THREE, [supplied], project, Model);
+        try {
+          const panes = content.refs.get('window\0ground:window').objects.filter(mesh => mesh.material.transparent);
+          assert.equal(panes.length, windowType === 'sliding2' ? 2 : windowType === 'sliding3' ? 3 : windowType === 'louvered' ? 6 : 1);
+          assert.ok(panes.every(mesh => mesh.userData.windowStyle === windowType));
+          const rotation = panes[0].parent.rotation;
+          if (windowType === 'sealed') close(rotation.x, 0);
+          if (windowType === 'awning') close(rotation.x, -Math.PI / 8);
+          if (windowType === 'hopper') close(rotation.x, Math.PI / 8);
+          if (windowType === 'casement' || windowType === 'pivot') close(rotation.y, Math.PI / 4);
+          if (windowType === 'sliding2' || windowType === 'sliding3')
+            assert.notEqual(panes[0].parent.position.z, panes[1].parent.position.z, 'sliding tracks must not z-fight');
+          assert.equal(JSON.stringify(supplied), before);
+        } finally { View.disposeObject(content.group); }
+      }
+    });
+
+    test('bathroom components have pickable polished geometry inside their rotated plan envelopes', async () => {
+      const THREE = await import('../vendor/three/three.module.min.js'), { scene } = fixture();
+      const project = { activeFloorId: 'ground', floors: [{ id: 'ground' }], building: {} };
+      for (const headLocal of ['N', 'E', 'S', 'W']) {
+        const supplied = freeze({ ...scene, furniture: ['commode', 'shower', 'shower-head', 'tap'].map((type, i) => ({
+          id: `ground:${type}`, label: type, type, headLocal, rect: { x: 2 + i, y: 3, w: .6, h: .4 }
+        })) });
+        const before = JSON.stringify(supplied), content = View.buildContent(THREE, [supplied], project, Model);
+        content.group.updateMatrixWorld(true);
+        try {
+          for (const item of supplied.furniture) {
+            const entry = content.refs.get(`furniture\0${item.id}`);
+            assert.ok(entry.objects.length >= 4, `${item.type} must not be a generic box`);
+            const bounds = new THREE.Box3();
+            for (const mesh of entry.objects) {
+              assert.ok(content.pickables.includes(mesh));
+              bounds.union(new THREE.Box3().setFromObject(mesh));
+            }
+            const a = View.toThree(item.rect, supplied), b = View.toThree({
+              x: item.rect.x + item.rect.w, y: item.rect.y + item.rect.h
+            }, supplied);
+            assert.ok(bounds.min.x >= Math.min(a.x, b.x) - 1e-6 && bounds.max.x <= Math.max(a.x, b.x) + 1e-6);
+            assert.ok(bounds.min.z >= Math.min(a.z, b.z) - 1e-6 && bounds.max.z <= Math.max(a.z, b.z) + 1e-6);
+          }
+          assert.equal(JSON.stringify(supplied), before);
+        } finally { View.disposeObject(content.group); }
+      }
+    });
+
+    test('local presentation textures are deterministic and shared resources are disposed once', async () => {
+      const THREE = await import('../vendor/three/three.module.min.js'), { scene } = fixture();
+      for (const kind of ['oak', 'stone', 'linen', 'plaster']) {
+        const a = View.finishTexture(THREE, kind), b = View.finishTexture(THREE, kind);
+        assert.deepEqual(a.image.data, b.image.data);
+        a.dispose(); b.dispose();
+      }
+      const content = View.buildContent(THREE, [{ ...scene, rooms: [{ id: 'ground:room',
+        rect: { x: 1, y: 1, w: 4, h: 3 }, usableRegions: [{ x: 1, y: 1, w: 1, h: 3 }, { x: 3, y: 1, w: 2, h: 3 }] }] }],
+      { activeFloorId: 'ground', floors: [{ id: 'ground' }], building: {} }, Model);
+      const counts = new Map();
+      content.group.traverse(object => {
+        for (const resource of [object.geometry, object.material, object.material?.map, object.material?.bumpMap]) {
+          if (!resource || counts.has(resource)) continue;
+          counts.set(resource, 0);
+          resource.addEventListener('dispose', () => counts.set(resource, counts.get(resource) + 1));
+        }
+      });
+      View.disposeObject(content.group);
+      assert.ok([...counts.values()].every(count => count === 1));
+    });
   };
 }
 

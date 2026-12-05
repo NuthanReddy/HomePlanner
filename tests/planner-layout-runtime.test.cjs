@@ -83,15 +83,30 @@ function fixture(editing=true){
 }
 
 test('incumbent renderer and stair glyph preserve their reviewed extraction baseline',()=>{
-  // Reviewed renderer includes exact shape/residual fills, open-lift/corridor styling and screen-sized resize bands; stair glyph is unchanged.
+  // Reviewed renderer includes bathroom glyphs and unknown capacity labels; stair glyph is unchanged.
   for(const [name,digest] of [
-    ['roomSvgPlan','20e759567cdfc7f1c7d36dc4658f32abe044cb8f90e9ffb91f634e10fc0e0cc2'],
+    ['roomSvgPlan','42a443ff233ce6003f9b5e71f6ec81dd88ad82693d9c8964564126c1b0925ef7'],
     ['roomStairGlyph','b5ba2ead21df6b6f6f951e514a69e17361da0bf8cdd0b13e87e47922c753a40b']
   ]){
     const extracted=source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0]
       .replace('adapter.getInternalWallM()*scale','INT_WALL*scale');
     assert.equal(crypto.createHash('sha256').update(extracted).digest('hex'),digest,name);
   }
+});
+
+test('bathroom components render distinct non-intercepting glyphs and retain their saved labels and dimensions', () => {
+  const f = fixture();
+  f.context.plan.furniture = ['commode', 'shower', 'shower-head', 'tap'].map((type, i) => ({
+    id: `fixture-${i}`, roomId: 'bed-1', type, label: type, x: 3 + i, y: 3, w: .3, h: .4, headLocal: 'E'
+  }));
+  const before = JSON.stringify(f.context.plan);
+  f.instance.render();
+  const glyphs = [...f.host.innerHTML.matchAll(/<svg[^>]*pointer-events="none"[^>]*>.*?<\/svg>/g)];
+  assert.equal(glyphs.length, 4);
+  assert.equal(new Set(glyphs.map(([markup]) => markup.match(/d="([^"]+)"/)[1])).size, 4);
+  assert.ok(glyphs.every(([markup]) => markup.includes('rotate(90 12 12)')));
+  assert.equal(JSON.stringify(f.context.plan), before);
+  f.instance.destroy();
 });
 
 test('resize targets retain a 24px hit band independently of the SVG camera scale',()=>{

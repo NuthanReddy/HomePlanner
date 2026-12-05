@@ -682,6 +682,8 @@
           keys.forEach(key=>{if(command[key]!==undefined)record[key]=command[key];});
           if(type==='update-window'&&command.windowType!==undefined&&!Object.hasOwn(Model.WINDOW_STYLES,command.windowType))
             throw new Error('Choose a supported window style.');
+          if(type==='update-window'&&command.windowType!==undefined&&command.operability===undefined)
+            record.operability=Model.WINDOW_STYLES[command.windowType].operableFraction;
           if(type==='update-window'&&command.windowType==='sealed'){record.openFraction=0;record.operability=0;}
           if(record.widthM!==undefined)finite(record.widthM,'Opening width',true);
           if(record.widthM!==undefined&&record.widthM<(type==='update-door'?.68:.3))
@@ -764,6 +766,9 @@
           const wall=find('wall',command.wallId),kind=type==='add-window'?'window':'hinged';
           if(command.kind!==undefined&&command.kind!==kind)throw new Error('The opening kind must match the requested door or window action.');
           const values={...command,sillM:kind==='window'?command.sillM:0};
+          if(kind==='window'&&command.windowType!==undefined&&command.operability===undefined&&
+            Object.hasOwn(Model.WINDOW_STYLES,command.windowType))
+            values.operability=Model.WINDOW_STYLES[command.windowType].operableFraction;
           if(kind==='hinged'&&command.sillM!==undefined&&command.sillM!==0)
             throw new Error('A door opening starts at the floor; sill height must be zero.');
           checkOpening(wall,values,kind);
@@ -813,6 +818,9 @@
         const item=getScene()?.openings.find(item=>item.sourceId===added.sourceId&&item.wallId===added.wallId&&item.kind===added.kind);
         if(!item||['offsetM','widthM','heightM','sillM','openFraction'].some(key=>Math.abs(item[key]-added.values[key])>1e-7))
           throw new Error('The opening could not retain its exact host and dimensions. The placement was rolled back.');
+        if(added.kind==='window'&&(added.values.windowType!==undefined&&item.windowType!==added.values.windowType||
+          added.values.operability!==undefined&&item.operableFraction!==added.values.operability))
+          throw new Error('The window style or potential fraction was not retained. Placement was rolled back.');
         const scene=getScene();
         if(added.preserved.openings.some(prior=>{
           const next=scene.openings.find(value=>value.id===prior.id);

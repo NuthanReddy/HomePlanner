@@ -970,7 +970,7 @@
             const style = opening.kind === 'window' ? opening.windowType : undefined;
             const operation = style === 'sealed' ? 0 : clamp(finite(opening.openFraction), 0, 1);
             const width = opening.widthM - 2 * frameWidth, height = opening.heightM - 2 * frameWidth;
-            const pane = (offset, span, bottom, tall, hinge, rotation) => {
+            const pane = (offset, span, bottom, tall, hinge, rotation, track = 0) => {
               const pivot = new THREE.Group();
               owner.add(pivot);
               const anchor = toThree(at(offset + (hinge === 'side' ? 0 : span / 2)), scene, bottom +
@@ -978,12 +978,19 @@
               const direction = toThree(at(offset + .1), scene, anchor.y);
               pivot.position.set(anchor.x, anchor.y, anchor.z);
               pivot.rotation.y = -Math.atan2(direction.z - anchor.z, direction.x - anchor.x);
+              pivot.position.add(new THREE.Vector3(Math.sin(pivot.rotation.y), 0, Math.cos(pivot.rotation.y)).multiplyScalar(track));
               if (hinge === 'side' || hinge === 'centre') pivot.rotation.y += rotation;
               else pivot.rotation.x = rotation;
               const mesh = add(pivot, new THREE.BoxGeometry(span, tall, PREVIEW.glassM), glass, ref, info);
               mesh.position.set(hinge === 'side' ? span / 2 : 0,
                 hinge === 'top' ? -tall / 2 : hinge === 'bottom' ? tall / 2 : 0, 0);
               mesh.userData.windowStyle = style;
+              const rail = Math.min(.025, span / 8, tall / 8);
+              for (const [w, h, x, y] of [[span, rail, 0, (tall - rail) / 2], [span, rail, 0, -(tall - rail) / 2],
+                [rail, tall, (span - rail) / 2, 0], [rail, tall, -(span - rail) / 2, 0]]) {
+                const sash = add(mesh, new THREE.BoxGeometry(w, h, .025), frame, ref, info);
+                sash.position.set(x, y, 0);
+              }
             };
             const start = opening.offsetM + frameWidth, bottom = low + frameWidth;
             if (style === 'louvered') {
@@ -993,7 +1000,7 @@
             } else if (style === 'sliding2' || style === 'sliding3') {
               const count = style === 'sliding3' ? 3 : 2, span = width / count;
               for (let i = 0; i < count; i++) {
-                pane(start + i * span + (i === 0 ? operation * span * .85 : 0), span, bottom, height, 'fixed', 0);
+                pane(start + i * span + (i === 0 ? operation * span * .85 : 0), span, bottom, height, 'fixed', 0, i * .025);
                 if (i > 0) bar(owner, scene, at(start + i * span), at(start + i * span + frameWidth / 2),
                   PREVIEW.frameM, bottom, height, frame, ref, info);
               }
@@ -1030,7 +1037,20 @@
           }
         }
         for (const item of scene.furniture || []) {
-          renderFurnitureItem(owner, scene, base, item, detail);
+          const angle = { N: 0, E: 90, S: 180, W: 270 }[item.headLocal] || 0;
+          if (angle && validRect(item.rect) && ['commode', 'shower', 'shower-head', 'tap'].includes(item.type)) {
+            const r = item.rect, sideways = angle === 90 || angle === 270;
+            const w = sideways ? r.h : r.w, h = sideways ? r.w : r.h;
+            const centre = toThree({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, scene, 0);
+            const turned = new THREE.Group();
+            owner.add(turned);
+            renderFurnitureItem(turned, scene, base, { ...item, rect: {
+              x: r.x + r.w / 2 - w / 2, y: r.y + r.h / 2 - h / 2, w, h
+            } }, detail);
+            turned.children.forEach(mesh => mesh.position.sub(new THREE.Vector3(centre.x, 0, centre.z)));
+            turned.position.set(centre.x, 0, centre.z);
+            turned.rotation.y = -angle * Math.PI / 180;
+          } else renderFurnitureItem(owner, scene, base, item, detail);
         }
         for (const obstacle of scene.obstacles || []) {
           if (!validRect(obstacle) || !Number.isFinite(obstacle.heightM) || obstacle.heightM <= 0 ||
